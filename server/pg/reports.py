@@ -8,7 +8,7 @@ import tempfile
 import zipfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse, Response
@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session as DbSession
 from starlette.background import BackgroundTask
 
 from . import evidence, findings, gate
-from .api_work import Id, find
+from .api_work import Filters, Id, find, views
 from .auth import Db, Me, need
 from .clean import clean
 from .config import settings
@@ -35,12 +35,11 @@ SOC2 = [("CC6.1", "Sign-on, roles and project separation", "activity"), ("CC7.1"
         ("CC7.2", "Scheduled checks and missed runs", "scheduled runs"), ("CC8.1", "Release gate, baselines and reviews before a change", "eval and security runs")]
 
 
-def rows(s: DbSession, target_id: int | None, open_only: bool) -> list[tuple[Finding, str, list[FindingSource]]]:
-    q = select(Finding, Target.name).join(Target).order_by(case({v: i for i, v in enumerate(SEVERITIES)}, value=Finding.severity), Finding.id)
-    if target_id is not None:
-        q = q.where(Finding.target_id == target_id)
-    if open_only:
-        q = q.where(findings.is_open())
+View = Literal["open", "overdue", "kev", "fixed", "accepted", "closed", "all"]
+
+
+def rows(s: DbSession, where: list, view: str) -> list[tuple[Finding, str, list[FindingSource]]]:
+    q = select(Finding, Target.name).join(Target).where(*where, views()[view]).order_by(case({v: i for i, v in enumerate(SEVERITIES)}, value=Finding.severity), Finding.id)
     found, sources = s.execute(q).all(), {}
     for x in s.scalars(select(FindingSource).where(FindingSource.finding_id.in_([f.id for f, _ in found])).order_by(FindingSource.id)):
         sources.setdefault(x.finding_id, []).append(x)
@@ -58,12 +57,12 @@ def cell(v) -> str:
 
 
 @router.get("/reports/findings.csv")
-def as_csv(target_id: TargetId = None, open_only: bool = False, s: DbSession = Db):
+def as_csv(where: Filters, view: View = "all", open_only: bool = False, s: DbSession = Db):
     out = io.StringIO()
     w = csv.writer(out)
     w.writerow(["id", "severity", "status", "title", "target", "location", "tools", "owner", "due", "first seen", "last seen", "cve", "cwe", "cvss", "cvss source", "epss", "known exploited",
                 "risk owner", "risk reason", "risk expires"])
-    for f, target, src in rows(s, target_id, open_only):
+    for f, target, src in rows(s, where, "open" if open_only else view):
         r = f.refs
         w.writerow([cell(v) for v in (f.id, f.severity, f.status, f.title, target, f.location, " ".join(sorted({x.tool for x in src})), f.owner, f"{f.due_at:%Y-%m-%d}", f"{f.created_at:%Y-%m-%d}",
                                       f"{f.last_seen_at:%Y-%m-%d}", r.get("cve"), " ".join(r.get("cwe") or []), r.get("cvss"), r.get("cvss_source"), r.get("epss"), r.get("kev"), f.risk_owner,
@@ -91,8 +90,8 @@ def sarif(found) -> dict:
 
 
 @router.get("/reports/findings.sarif")
-def as_sarif(target_id: TargetId = None, open_only: bool = False, s: DbSession = Db):
-    return Response(json.dumps(sarif(rows(s, target_id, open_only)), indent=1), media_type="application/sarif+json", headers=named("findings", "sarif"))
+def as_sarif(where: Filters, view: View = "all", open_only: bool = False, s: DbSession = Db):
+    return Response(json.dumps(sarif(rows(s, where, "open" if open_only else view)), indent=1), media_type="application/sarif+json", headers=named("findings", "sarif"))
 
 
 def text(v, size: int = 300) -> str:
@@ -111,7 +110,7 @@ class Report(FPDF):
 
 @router.get("/reports/findings.pdf")
 def as_pdf(target_id: TargetId = None, s: DbSession = Db):
-    found = rows(s, target_id, True)
+    found = rows(s, [Finding.target_id == target_id] if target_id else [], "open")
     targets = s.scalars(select(Target).where(Target.kind == "agent", Target.approved, *([Target.id == target_id] if target_id else [])).order_by(Target.id)).all()
     pdf = Report()
     pdf.set_title("Security and eval report")

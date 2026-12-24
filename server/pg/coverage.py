@@ -66,6 +66,6 @@ def build(db: Session) -> list[dict]:
             good = [r for r in runs if not r["old"] and not r["partial"]]
             state = "tested" if good else "partial" if any(not r["old"] for r in runs) else "old" if runs else "untested"
             row |= {"tool": tool, "title": CONNECTORS[tool].title, "suite": more, "state": state, "runs": runs,
-                    "note": {"untested": "No valid run yet", "partial": "The scan ran out of time, so some rules did not run", "old": "Only an older version was tested"}.get(state, "")}
+                    "note": {"untested": "No valid run yet", "partial": "Not everything was checked. Open the run to see what", "old": "Only an older version was tested"}.get(state, "")}
         out.append(row)
     return out

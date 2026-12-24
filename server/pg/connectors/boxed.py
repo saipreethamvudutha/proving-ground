@@ -13,7 +13,7 @@ from urllib.parse import urlsplit
 
 from .. import container, intel
 from ..config import ROOT, settings
-from .base import Case, Command, Connector, Health, Outcome
+from .base import Case, Command, Connector, Health, Outcome, gaps
 from .scanners import LEVEL, list_files, source_folder, vuln_title
 
 
@@ -47,16 +47,16 @@ class Boxed(Connector):
 
     def boxed_command(self, run, workdir: Path, args, copy_in, copy_out, network, ok_codes=(0,), env=None) -> Command:
         (workdir / "box.json").write_text(json.dumps({
-            "name": container.name_of(scope(), run.id), "scope": scope(), "image": self.image, "entrypoint": self.entrypoint, "args": args, "network": network,
+            "name": container.name_of(scope(), run.id, run.attempts or 1), "earlier": [container.name_of(scope(), run.id, n) for n in range(1, run.attempts or 1)], "scope": scope(), "image": self.image, "entrypoint": self.entrypoint, "args": args, "network": network,
             "memory_mb": min(self.memory_mb, run.memory_mb), "timeout_s": run.timeout_s + 60, "copy_in": copy_in, "copy_out": copy_out, "env": env or {}}, indent=1), "utf-8")
         return Command([sys.executable, "-m", "pg.container", "box.json"],
                        env={"PYTHONPATH": str(ROOT / "server"), "USERPROFILE": str(workdir), "HOME": str(workdir)} | container.engine_env(), ok_codes=ok_codes)
 
-    def orphans(self) -> list[int]:
+    def orphans(self) -> list[tuple[int, int]]:
         return container.leftovers(scope())
 
     def cleanup(self, run) -> None:
-        container.remove(scope(), run.id)
+        container.remove(scope(), run.id, run.attempts or 1)
 
 
 def console(workdir: Path) -> str:
@@ -269,5 +269,5 @@ class Osv(Boxed):
                                                "refs": {"cve": cve if cve.startswith("CVE-") else None, "cwe": sorted({c for v in about for c in (v.get("database_specific") or {}).get("cwe_ids", [])}), **more}}))
         missing = "no offline version" in log or "could not load db" in log
         lost = scanned and not (workdir / "osv.json").is_file()
-        return Outcome(cases, {"files": len(scanned), "packages": packages, "ignore_files": meta["ignores"]}, f"osv-db {meta['db']}", checked=packages, scanned=scanned,
+        return Outcome(cases, {"files": len(scanned), "packages": packages, **gaps(ignores=meta["ignores"])}, f"osv-db {meta['db']}", checked=packages, scanned=scanned,
                        present=set(meta["files"]), broken="the local vulnerability database is missing for one package type" if missing else "OSV-Scanner read files but its report is missing" if lost else "")

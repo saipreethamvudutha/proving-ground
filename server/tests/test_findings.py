@@ -7,7 +7,7 @@ from sqlalchemy import select, update
 from fake_tool import FakeTool
 from pg import api, findings, queue
 from pg.db import Session
-from pg.models import Finding, Run, Target
+from pg.models import Finding, Result, Run, Target
 from pg.worker import Worker
 
 H = {"X-PG-Request": "1"}
@@ -200,3 +200,31 @@ def test_nul_characters_are_refused_not_a_server_error(client, target):
     f = only(target)
     assert move(client, f, "Closed", note="a\x00b").status_code == 422
     assert client.get("/api/findings?q=%00").status_code == 422
+
+
+def test_exports_hold_what_the_page_shows(client, target):
+    with Session.begin() as db:
+        db.add_all(Finding(project_id=target.project_id, target_id=target.id, key=f"x{sev}", title=f"Export {sev}", category="web", severity=sev, owner="o", status=status,
+                           due_at=datetime.now(timezone.utc)) for sev, status in (("low", "New"), ("high", "New"), ("medium", "Closed")))
+    get = lambda more: client.get(f"/api/reports/findings.csv?target_id={target.id}{more}").text.count("Export ")  # noqa: E731
+    assert [get(x) for x in ("", "&view=open", "&view=open&severity=low", "&view=closed", "&q=high")] == [3, 2, 1, 1, 1]
+    assert len(client.get(f"/api/reports/findings.sarif?target_id={target.id}&view=closed").json()["runs"][0]["results"]) == 1
+
+
+def test_overview_keeps_a_failed_suite_beside_another(client, target):
+    with Session.begin() as db:
+        db.add_all(Run(project_id=target.project_id, target_id=target.id, tool="fake", category="eval", trigger="CI/CD", status=status, params={"suite": suite}, summary={}, timeout_s=1, memory_mb=1, max_attempts=1)
+                   for suite, status in (("quality", "failed"), ("basic", "passed")))
+    assert sorted((r["params"]["suite"], r["status"]) for r in client.get("/api/overview").json()["eval"] if r["target_id"] == target.id) == [("basic", "passed"), ("quality", "failed")]
+
+
+def test_a_long_result_list_says_so_and_shows_failures_first(client, target, monkeypatch):
+    from pg import api
+    monkeypatch.setattr(api, "SHOWN", 2)
+    run = scan(target, "vuln")
+    with Session.begin() as db:
+        one = db.scalar(select(Result).where(Result.run_id == run))
+        db.add_all(Result(run_id=run, case_id=f"ok{n}", passed=True, detail={}, evidence_id=one.evidence_id) for n in range(3))
+        db.add(Result(run_id=run, case_id="last", passed=False, detail={}, evidence_id=one.evidence_id))
+    r = client.get(f"/api/runs/{run}").json()
+    assert r["results_total"] == 5 and [x["passed"] for x in r["results"]] == [False, False]

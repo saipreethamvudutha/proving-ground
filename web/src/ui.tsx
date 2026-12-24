@@ -40,6 +40,10 @@ export const Proof = ({ r }: { r: Run }) => r.review ? <Tag tone={REVIEW[r.revie
 export const pct = (n: number) => `${Math.round(n * 100)}%`;
 
 export function outcome(r: Run) {
+  return result(r) + (r.summary.partial && (r.status === "passed" || r.status === "failed") ? ", but not everything was checked" : "");
+}
+const ATTACKERS = ["promptfoo", "garak", "pyrit"];
+function result(r: Run) {
   const { passed = 0, total = 0, checked = 0, cases_ok, cases_total } = r.summary;
   if (r.status === "queued" || r.status === "running") return r.progress || "Waiting for a worker";
   if (r.status === "error") return "No valid result";
@@ -50,10 +54,12 @@ export function outcome(r: Run) {
   if (r.summary.judged) return `Judge accepted ${passed} of ${total}, not validated`;
   if (r.summary.requests) return `${total - passed} issues in ${r.summary.requests} requests`;
   if (r.summary.pages) return `${total - passed} issues on ${r.summary.pages} pages`;
+  if (r.summary.packages) return `${total - passed} issues in ${r.summary.packages} packages`;
   if (checked) return total ? `${total} issues in ${checked} files` : `No issues in ${checked} files`;
   if (!total) return "No tests ran";
   if (cases_total) return `${cases_ok} of ${cases_total} cases within limit`;
-  return r.category === "eval" ? `${passed} of ${total} passed` : `${total - passed} of ${total} attacks worked`;
+  if (r.category === "eval") return `${passed} of ${total} passed`;
+  return ATTACKERS.includes(r.tool) ? `${total - passed} of ${total} attacks worked` : `${total - passed} of ${total} checks found a problem`;
 }
 
 export function State({ error, loading, empty, children }: { error: string; loading: boolean; empty?: ReactNode; children?: ReactNode }) {

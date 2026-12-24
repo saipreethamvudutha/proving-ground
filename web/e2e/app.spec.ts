@@ -16,7 +16,7 @@ test("every number leads to its run and raw evidence", async ({ page, context })
 
 test("official garak report opens but cannot send data out", async ({ page, context }) => {
   await page.goto("/#/tool/garak");
-  await page.getByRole("region", { name: "garak runs" }).getByRole("link", { name: /Run \d+/ }).first().click();
+  await page.getByRole("region", { name: "garak runs" }).getByRole("link", { name: /attacks worked/ }).first().click();
   const [report] = await Promise.all([context.waitForEvent("page"), page.getByRole("link", { name: /Official garak report/ }).click()]);
   await expect(report.frameLocator("iframe").locator("body")).toContainText(/garak/i);
   const frame = report.frames()[1], outside: string[] = [];
@@ -158,7 +158,21 @@ test("defence proof and attack paths come from recorded runs", async ({ page }) 
   const path = page.locator("main .panel").first();
   await expect(path.getByText("Customer message")).toBeVisible();
   await path.getByRole("link", { name: "Finding" }).click();
-  await expect(page.getByRole("heading", { level: 1 })).toContainText("Agent");
+  await expect(page.getByRole("heading", { level: 1 })).toContainText(/agent/i);
+});
+
+test("findings never show rows of another filter as the answer", async ({ page }) => {
+  await page.goto("/#/findings?page=9"); // a saved view from when the list was longer
+  const table = page.getByRole("region", { name: "Findings" });
+  await expect(table.getByRole("row").nth(1)).toBeVisible();
+  await page.goto("/#/findings?target=Gone");
+  await expect(page.getByText("This target is not in the chosen project")).toBeVisible(); await expect(table).toHaveCount(0);
+  await page.goto("/#/findings"); await expect(table.getByRole("row").nth(1)).toBeVisible();
+  expect(await page.getByRole("link", { name: "CSV" }).getAttribute("href")).toContain("view=open");
+  await page.route("**/api/findings?*view=closed*", async (r) => { await new Promise((x) => setTimeout(x, 1500)); await r.fulfill({ status: 500, body: "{}" }); });
+  await page.getByRole("button", { name: /^Closed/ }).click();
+  await expect(page.locator('[aria-busy="true"]')).toBeVisible();
+  await expect(page.getByRole("alert")).toContainText("Could not load"); await expect(table).toHaveCount(0);
 });
 
 test("errors are shown, and stale data stays visible", async ({ page }) => {

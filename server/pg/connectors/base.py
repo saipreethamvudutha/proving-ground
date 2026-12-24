@@ -59,6 +59,13 @@ class Outcome:
     broken: str = ""  # set when results cannot be trusted; the run ends as error
 
 
+def gaps(partly=(), ignores=()) -> dict:
+    """The part of a summary that keeps an incomplete scan from looking like a clean one."""
+    some = lambda files: ", ".join(sorted(files)[:5]) + (f" and {len(files) - 5} more" if len(files) > 5 else "")  # noqa: E731
+    words = ([f"Only partly checked: {some(partly)}."] if partly else []) + ([f"Files that tell the scanner to ignore something, so problems may be hidden: {some(ignores)}."] if ignores else [])
+    return {"partial": " ".join(words)} if words else {}
+
+
 @dataclass
 class Health:
     installed: bool

@@ -125,9 +125,9 @@ def viewer_access():
 
 @app.get("/api/overview")
 def overview(s: DbSession = Db):
-    """Latest finished run per tool and target. Scores of different tools are never combined."""
+    """Latest finished run per tool, suite and target. Scores of different tools are never combined."""
     latest = (select(func.max(Run.id)).where(Run.status.in_(("passed", "failed", "error")), ~Run.params.has_key("case"))
-              .group_by(Run.tool, Run.target_id, Run.category))
+              .group_by(Run.tool, Run.target_id, Run.category, Run.params["suite"].astext))
     rows = s.execute(select(Run, Target).join(Target).where(Run.id.in_(latest)).order_by(Run.tool, Target.id)).all()
     live = s.execute(select(Run, Target).join(Target).where(Run.status.in_(("queued", "running"))).order_by(Run.id)).all()
     out = {"live": [run_json(r, t) for r, t in live]}
@@ -170,13 +170,18 @@ def cancel(run_id: Id, me: Me, s: DbSession = Db):
     return {"id": run_id}
 
 
+SHOWN = 2000
+
+
 @app.get("/api/runs/{run_id}")
 def run_detail(run_id: Id, me: Me, s: DbSession = Db):
     run = find(s, Run, run_id)
-    results = s.scalars(select(Result).where(Result.run_id == run_id).order_by(Result.id).limit(2000))
+    many = s.scalar(select(func.count()).where(Result.run_id == run_id))
+    # When not everything fits, the failed ones come first.
+    results = s.scalars(select(Result).where(Result.run_id == run_id).order_by(*([Result.passed] if many > SHOWN else []), Result.id).limit(SHOWN))
     files = s.scalars(select(Evidence).where(Evidence.run_id == run_id).order_by(Evidence.id))
     counted, why = gate.counts_as_evidence(run)
-    return run_json(run, s.get(Target, run.target_id)) | {"counts_as_evidence": counted, "why": why, "mine": me.user_id is not None and run.requested_by_id == me.user_id,
+    return run_json(run, s.get(Target, run.target_id)) | {"counts_as_evidence": counted, "why": why, "results_total": many, "mine": me.user_id is not None and run.requested_by_id == me.user_id,
         "results": [{k: getattr(r, k) for k in ("id", "case_id", "passed", "detail", "evidence_id")} | {"traces": [
             f"{settings.trace_public_url}/redirects/traces/{tracing.trace_id(r.id, n)}" for n in range(len(tracing.answers(r.detail)))] if settings.trace_url else []}
             for r in results],

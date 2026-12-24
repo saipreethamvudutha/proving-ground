@@ -9,7 +9,7 @@ from pathlib import Path
 
 from .. import intel
 from ..config import ROOT, settings
-from .base import Case, Command, Connector, Health, Outcome, tool_env
+from .base import Case, Command, Connector, Health, Outcome, gaps, tool_env
 
 EXE = ".exe" if os.name == "nt" else ""
 LEVEL = {"CRITICAL": "critical", "HIGH": "high", "MEDIUM": "medium", "LOW": "low", "UNKNOWN": "info",
@@ -144,7 +144,7 @@ class Semgrep(Scanner):
         partly = {inside(e["path"]) for e in data["errors"] if e.get("path")}  # for example a line it could not parse
         bad = [e for e in data["errors"] if e.get("level") == "error"]
         commit = (ROOT / "tools/semgrep-rules.commit").read_text().strip()[:12]
-        return Outcome(cases, {"files": len(scanned), "partly_checked": sorted(partly)}, f"semgrep-rules@{commit}", checked=len(scanned),
+        return Outcome(cases, {"files": len(scanned), **gaps(partly)}, f"semgrep-rules@{commit}", checked=len(scanned),
                        scanned=scanned - partly, present=list_files(folder),
                        broken=f"{len(bad)} rules or files could not be checked" if bad else "")
 
@@ -181,11 +181,12 @@ class Gitleaks(Scanner):
                 "location": f"{file}:{line}", "refs": {"cwe": ["CWE-798"]}}))
         # Gitleaks logs how much it read. Without that line nothing was scanned. An ignore file in the target hides results.
         log = (workdir / "console.log").read_text("utf-8", "replace") if (workdir / "console.log").is_file() else ""
+        lost = "partial scan" in log  # it ends with the same code as a scan that found something
         read = re.search(r"scanned ~(\d+) bytes", log)
         files = set(meta["files"]) if read and int(read[1]) else set()
         ignores = sorted(f for f in files if f.endswith(".gitleaksignore"))
-        return Outcome(cases, {"files": len(files), "ignore_files": ignores}, "gitleaks built-in rules", checked=len(files),
-                       scanned=set() if ignores else files, present=set(meta["files"]))
+        return Outcome(cases, {"files": len(files), **gaps(ignores=ignores)}, "gitleaks built-in rules", checked=len(files),
+                       scanned=set() if ignores or lost else files, present=set(meta["files"]), broken="Gitleaks could not read every file" if lost else "")
 
 
 class Trivy(Scanner):
@@ -236,5 +237,5 @@ class Trivy(Scanner):
                     "location": f"{res['Target']}:{line}" if line else res["Target"], "refs": {"url": m.get("PrimaryURL")}}))
         meta, db = json.loads((workdir / "meta.json").read_text()), settings.tools_dir / "trivy/cache/db/metadata.json"
         day = json.loads(db.read_text())["UpdatedAt"][:16] if db.is_file() else "date unknown"
-        return Outcome(cases, {"files": len(results), "ignore_files": meta["ignores"]}, f"trivy-db {day}", checked=len(results),
+        return Outcome(cases, {"files": len(results), **gaps(ignores=meta["ignores"])}, f"trivy-db {day}", checked=len(results),
                        scanned={r["Target"] for r in results} - set(meta["ignores"]), present=set(meta["files"]))

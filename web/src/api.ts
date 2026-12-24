@@ -7,7 +7,7 @@ export type Category = "eval" | "security";
 export interface CaseRate { passed: number; total: number; low: number; high: number; need: number; critical: boolean; group: string; ok: boolean }
 export interface Summary {
   passed?: number; total?: number; checked?: number; files?: number; tokens?: number; median_latency_ms?: number | null;
-  tokens_per_success?: number | null; not_tested?: number; cases?: Record<string, CaseRate>; cases_ok?: number; hidden?: boolean; inventory?: boolean; version_unverified?: boolean; imported?: boolean; partial?: string; judged?: boolean; pages?: number; requests?: number; need?: number; low?: number; high?: number; cases_total?: number;
+  tokens_per_success?: number | null; not_tested?: number; cases?: Record<string, CaseRate>; cases_ok?: number; hidden?: boolean; inventory?: boolean; version_unverified?: boolean; imported?: boolean; partial?: string; judged?: boolean; pages?: number; packages?: number; requests?: number; need?: number; low?: number; high?: number; cases_total?: number;
 }
 export interface Run {
   id: number; tool: string; category: Category; trigger: string; status: Status; summary: Summary; progress: string; error: string;
@@ -18,7 +18,7 @@ export interface Run {
 }
 export interface Result { id: number; case_id: string; passed: boolean; evidence_id: number; traces: string[]; detail: Record<string, unknown> }
 export interface EvidenceFile { id: number; name: string; sha256: string; size: number; intact: boolean }
-export interface RunDetail extends Run { counts_as_evidence: boolean; why: string; mine: boolean; results: Result[]; evidence: EvidenceFile[] }
+export interface RunDetail extends Run { counts_as_evidence: boolean; why: string; mine: boolean; results_total: number; results: Result[]; evidence: EvidenceFile[] }
 export interface Tool {
   name: string; title: string; category: Category; official_ui: string | null; ui_url: string | null; ui_running: boolean;
   target_kind: string; installed: boolean; version: string; message: string;
@@ -108,11 +108,11 @@ export function useApi<T>(path: string | null, everyMs = 0) {
   return { data: fresh ? state.data : undefined, error: fresh ? state.error : "", reload: load };
 }
 
-/** Keeps the last answer on screen while the next page or filter loads. */
-export function useLast<T>(value: T | undefined) {
+/** Keeps the last answer on screen while the next page or filter loads. It is marked as old, and an error removes it. */
+export function useLast<T>(value: T | undefined, error: string) {
   const last = useRef(value);
-  if (value !== undefined) last.current = value;
-  return value ?? last.current;
+  if (value !== undefined) last.current = value; else if (error) last.current = undefined;
+  return { data: last.current, old: value === undefined && last.current !== undefined };
 }
 
 /** The value after typing has paused. */

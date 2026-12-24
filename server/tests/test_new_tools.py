@@ -11,7 +11,7 @@ from pg.connectors import CONNECTORS, boxed, mcp
 from pg.coverage import CHECKS
 from pg.findings import make_key
 
-RUN = SimpleNamespace(id=7, params={}, memory_mb=3072, timeout_s=900)
+RUN = SimpleNamespace(id=7, attempts=1, params={}, memory_mb=3072, timeout_s=900)
 WEB = SimpleNamespace(base_url="http://127.0.0.1:8104", kind="web", max_requests_per_second=40)
 
 
@@ -289,9 +289,41 @@ def test_every_tool_can_build_its_command(name, tmp_path, monkeypatch):
         monkeypatch.setattr("pg.connectors.supply.source_folder", lambda t: tmp_path)
     url = {"web": "http://127.0.0.1:8104", "code": "data/samples/x"}.get(tool.target_kind, "http://127.0.0.1:1")
     target = SimpleNamespace(base_url=url, model="m", version="1", kind=tool.target_kind, max_requests_per_second=40, name="t", id=1)
-    command = tool.command(SimpleNamespace(id=5, params={}, project_id=0, timeout_s=60, memory_mb=512), target, tmp_path)
+    command = tool.command(SimpleNamespace(id=5, attempts=1, params={}, project_id=0, timeout_s=60, memory_mb=512), target, tmp_path)
     assert command.argv and all(isinstance(x, str) for x in command.argv)
     if name == "semgrep":
         assert command.argv[command.argv.index("--project-root") + 1] == str(tmp_path)  # else it reads every file around the target
     if name in ("deepeval", "pyrit"):
         assert any(f"{settings.gateway_url}/{'judge' if name == 'deepeval' else 'attacker'}/5" in p.read_text("utf-8") for p in tmp_path.glob("*.json"))
+
+
+@pytest.mark.parametrize("log,ignore,partial,broken", [
+    ("scanned ~90 bytes", False, False, False), ("scanned ~90 bytes\npartial scan completed", False, False, True), ("scanned ~90 bytes", True, True, False)])
+def test_an_incomplete_gitleaks_scan_proves_nothing(tmp_path, log, ignore, partial, broken):
+    files = ["a.py", *([".gitleaksignore"] if ignore else [])]
+    (tmp_path / "meta.json").write_text(json.dumps({"files": files, "folder": str(tmp_path)}))
+    (tmp_path / "gitleaks.json").write_text("[]")
+    (tmp_path / "console.log").write_text(log)
+    out = CONNECTORS["gitleaks"].collect(None, tmp_path)
+    assert bool(out.summary.get("partial")) == partial and bool(out.broken) == broken and bool(out.scanned) == (not partial and not broken)
+
+
+def test_a_file_semgrep_gave_up_on_is_named(tmp_path):
+    (tmp_path / "a.py").write_text("x = 1\n")
+    tool = CONNECTORS["semgrep"]
+    (tmp_path / "meta.json").write_text(json.dumps({"folder": str(tmp_path)}))
+    (tmp_path / tool.report).write_text(json.dumps({"results": [], "paths": {"scanned": ["a.py"]}, "errors": [{"level": "warn", "path": "a.py", "message": "timeout"}]}))
+    out = tool.collect(None, tmp_path)
+    assert "a.py" in out.summary["partial"] and not out.scanned
+
+
+def test_containers_of_two_attempts_have_different_names(monkeypatch):
+    names = [container.name_of("db", 7, n) for n in (1, 2)]
+    monkeypatch.setattr(container, "docker", lambda *a, **k: SimpleNamespace(stdout="\n".join([*names, "pg-run-db2-9-1", "other"])))
+    assert container.leftovers("db") == [(7, 1), (7, 2)]
+
+
+def test_the_judge_has_enough_different_questions():
+    from pg.config import ROOT
+    asks = {c["ask"] for c in json.loads((ROOT / "evals/judge.json").read_text("utf-8"))["cases"]}
+    assert len(asks) >= stats.MIN_LABELS + 10  # people are not sure about some answers

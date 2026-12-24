@@ -45,7 +45,7 @@ export function Center({ view }: { view: "analyst" | "executive" }) {
     {!executive && <Panel title="Live jobs" flush><State error={runs.error} loading={!runs.data} empty={runs.data?.live.length === 0 && "Nothing is running. Open a tool to start a run."}><RunTable runs={runs.data?.live ?? []} label="Live jobs" /></State></Panel>}
     <Panel title="Most urgent findings" side={<a href="#/findings?view=open">All open findings</a>} flush><State error={urgent.error} loading={!urgent.data} empty={urgent.data?.length === 0 && "No open findings. Run a scanner to look for some."}><Urgent rows={(urgent.data ?? []).slice(0, executive ? 5 : 8)} /></State></Panel>
     {!executive && <Panel title="Trends" side="Share of tests passed, one chart per tool, suite and target"><State error={status.error} loading={!s} empty={s?.trends.length === 0 && "Trends appear after the first finished run."}><div className="trends">{s?.trends.filter((t) => t.suite || t.tool === "garak").map((t) => <TrendChart key={t.tool + t.suite + t.target_id} t={t} />)}</div></State></Panel>}
-    {!executive && (["eval", "security"] as const).map((k) => <Panel key={k} title={k === "eval" ? "Eval status" : "Security status"} side="Latest finished run for each tool and target" flush>
+    {!executive && (["eval", "security"] as const).map((k) => <Panel key={k} title={k === "eval" ? "Eval status" : "Security status"} side="Latest finished run for each tool, suite and target" flush>
       <State error={runs.error} loading={!runs.data} empty={runs.data?.[k].length === 0 && "Nothing has finished yet."}><RunTable runs={runs.data?.[k] ?? []} label={k === "eval" ? "Eval status" : "Security status"} /></State></Panel>)}
   </>;
 }

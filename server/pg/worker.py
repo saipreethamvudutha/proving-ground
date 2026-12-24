@@ -108,11 +108,11 @@ class Worker:
     def sweep(self) -> None:
         """Remove containers left by a worker that was killed. Runs of living workers are left alone."""
         for tool in {t.name: t for t in self.connectors.values() if t.boxed}.values():
-            for run_id in tool.orphans():
+            for run_id, attempt in tool.orphans():
                 with Session() as db:
                     run = db.get(Run, run_id)
-                if run is None or run.status != "running":
-                    tool.cleanup(run or Run(id=run_id))
+                if run is None or run.status != "running" or run.attempts != attempt:
+                    tool.cleanup(Run(id=run_id, attempts=attempt))
             return  # all of them share one list
 
     def housekeeping(self) -> None:

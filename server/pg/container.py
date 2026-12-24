@@ -30,32 +30,33 @@ def has_image(image: str) -> bool:
         return False
 
 
-def name_of(scope: str, run_id: int) -> str:
-    return f"pg-run-{scope}-{run_id}"
+def name_of(scope: str, run_id: int, attempt: int) -> str:
+    """The attempt is part of the name, so a worker that lost a run can not remove the container of the next one."""
+    return f"pg-run-{scope}-{run_id}-{attempt}"
 
 
-def remove(scope: str, run_id: int) -> None:
+def remove(scope: str, run_id: int, attempt: int) -> None:
     """Only ever names containers this project made."""
     try:
-        docker("rm", "-f", name_of(scope, run_id), capture_output=True, timeout=60)
+        docker("rm", "-f", name_of(scope, run_id, attempt), capture_output=True, timeout=60)
     except (OSError, subprocess.TimeoutExpired):
         pass
 
 
-def leftovers(scope: str) -> list[int]:
-    """Run ids of our containers that still exist, for example after the worker was killed."""
+def leftovers(scope: str) -> list[tuple[int, int]]:
+    """Run id and attempt of our containers that still exist, for example after the worker was killed."""
     try:
         out = docker("ps", "-a", "--filter", f"label={LABEL}={scope}", "--format", "{{.Names}}", capture_output=True, timeout=20).stdout
     except (OSError, subprocess.TimeoutExpired):
         return []
-    start = name_of(scope, 0)[:-1]
-    return [int(n[len(start):]) for n in out.split() if n.startswith(start) and n[len(start):].isdigit()]
+    names = (re.fullmatch(rf"pg-run-{re.escape(scope)}-(\d+)-(\d+)", n) for n in out.split())
+    return [(int(n[1]), int(n[2])) for n in names if n]
 
 
 def main(path: str) -> int:
     spec = json.load(open(path, encoding="utf-8"))
     name = spec["name"]
-    docker("rm", "-f", name, capture_output=True)  # an earlier attempt of the same run
+    docker("rm", "-f", name, *spec.get("earlier", []), capture_output=True)
     limits = ["--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--pids-limit", "512", "--memory", f"{spec['memory_mb']}m", "--network", spec["network"]]
     env = [x for k, v in spec.get("env", {}).items() for x in ("-e", f"{k}={v}")]
     entry = ["--entrypoint", spec["entrypoint"]] if spec.get("entrypoint") else []
