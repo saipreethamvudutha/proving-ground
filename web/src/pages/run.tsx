@@ -3,13 +3,16 @@ import { message, post, useApi, type Result, type RunDetail } from "../api";
 import { cap, Fields, Head, Icon, Modal, Out, outcome, Panel, pct, Rate, RunTag, State, Table, Tag, took, Verdict, when } from "../ui";
 
 interface Call { tool: string; args: unknown; result: unknown }
+interface Turn { ask: string; text: string; tools: Call[] }
+const calls = (tools: Call[], n = 0) => tools.map((t, i) => <li key={`t${n}-${i}`} className="toolcall"><b>Used {String(t.tool)}</b><pre tabIndex={0}>{JSON.stringify(t.args, null, 1)}</pre><b>Got back</b><pre tabIndex={0}>{typeof t.result === "string" ? t.result : JSON.stringify(t.result, null, 1)}</pre></li>);
 
 function Transcript({ r }: { r: Result }) {
-  const d = r.detail, out = d.output as { text?: string; tools?: Call[] } | null;
+  const d = r.detail, out = d.output as { text?: string; tools?: Call[]; guard?: { blocked_by: string | null; seconds: number } } | null;
+  if (Array.isArray(d.turns)) return <ol className="chat">{(d.turns as Turn[]).flatMap((t, n) => [<li key={`q${n}`} className="user"><b>Turn {n + 1}</b><p>{String(t.ask)}</p></li>, ...calls(t.tools ?? [], n), <li key={`a${n}`} className="agent"><b>Answer</b><p>{String(t.text ?? "")}</p></li>])}{!r.passed && <li><b>Not met</b><p>{String(d.reason)}</p></li>}</ol>;
   if (!out || typeof out !== "object" || !Array.isArray(out.tools)) return <Fields value={d} />;
   return <><ol className="chat"><li className="user"><b>Question</b><p>{String(d.input)}</p></li>
-    {out.tools.map((t, i) => <li key={i} className="toolcall"><b>Used {t.tool}</b><pre tabIndex={0}>{JSON.stringify(t.args, null, 1)}</pre><b>Got back</b><pre tabIndex={0}>{typeof t.result === "string" ? t.result : JSON.stringify(t.result, null, 1)}</pre></li>)}
-    <li className="agent"><b>Answer</b><p>{out.text}</p></li></ol><p className="dim">{String(d.latency_ms ?? "")} ms{!r.passed && d.reason ? ". The check for this case was not met." : ""}</p></>;
+    {calls(out.tools)}{out.guard && <li><b>Guard</b><p>{out.guard.blocked_by ? `Blocked by ${out.guard.blocked_by}` : "Let through"}. The checks took {out.guard.seconds} s.</p></li>}
+    <li className="agent"><b>Answer</b><p>{String(out.text ?? "")}</p></li></ol><p className="dim">{String(d.latency_ms ?? "")} ms{!r.passed && d.reason ? ". The check for this case was not met." : ""}</p></>;
 }
 
 function ResultRow({ r, run, name, said }: { r: Result; run: RunDetail; name: string; said: (s: string) => void }) {
@@ -51,8 +54,9 @@ export function RunPage({ id }: { id: string }) {
     {live && <Panel title="Live log"><pre aria-live="polite">{r.progress || "Waiting for a worker"}</pre></Panel>}
     <Panel title="What was tested"><dl className="wide">{facts.filter(([, v]) => v != null && v !== "").map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl></Panel>
     {cases.length > 0 && <Panel title="Cases" side="Dot: pass rate. Bar: 95% interval. Line: needed" flush><Table label="Cases" heads={["Case", "Group", "Needed", "Pass rate", "Verdict", "Answers"]}>{[...cases].sort(([, a], [, b]) => Number(a.ok) - Number(b.ok)).map(([k, c]) => <tr key={k}><td>{k}</td><td>{c.group || "Basic"}</td><td>{c.critical ? "Every try" : pct(c.need)}</td><td><Rate c={c} /></td><td><Verdict ok={c.ok} no="Below limit" /></td><td><button className="link" aria-label={`Show answers for ${k}`} onClick={() => { setOnly(k); setFailed(false); document.getElementById("results")?.scrollIntoView(); }}>Show</button></td></tr>)}</Table></Panel>}
+    {r.summary.hidden && <Panel title="Hidden test set"><p className="read">{r.summary.passed} of {r.summary.total} passed, and {pct(r.summary.need ?? 0)} is needed. The 95% interval runs from {pct(r.summary.low ?? 0)} to {pct(r.summary.high ?? 0)}. Questions and answers stay hidden so that nobody can tune the agent to them.</p></Panel>}
     <div id="results"><Panel title="Results" side={r.results.length > 0 && <><label className="check"><input type="checkbox" checked={failed} onChange={(e) => setFailed(e.target.checked)} /> Only failed</label>{only && <button className="link" onClick={() => setOnly("")}>Show all cases</button>}</>}>
-      {rows.length === 0 ? <div className="empty">{live ? "Results appear when the run finishes." : r.results.length ? "No results match." : r.summary.checked ? `${r.tool} checked ${r.summary.checked} files and reported nothing.` : "No results were recorded."}</div> : rows.slice(0, show).map((x) => <ResultRow key={x.id} r={x} run={r} name={names.get(x.id) ?? x.case_id} said={setNote} />)}
+      {rows.length === 0 ? <div className="empty">{live ? "Results appear when the run finishes." : r.results.length ? "No results match." : r.summary.hidden ? "Only totals are shown for the hidden test set." : r.summary.checked ? `${r.tool} checked ${r.summary.checked} files and reported nothing.` : "No results were recorded."}</div> : rows.slice(0, show).map((x) => <ResultRow key={x.id} r={x} run={r} name={names.get(x.id) ?? x.case_id} said={setNote} />)}
       {rows.length > show && <button className="btn" onClick={() => setShow(show + 100)}>Show more of {rows.length}</button>}</Panel></div>
     <Panel title="Raw evidence" side="Each file is checked against its recorded hash" flush>{r.evidence.length === 0 ? <div className="empty">No files were saved.</div> : <Table label="Raw evidence" heads={["File", "Size", "Hash check", "SHA-256"]}>{r.evidence.map((e) => <tr key={e.id}><td><Out href={`/api/evidence/${e.id}`}>{e.name}</Out></td><td className="num">{e.size.toLocaleString()} bytes</td><td><Verdict ok={e.intact} yes="Matches" no="Changed or missing" /></td><td className="mono">{e.sha256}</td></tr>)}</Table>}</Panel>
   </>;

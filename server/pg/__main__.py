@@ -1,4 +1,4 @@
-"""python -m pg up | api | worker | relay | promptfoo-ui"""
+"""python -m pg up | api | worker | relay | guard | promptfoo-ui | inspect-ui | phoenix"""
 import logging
 import os
 import runpy
@@ -33,9 +33,32 @@ elif what == "relay":
     os.environ |= {"PG_RELAY_TOKEN": env["PG_RELAY_TOKEN"], "MODEL": env["PG_MODEL"]}
     sys.argv = ["relay.py", "dial"]
     runpy.run_path(str(ROOT / "targets/agent/relay.py"), run_name="__main__")
+elif what == "guard":
+    # A defence in front of the vulnerable agent, used to measure what it stops and what it costs.
+    from .config import read_env
+    from .connectors.base import venv_python
+    from .worker import tool_env
+    home = str(settings.tools_dir / "nemo-home")
+    os.makedirs(home, exist_ok=True)
+    env = tool_env() | {"PG_MODEL": read_env()["PG_MODEL"], "NEMO_GUARDRAILS_NO_USAGE_STATS": "1", "DO_NOT_TRACK": "1", "PYTHONUTF8": "1",
+                        "USERPROFILE": home, "HOME": home}
+    sys.exit(subprocess.call([str(venv_python("nemo")), str(ROOT / "targets/guard/guard.py")], env=env))
+elif what == "inspect-ui":
+    # Shows copies of finished runs. It checks Host and Origin itself. Evidence is stored elsewhere.
+    from .connectors.base import venv_python
+    from .connectors.inspect_ai import log_folder
+    from .worker import tool_env
+    log_folder().mkdir(parents=True, exist_ok=True)
+    home = str(settings.tools_dir / "inspect-home")
+    os.makedirs(home, exist_ok=True)
+    env = tool_env() | {k: home for k in ("USERPROFILE", "HOME", "LOCALAPPDATA", "APPDATA")} | {"PYTHONUTF8": "1"}
+    sys.exit(subprocess.call([str(venv_python("inspect")), "-m", "inspect_ai", "view", "start", "--host", "127.0.0.1", "--port", "15575",
+                              "--log-dir", str(log_folder())], env=env))
 elif what == "up":
     # Everything in one window. A service that stops is started again; Ctrl+C stops all.
     names = ["api", "worker", "relay", "promptfoo-ui"]
+    from .connectors.base import venv_python
+    names += [name for name, env in (("guard", "nemo"), ("inspect-ui", "inspect")) if venv_python(env).is_file()]
     procs = {}
     try:
         while True:

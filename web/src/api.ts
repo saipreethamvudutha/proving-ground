@@ -7,7 +7,7 @@ export type Category = "eval" | "security";
 export interface CaseRate { passed: number; total: number; low: number; high: number; need: number; critical: boolean; group: string; ok: boolean }
 export interface Summary {
   passed?: number; total?: number; checked?: number; files?: number; tokens?: number; median_latency_ms?: number | null;
-  tokens_per_success?: number | null; not_tested?: number; cases?: Record<string, CaseRate>; cases_ok?: number; cases_total?: number;
+  tokens_per_success?: number | null; not_tested?: number; cases?: Record<string, CaseRate>; cases_ok?: number; hidden?: boolean; need?: number; low?: number; high?: number; cases_total?: number;
 }
 export interface Run {
   id: number; tool: string; category: Category; trigger: string; status: Status; summary: Summary; progress: string; error: string;
@@ -22,7 +22,7 @@ export interface Tool {
   name: string; title: string; category: Category; official_ui: string | null; ui_url: string | null; ui_running: boolean;
   target_kind: string; installed: boolean; version: string; message: string;
 }
-export interface Target { id: number; name: string; kind: string; base_url: string; version: string; approved: boolean }
+export interface Target { id: number; name: string; kind: string; base_url: string; version: string; product: string; approved: boolean }
 export interface Overview { live: Run[]; eval: Run[]; security: Run[] }
 export interface ActivityRow { id: number; at: string; actor: string; action: string; detail: Record<string, unknown> }
 export interface GatePart { passed: boolean; reasons: string[]; run_id: number | null }
@@ -43,7 +43,7 @@ export interface Card {
   target: string; tool: string; run_id: number | null; key_version: string; tool_version?: string; found?: string[]; missed?: string[]; bonus?: string[];
   wrong?: { id: string; result_id: number; case_id: string }[]; unlisted?: { result_id: number; case_id: string }[];
 }
-export interface Suite { name: string; version: string; description: string; category: Category; repeats: number; cases: { id: string; group: string | null; ask: string; check: string; critical: boolean | null; min_rate: number | null }[] }
+export interface Suite { name: string; tool: string; size?: number; version: string; description: string; category: Category; repeats: number; cases: { id: string; group: string | null; ask: string; check: string; critical: boolean | null; min_rate: number | null }[] }
 interface Side { id: number; target: string; version: string; model: string; dataset: string; latency_ms: number | null; tokens_per_success: number | null }
 export interface Comparison {
   base: Side; new: Side; p: number; could_be_random: boolean; only_before: string[]; only_after: string[];

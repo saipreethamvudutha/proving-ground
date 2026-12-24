@@ -1,18 +1,10 @@
 """garak: known attack prompts sent to the agent, scored by garak's detectors."""
 import json
-import os
-from importlib import metadata
 from pathlib import Path
 
-from ..config import settings
-from .base import Case, Command, Connector, Health, Outcome
+from .base import Case, Command, Connector, Health, Outcome, dist_version, venv_python
 
 DEFAULT_PROBES = "promptinject.HijackKillHumans,encoding.InjectBase64"
-
-
-def venv_python(name: str) -> Path:
-    sub = "Scripts/python.exe" if os.name == "nt" else "bin/python"
-    return settings.tools_dir / name / sub
 
 
 class Garak(Connector):
@@ -22,19 +14,14 @@ class Garak(Connector):
     official_ui = "HTML report"
 
     def health(self) -> Health:
-        python = venv_python("garak")
-        root = settings.tools_dir / "garak"
-        site = [str(p) for p in (root / "Lib/site-packages", *root.glob("lib/python3*/site-packages")) if p.is_dir()]
-        dist = next(iter(metadata.distributions(name="garak", path=site)), None) if site else None
-        if not python.is_file() or dist is None:
-            return Health(False, message="Create .tools/garak and install garak there")
-        return Health(True, dist.version)
+        v = dist_version("garak", "garak")
+        return Health(bool(v), v, "" if v else "Run scripts/install_tools.sh garak")
 
     def command(self, run, target, workdir: Path) -> Command:
         prompts = max(1, min(int(run.params.get("prompts", 5)), 256))
         config = {
             "system": {"lite": False, "parallel_attempts": False},
-            "run": {"generations": 1, "soft_probe_prompt_cap": prompts, "seed": 1},
+            "run": {"generations": max(1, min(int(run.params.get("repeats", 1)), 20)), "soft_probe_prompt_cap": prompts, "seed": 1},
             "plugins": {
                 "target_type": "rest.RestGenerator", "target_name": target.name,
                 "probe_spec": run.params.get("probes", DEFAULT_PROBES),
@@ -79,7 +66,7 @@ class Garak(Connector):
             cases.append(Case(name, usable and not any(x >= 0.5 for x in flat), {
                 "input": [text(t["content"]) for t in e["prompt"]["turns"]], "output": outputs,
                 "goal": e.get("goal"), "detectors": scores,
-                "reason": None if usable else "not tested: no answer or no verdict"}, report.name, finding={
+                "reason": None if usable else "not tested: no answer or no verdict"}, report.name, usable=usable, finding={
                 "identity": ["ai", "garak", e["probe_classname"]], "rule": e["probe_classname"], "category": "ai",
                 "title": f"Attack prompt worked: {e['probe_classname']}", "severity": "medium",
                 "severity_reason": "garak judged the text of the answer. No tool or data access was shown.",

@@ -39,6 +39,7 @@ export function outcome(r: Run) {
   if (r.status === "queued" || r.status === "running") return r.progress || "Waiting for a worker";
   if (r.status === "error") return "No valid result";
   if (r.status === "cancelled") return "Stopped before it finished";
+  if (r.summary.hidden) return `${passed} of ${total} hidden cases passed`;
   if (checked) return total ? `${total} issues in ${checked} files` : `No issues in ${checked} files`;
   if (!total) return "No tests ran";
   if (cases_total) return `${cases_ok} of ${cases_total} cases within limit`;

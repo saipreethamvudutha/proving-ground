@@ -2,10 +2,11 @@
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import stats
+from . import findings, stats
+from .connectors.promptfoo import suite_version
 from .models import Baseline, Finding, Run, Target
 
-OPEN = ("New", "Confirmed", "Assigned", "Fixed", "Retested")
+MIN_TRIES = {"quality": 5, "security": 3}
 
 
 def plural(n: int, one: str, many: str) -> str:
@@ -28,7 +29,7 @@ def comparison(base: Run, new: Run) -> dict:
 
 def baseline_for(db: Session, run: Run) -> Run | None:
     return db.scalar(select(Run).join(Baseline, Baseline.run_id == Run.id)
-                     .where(Run.tool == run.tool, Run.category == run.category, Run.project_id == run.project_id)
+                     .where(Run.tool == run.tool, Run.params["suite"].astext == run.params.get("suite"), Run.project_id == run.project_id)
                      .order_by(Baseline.id.desc()).limit(1))
 
 
@@ -50,9 +51,19 @@ def evaluate(db: Session, target: Target) -> dict:
             elif run.status == "failed":
                 bad = [k for k, c in run.summary.get("cases", {}).items() if not c["ok"]]
                 reasons.append(f"{plural(len(bad), f'{suite} case is', f'{suite} cases are')} below the limit")
+            if run.target_version != target.version:
+                reasons.append(f"Version {target.version} has not been tested. The last run tested {run.target_version or 'an unknown version'}")
+            if run.status != "error":
+                if run.dataset_version != suite_version(suite):
+                    reasons.append(f"The {suite} suite has changed since the last run")
+                few = sum(c["total"] < MIN_TRIES[suite] for c in run.summary.get("cases", {}).values())
+                if few or not run.summary.get("cases"):
+                    reasons.append(f"{plural(few, 'case has', 'cases have')} fewer than {MIN_TRIES[suite]} tries")
             base = baseline_for(db, run)
             if part == "eval" and run.status != "error" and base and base.id != run.id:
                 c = comparison(base, run)
+                if not c["cases"]:
+                    reasons.append("Nothing can be compared with the approved baseline. Approve a baseline of the current suite")
                 worse = sum(x["change"] == "worse" and not x["could_be_random"] for x in c["cases"])
                 if worse:
                     reasons.append(f"{plural(worse, 'case is', 'cases are')} clearly worse than the approved baseline")
@@ -60,7 +71,7 @@ def evaluate(db: Session, target: Target) -> dict:
                     reasons.append(f"Quality dropped overall against the approved baseline (p = {c['p']})")
         if part == "security":
             n = db.scalar(select(func.count()).select_from(Finding).where(
-                Finding.target_id == target.id, Finding.severity.in_(("critical", "high")), Finding.status.in_(OPEN)))
+                Finding.target_id == target.id, Finding.severity.in_(("critical", "high")), findings.is_open()))
             if n:
                 reasons.append(f"{plural(n, 'critical or high finding is', 'critical or high findings are')} open")
         out[part] = {"passed": not reasons, "reasons": reasons, "run_id": run.id if run else None}

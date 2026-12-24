@@ -146,21 +146,19 @@ class Worker:
         if outcome.broken:
             status, error = "error", outcome.broken
         with Session.begin() as db:
-            failed_keys = set()
             for c in outcome.cases:
                 row = Result(run_id=run.id, case_id=clean(c.case_id)[:200], passed=c.passed,
                              detail=clean(c.detail), evidence_id=saved[c.source])
                 db.add(row)
-                if c.finding and not c.passed and not outcome.broken:
+                if c.finding and not c.passed and c.usable:  # an attack that worked counts, even if another request broke
                     db.flush()
-                    failed_keys.add(findings.make_key(c.finding))
                     findings.ingest(db, run, row, c.finding)
             if "retest_finding" in run.params:
-                rules = {c.finding["rule"] for c in outcome.cases if c.finding and c.passed}
-                findings.settle_retest(db, run, status, failed_keys, rules, outcome.checked)
+                db.flush()
+                findings.settle_retest(db, run, status, outcome)
             if not queue.finish(db, run.id, self.id, status, error=clean(error)[:4000],
                                 dataset_version=clean(outcome.dataset_version)[:80],
-                                summary=clean({**outcome.summary, "passed": passed, "total": total, "checked": outcome.checked}), **about):
+                                summary=clean({"passed": passed, "total": total, "checked": outcome.checked, **outcome.summary}), **about):
                 raise RuntimeError("lease lost before results were saved")
             db.add(Activity(actor=self.id, action=f"run.{status}", detail={"run": run.id}))
 

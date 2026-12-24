@@ -10,6 +10,8 @@ SCRIPTS = {
     "churn": "import os,time;end=time.time()+2\nwhile time.time()<end:\n for i in range(50): open(f't{i}','w').close()\n"
              " for i in range(50): os.remove(f't{i}')\nopen('out.json','w').write('[true]')",
     "vuln": "open('out.json','w').write('[false]')",
+    "moved": "open('out.json','w').write('[false]')",
+    "elsewhere": "open('out.json','w').write('[true]')",
     "clean": "open('out.json','w').write('[]')",
     "broken": "open('out.json','w').write('[true]')",
     "none": "open('out.json','w').write('[]')",
@@ -52,7 +54,11 @@ class FakeTool(Connector):
             time.sleep(4)
         detail = {"text": "a\x00b\ud800", "n": float("nan")} if run.params["mode"] == "hostile" else {}
         info = {"identity": ["code", "a.py", 3, "CWE-89"], "rule": "sqli", "category": "code", "title": "SQL injection",
-                "severity": "high", "location": "a.py:3"} if run.params["mode"] in ("vuln", "ok") else None
+                "severity": run.params.get("severity", "high"), "location": "a.py:3", "refs": run.params.get("refs", {})} if run.params["mode"] in ("vuln", "ok") else None
+        if run.params["mode"] == "moved":
+            info = {"identity": ["code", "a.py", "other line", "CWE-89"], "rule": "sqli", "category": "code", "title": "SQL injection", "severity": "high", "location": "a.py:9"}
         return Outcome([Case(f"c{i}", ok, detail, out.name, finding=info) for i, ok in enumerate(json.loads(out.read_text()))],
-                       checked=5 if run.params["mode"] == "clean" else 0,
+                       checked=5 if run.params["mode"] in ("clean", "moved") else 0,
+                       scanned={"a.py"} if run.params["mode"] in ("clean", "moved") else {"b.py"} if run.params["mode"] == "elsewhere" else set(),
+                       present={"a.py", "b.py"} if run.params["mode"] in ("clean", "moved", "elsewhere") else None,
                        broken="check threw" if run.params["mode"] == "broken" else "")

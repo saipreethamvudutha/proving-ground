@@ -31,6 +31,7 @@ class Target(Base):
     base_url: Mapped[str] = mapped_column(Text)
     model: Mapped[str] = mapped_column(String(100))
     version: Mapped[str] = mapped_column(String(50))
+    product: Mapped[str] = mapped_column(String(100), server_default="")  # targets of one product are versions of each other
     approved: Mapped[bool] = mapped_column(default=False, server_default="false")
 
 

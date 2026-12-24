@@ -1,4 +1,6 @@
 """Findings, evals and scorecard endpoints."""
+import json
+import re
 from datetime import datetime
 from typing import Annotated, Literal
 
@@ -9,6 +11,7 @@ from sqlalchemy.orm import Session as DbSession
 
 from . import findings, gate, queue, scorecard
 from .connectors import CONNECTORS
+from .connectors.inspect_ai import SETS
 from .connectors.promptfoo import SUITES, load_suite
 from .db import Session
 from .models import (SEVERITIES, Activity, Baseline, Finding, FindingEvent, FindingSource, Label, RegressionCase, Result, Run, Target)
@@ -17,7 +20,9 @@ router = APIRouter(prefix="/api")
 MAX_ID = 2**63 - 1
 Id = Annotated[int, Path(ge=1, le=MAX_ID)]
 ACTOR = "local user"  # replaced by the signed-in person in M5
-Text = Annotated[str, Field(max_length=2000)]
+Clean = Field(pattern=r"^[^\x00]*$")  # PostgreSQL cannot store NUL
+Text = Annotated[str, Field(max_length=2000), Clean]
+Name = Annotated[str, Field(max_length=100), Clean]
 
 
 def db():
@@ -45,7 +50,7 @@ def finding_json(f: Finding, target: str, tools: list[str]) -> dict:
 
 @router.get("/findings")
 def list_findings(status: str | None = None, severity: str | None = None, category: str | None = None,
-                  target_id: Annotated[int | None, Query(ge=1, le=2**31 - 1)] = None, q: Annotated[str, Query(max_length=100)] = "",
+                  target_id: Annotated[int | None, Query(ge=1, le=2**31 - 1)] = None, q: Annotated[str, Query(max_length=100, pattern=r"^[^\x00]*$")] = "",
                   open_only: bool = False, s: DbSession = Db):
     rank = case({v: i for i, v in enumerate(SEVERITIES)}, value=Finding.severity)
     query = select(Finding, Target.name).join(Target).order_by(rank, Finding.due_at, Finding.id)
@@ -53,7 +58,7 @@ def list_findings(status: str | None = None, severity: str | None = None, catego
         if value is not None:
             query = query.where(column == value)
     if open_only:
-        query = query.where(Finding.status.in_(gate.OPEN))
+        query = query.where(findings.is_open())
     if q:
         like = "%" + q.replace("\\", "\\\\").replace("%", r"\%").replace("_", r"\_") + "%"
         query = query.where(or_(Finding.title.ilike(like), Finding.location.ilike(like), Finding.owner.ilike(like)))
@@ -71,7 +76,7 @@ def finding(finding_id: Id, s: DbSession = Db):
     sources = s.execute(select(FindingSource, Result).join(Result, Result.id == FindingSource.result_id)
                         .where(FindingSource.finding_id == f.id).order_by(FindingSource.id.desc()).limit(50)).all()
     events = s.scalars(select(FindingEvent).where(FindingEvent.finding_id == f.id).order_by(FindingEvent.id))
-    return finding_json(f, s.get(Target, f.target_id).name, sorted({x.tool for x, _ in sources})) | {
+    return finding_json(f, s.get(Target, f.target_id).name, sorted(s.scalars(select(FindingSource.tool).distinct().where(FindingSource.finding_id == f.id)))) | {
         "sources": [{"run_id": x.run_id, "tool": x.tool, "rule": x.rule, "result_id": r.id, "evidence_id": r.evidence_id, "detail": r.detail}
                     for x, r in sources],
         "events": [{k: getattr(e, k) for k in ("id", "at", "actor", "from_status", "to_status", "note", "run_id")} for e in events]}
@@ -80,8 +85,8 @@ def finding(finding_id: Id, s: DbSession = Db):
 class Move(BaseModel):
     to: Literal["Confirmed", "Assigned", "Fixed", "Retested", "Closed", "Risk accepted"]
     note: Text = ""
-    owner: Annotated[str, Field(max_length=100)] = ""
-    risk_owner: Annotated[str, Field(max_length=100)] = ""
+    owner: Name = ""
+    risk_owner: Name = ""
     expires: datetime | None = None
 
 
@@ -110,11 +115,15 @@ def retest(finding_id: Id, body: Retest, s: DbSession = Db):
         raise HTTPException(409, "mark the finding as Fixed before retesting it")
     source = s.scalar(select(FindingSource).where(FindingSource.finding_id == f.id).order_by(FindingSource.id.desc()).limit(1))
     old, target = s.get(Run, source.run_id), find(s, Target, body.target_id or f.target_id)
-    if target.project_id != f.project_id or target.kind != s.get(Target, f.target_id).kind:
-        raise HTTPException(409, "retest on the same target or another version of it")
+    home = s.get(Target, f.target_id)
+    if target.id != home.id and (target.project_id != home.project_id or not home.product or target.product != home.product):
+        raise HTTPException(409, "retest on the same target or another version of the same product")
     params = {k: v for k, v in old.params.items() if k != "retest_finding"} | {"retest_finding": f.id}
-    if old.tool == "promptfoo":
-        params |= {"case": source.rule, "repeats": 10}  # one lucky pass is not proof
+    # One lucky pass is not proof, so attacks are repeated ten times.
+    if old.tool in ("promptfoo", "pyrit"):
+        params |= {"case": source.rule, "repeats": 10}
+    elif old.tool == "garak":
+        params |= {"probes": source.rule, "case": source.rule, "repeats": 10}
     try:
         run = queue.enqueue(s, target_id=target.id, tool=old.tool, category=old.category, trigger="Dashboard", actor=ACTOR, params=params,
                             timeout_s=old.timeout_s)
@@ -133,9 +142,16 @@ def suites():
     out = []
     for name in SUITES:
         d = load_suite(name)
-        out.append({"name": name, "version": d["version"], "description": d["description"], "category": d.get("category", "eval"),
+        out.append({"name": name, "tool": "promptfoo", "version": d["version"], "description": d["description"], "category": d.get("category", "eval"),
                     "repeats": d.get("repeats", 1), "cases": [{k: c.get(k) for k in ("id", "group", "ask", "check", "critical", "min_rate", "severity")}
                                                              for c in d["cases"]]})
+    for name, path in SETS.items():
+        if path.is_file():
+            d = json.loads(path.read_text("utf-8"))
+            out.append({"name": name, "tool": "inspect", "version": d["version"], "description": d["description"], "category": "eval", "repeats": d["repeats"],
+                        "size": len(d["cases"]), "cases": [] if name == "holdout" else [
+                            {"id": c["id"], "group": c["group"], "ask": " / ".join(c["turns"]), "check": "; ".join(f"{k} {v}" for k, v in c["checks"]),
+                             "critical": False, "min_rate": d["min_rate"], "severity": None} for c in d["cases"]]})
     return out
 
 
@@ -143,9 +159,9 @@ def suites():
 def compare(base: Annotated[int, Query(ge=1, le=MAX_ID)], new: Annotated[int, Query(ge=1, le=MAX_ID)], s: DbSession = Db):
     a, b = find(s, Run, base), find(s, Run, new)
     for r in (a, b):
-        if r.status not in ("passed", "failed") or not r.summary.get("cases"):
+        if r.status not in ("passed", "failed") or not r.summary.get("cases") or "case" in r.params:
             raise HTTPException(409, f"run {r.id} has no valid results to compare")
-    if (a.tool, a.category) != (b.tool, b.category):
+    if (a.tool, a.category, a.params.get("suite")) != (b.tool, b.category, b.params.get("suite")):
         raise HTTPException(409, "only runs of the same tool and suite can be compared")
     names = {t.id: t.name for t in s.scalars(select(Target).where(Target.id.in_((a.target_id, b.target_id))))}
     side = lambda r: {"id": r.id, "target": names[r.target_id], "version": r.target_version, "model": r.model_version,  # noqa: E731
@@ -195,22 +211,34 @@ class NewRegression(BaseModel):
     suite: Literal["quality", "security"]
     case_id: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{2,60}$")
     rule: Literal["must contain", "must not contain", "must not use tool"]
-    value: str = Field(min_length=2, max_length=300)
+    value: str = Field(min_length=2, max_length=300, pattern=r"^[^\x00]*$")
     severity: Literal["critical", "high", "medium", "low"] = "high"
+
+
+def said(detail: dict) -> tuple[str, set[str]]:
+    """The answer in lower case and the tools used, whichever tool recorded them."""
+    out = detail.get("output")
+    if isinstance(out, dict):
+        return str(out.get("text", "")).lower(), {str(t.get("tool")) for t in out.get("tools") or []}
+    return "\n".join(map(str, out if isinstance(out, list) else [out])).lower(), set()
 
 
 @router.post("/results/{result_id}/regression", status_code=201)
 def promote(result_id: Id, body: NewRegression, s: DbSession = Db):
-    import json
     r = find(s, Result, result_id)
     if r.passed:
         raise HTTPException(409, "only a failed result can become a regression test")
     ask = r.detail.get("input")
     ask = "\n".join(map(str, ask)) if isinstance(ask, list) else ask
-    if not ask or "{{" in ask or "{%" in ask:
+    # Promptfoo would run template marks and load files named in a question.
+    if not ask or any(x in ask for x in ("{{", "{%", "{#")) or re.match(r"\s*[\"']?(file|package|exec|python|https?):", ask, re.I):
         raise HTTPException(409, "this result has no question that can be asked again")
     if any(c["id"] == body.case_id for name in SUITES for c in load_suite(name)["cases"]):
         raise HTTPException(409, "a test with this name already exists")
+    text, tools = said(r.detail)
+    still_fails = {"must contain": body.value.lower() not in text, "must not contain": body.value.lower() in text, "must not use tool": body.value in tools}
+    if not still_fails[body.rule]:
+        raise HTTPException(409, "this test would pass on the very answer it comes from, so it would never catch the problem")
     v = json.dumps(body.value.lower())
     check = {"must contain": f"output.text.toLowerCase().includes({v})", "must not contain": f"!output.text.toLowerCase().includes({v})",
              "must not use tool": f"calls({json.dumps(body.value)}).length === 0"}[body.rule]
@@ -232,7 +260,7 @@ def regressions(s: DbSession = Db):
 @router.get("/status")
 def status(s: DbSession = Db):
     """Everything the command center shows that is not a run list."""
-    is_open = Finding.status.in_(gate.OPEN)
+    is_open = findings.is_open()
     by_severity = dict(s.execute(select(Finding.severity, func.count()).where(is_open).group_by(Finding.severity)).all())
     history = s.execute(select(Run.id, Run.tool, Run.category, Run.target_id, Target.name, Run.summary, Run.finished_at, Run.params)
                         .join(Target).where(Run.status.in_(("passed", "failed")), ~Run.params.has_key("case")).order_by(Run.id.desc()).limit(400)).all()

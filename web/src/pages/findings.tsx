@@ -49,7 +49,7 @@ export function FindingPage({ id }: { id: string }) {
   const act = async (work: () => Promise<string>) => { setBusy(true); try { setNote(await work()); setOpen(null); await reload(); } catch (e) { setNote(message(e)); } setBusy(false); };
   const move = (to: FindingStatus) => act(async () => { await post(`/api/findings/${id}/move`, { to, note: form.note, owner: form.owner, risk_owner: form.risk_owner, expires: form.expires ? new Date(`${form.expires}T23:59:59`).toISOString() : null }); setForm({ note: "", owner: "", risk_owner: "", expires: "" }); return `Status changed to ${to}.`; });
   if (!f) return <State error={error} loading />;
-  const kind = targets.data?.find((t) => t.id === f.target_id)?.kind, r = f.refs;
+  const home = targets.data?.find((t) => t.id === f.target_id), r = f.refs;
   const field = (k: keyof typeof form, label: string, type = "text") => <label>{label}<input type={type} required={open === "Risk accepted"} value={form[k]} onChange={(e) => setForm({ ...form, [k]: e.target.value })} /></label>;
   const steps: FindingStatus[] = ["New", "Confirmed", "Assigned", "Fixed", "Retested", "Closed"], at = steps.indexOf(f.status);
   return <>
@@ -60,7 +60,7 @@ export function FindingPage({ id }: { id: string }) {
     {f.status === "Risk accepted" && <div className="note warn"><Icon name="warn" /><span>{f.risk_owner} accepted this risk until {f.risk_expires && day(f.risk_expires)}: {f.risk_reason}</span></div>}
     {f.status === "Fixed" && <Panel title="Prove the repair"><p>A finding counts as fixed only after the check that found it runs again and passes.</p>
       <form className="filters" onSubmit={(e) => { e.preventDefault(); void act(async () => { const x = await post<{ id: number }>(`/api/findings/${id}/retest`, { target_id: Number(where || f.target_id) }); return `Retest queued as run ${x.id}.`; }); }}>
-        <label>Test this version<select value={where || f.target_id} onChange={(e) => setWhere(e.target.value)}>{targets.data?.filter((t) => t.kind === kind && t.approved).map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select></label><button className="btn primary" disabled={busy}>Run retest</button></form></Panel>}
+        <label>Test this version<select value={where || f.target_id} onChange={(e) => setWhere(e.target.value)}>{targets.data?.filter((t) => t.approved && (t.id === f.target_id || (!!home?.product && t.product === home.product))).map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select></label><button className="btn primary" disabled={busy}>Run retest</button></form></Panel>}
     <div className="cols"><div>
       <Panel title="Why it matters"><p>{f.severity_reason || "The tool gave no reason."}</p></Panel>
       <Panel title="Evidence" side="Raw tool output, shown as text">{f.sources.map((s, i) => <details key={s.result_id} open={i === 0}><summary>{s.tool} <span className="mono dim">{s.rule}</span></summary><Fields value={s.detail} /><p className="btns"><a href={`#/run/${s.run_id}`}>Run {s.run_id}</a><Out href={`/api/evidence/${s.evidence_id}`}>Open raw evidence</Out></p></details>)}</Panel></div>

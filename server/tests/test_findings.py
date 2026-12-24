@@ -7,7 +7,7 @@ from sqlalchemy import select, update
 from fake_tool import FakeTool
 from pg import api, findings, queue
 from pg.db import Session
-from pg.models import Finding, Run
+from pg.models import Finding, Run, Target
 from pg.worker import Worker
 
 H = {"X-PG-Request": "1"}
@@ -71,11 +71,12 @@ def test_nobody_can_set_retested_by_hand(client, target):
     assert client.post(f"/api/findings/{f.id}/move", json={"to": "New"}, headers=H).status_code == 422
 
 
-@pytest.mark.parametrize("mode,status", [("ok", "Retested"), ("clean", "Retested"), ("vuln", "Assigned"), ("none", "Fixed"), ("crash", "Fixed"), ("broken", "Fixed")])
+@pytest.mark.parametrize("mode,status", [("ok", "Retested"), ("clean", "Retested"), ("moved", "Assigned"), ("elsewhere", "Fixed"), ("vuln", "Assigned"), ("none", "Fixed"), ("crash", "Fixed"), ("broken", "Fixed")])
 def test_only_a_real_passing_retest_counts(client, target, mode, status):
     f = to_fixed(client, target)
     retest(client, f, mode)
-    assert only(target).status == status
+    with Session() as db:
+        assert db.get(Finding, f.id).status == status
 
 
 def test_problem_that_returns_is_reopened(client, target):
@@ -122,3 +123,65 @@ def test_filters_and_search(client, target):
     base = f"/api/findings?target_id={target.id}"
     assert len(client.get(base + "&q=sql&open_only=true&severity=high").json()) == 1
     assert client.get(base + "&q=%25").json() == [] and client.get(base + "&status=Closed").json() == []
+
+
+def test_retest_needs_the_same_product(client, target):
+    f = to_fixed(client, target)
+    with Session.begin() as db:
+        other = Target(project_id=target.project_id, name=target.name + "x", kind="fake", base_url="http://x", model="m", version="1", approved=True, product="B")
+        db.add(other)
+        db.flush()
+        oid = other.id
+    ask = lambda: client.post(f"/api/findings/{f.id}/retest", json={"target_id": oid}, headers=H).status_code  # noqa: E731
+    assert ask() == 409
+    with Session.begin() as db:
+        db.execute(update(Target).where(Target.id.in_((oid, target.id))).values(product="A"))
+    assert ask() == 202
+
+
+def test_new_facts_raise_severity_and_shorten_the_deadline(client, target):
+    scan(target, "vuln", severity="medium", refs={"kev": False, "cwe": ["CWE-1"]})
+    before = only(target)
+    scan(target, "vuln", severity="critical", refs={"kev": True})
+    f = only(target)
+    assert f.severity == "critical" and f.refs == {"kev": True, "cwe": ["CWE-1"]} and f.due_at < before.due_at
+    scan(target, "vuln", severity="low")
+    assert only(target).severity == "critical"
+
+
+def test_reopened_finding_gets_a_new_deadline(client, target):
+    f = to_fixed(client, target)
+    retest(client, f, "ok")
+    with Session.begin() as db:
+        db.execute(update(Finding).where(Finding.id == f.id).values(due_at=datetime.now(timezone.utc) - timedelta(days=200)))
+    scan(target, "vuln")
+    assert only(target).due_at > datetime.now(timezone.utc) + timedelta(days=29)
+
+
+def test_two_workers_can_report_the_same_new_problem(target):
+    from concurrent.futures import ThreadPoolExecutor
+    from pg.models import Evidence, FindingSource, Result
+    info = {"identity": ["code", "race"], "rule": "r", "category": "code", "title": "t", "severity": "high"}
+    run = scan(target, "clean")
+
+    def report(_):
+        with Session.begin() as db:
+            ev = Evidence(run_id=run, name="r", path="p", sha256="0", size=0)
+            db.add(ev)
+            db.flush()
+            r = Result(run_id=run, case_id="x", passed=False, detail={}, evidence_id=ev.id)
+            db.add(r)
+            db.flush()
+            findings.ingest(db, db.get(Run, run), r, info)
+    with ThreadPoolExecutor(8) as pool:
+        list(pool.map(report, range(16)))
+    with Session() as db:
+        f = only(target)
+        assert len(db.scalars(select(FindingSource).where(FindingSource.finding_id == f.id)).all()) == 16
+
+
+def test_nul_characters_are_refused_not_a_server_error(client, target):
+    scan(target, "vuln")
+    f = only(target)
+    assert move(client, f, "Closed", note="a\x00b").status_code == 422
+    assert client.get("/api/findings?q=%00").status_code == 422

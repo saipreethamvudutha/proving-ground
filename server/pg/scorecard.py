@@ -16,7 +16,10 @@ def _match(entry: dict, d: dict) -> bool:
         return str(d.get("package", "")).lower() == entry["package"]
     if d.get("package") or d.get("file") != entry["file"]:
         return False
-    return d.get("rule") == entry["rule"] if "rule" in entry else d.get("line") == entry["line"]
+    if "rule" in entry:
+        return d.get("rule") == entry["rule"]
+    # Another rule on the same line is a different report, not a hit.
+    return d.get("line") == entry["line"] and ("rules" not in entry or d.get("rule") in entry["rules"])
 
 
 def build(db: Session) -> list[dict]:

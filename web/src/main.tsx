@@ -1,4 +1,4 @@
-import { StrictMode, useEffect, useMemo, useRef, useState } from "react";
+import { Component, StrictMode, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import "@fontsource/ibm-plex-sans/latin-400.css";
 import "@fontsource/ibm-plex-sans/latin-500.css";
@@ -33,6 +33,12 @@ function Palette({ tools, close }: { tools: Tool[]; close: () => void }) {
     <ul id="found" role="listbox" aria-label="Results">{items.map((i, n) => <li key={i.href} id={`found-${n}`} role="option" aria-selected={n === at} onPointerMove={() => setAt(n)} onClick={() => open(i.href)}><span>{i.text}</span><small>{i.kind}</small></li>)}</ul>{!items.length && <div className="empty">Nothing matches.</div>}</dialog>;
 }
 
+class Guard extends Component<{ children: ReactNode }, { broken: boolean }> {
+  state = { broken: false };
+  static getDerivedStateFromError() { return { broken: true }; }
+  render() { return this.state.broken ? <div role="alert" className="note bad"><span>This page could not show the data it received. The raw evidence is still stored. <button className="link" onClick={() => this.setState({ broken: false })}>Try again</button></span></div> : this.props.children; }
+}
+
 function App() {
   const [hash, setHash] = useState(location.hash || "#/");
   const [theme, setTheme] = useStored("theme", matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
@@ -65,7 +71,7 @@ function App() {
       <div className="right">{page === "" && <div className="switch" role="group" aria-label="View">{(["analyst", "executive"] as const).map((v) => <button key={v} aria-pressed={view === v} onClick={() => setView(v)}>{v === "analyst" ? "Analyst" : "Executive"}</button>)}</div>}
         {page === "" && <button className="btn ghost" onClick={() => void (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen())}><Icon name="expand" />{wall ? "Leave wall mode" : "Wall mode"}</button>}
         <button className="btn ghost" aria-label={theme === "dark" ? "Use light theme" : "Use dark theme"} title={theme === "dark" ? "Use light theme" : "Use dark theme"} onClick={() => setTheme(theme === "dark" ? "light" : "dark")}><Icon name={theme === "dark" ? "sun" : "moon"} /></button></div></header>
-      <main id="main" tabIndex={-1}>{page === "" ? <Center view={view} /> : page === "findings" ? <Findings query={query} /> : page === "finding" ? <FindingPage key={arg} id={arg} /> : page === "evals" ? <Evals query={query} /> : page === "scorecard" ? <Scorecard /> : page === "tool" ? <ToolPage key={arg} name={arg} pinned={pins.includes(arg)} pin={() => pin(arg)} /> : page === "run" ? <RunPage key={arg} id={arg} /> : page === "activity" ? <Activity /> : <Head title="Page not found" sub="Use the menu to find what you need." />}</main></div>
+      <main id="main" tabIndex={-1}><Guard key={here}>{page === "" ? <Center view={view} /> : page === "findings" ? <Findings query={query} /> : page === "finding" ? <FindingPage key={arg} id={arg} /> : page === "evals" ? <Evals query={query} /> : page === "scorecard" ? <Scorecard /> : page === "tool" ? <ToolPage key={arg} name={arg} pinned={pins.includes(arg)} pin={() => pin(arg)} /> : page === "run" ? <RunPage key={arg} id={arg} /> : page === "activity" ? <Activity /> : <Head title="Page not found" sub="Use the menu to find what you need." />}</Guard></main></div>
     {search && <Palette tools={list} close={() => setSearch(false)} />}</div>;
 }
 

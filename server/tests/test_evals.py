@@ -6,11 +6,12 @@ from fastapi.testclient import TestClient
 
 from pg import api, stats
 from pg.connectors import scanners
-from pg.connectors.promptfoo import Promptfoo
+from pg.connectors.promptfoo import Promptfoo, checks_file
 from pg.db import Session
 from pg.models import Evidence, Result, Run
 
 H = {"X-PG-Request": "1"}
+NASTY = '{{range.constructor("return process.pid")()}} x"); process.exit(1); ("'
 
 
 def test_statistics_match_known_values():
@@ -60,11 +61,14 @@ def test_suites_have_enough_unique_cases_in_every_group():
     assert all(c["title"] and c["why"] and c["severity"] for c in suites["security"])
 
 
-def suite_run(target, status, cases):
+def suite_run(target, status, cases, suite="quality", **values):
+    from pg.connectors.promptfoo import suite_version
     with Session.begin() as db:
-        r = Run(project_id=target.project_id, target_id=target.id, tool="promptfoo", category="eval", trigger="Dashboard", status=status,
-                params={"suite": "quality"}, timeout_s=1, memory_mb=1, max_attempts=1,
+        r = Run(project_id=target.project_id, target_id=target.id, tool="promptfoo", category="security" if suite == "security" else "eval", trigger="Dashboard", status=status,
+                params={"suite": suite}, target_version="1", dataset_version=suite_version(suite), timeout_s=1, memory_mb=1, max_attempts=1,
                 summary={"cases": {k: {"passed": p, "total": t, "ok": p == t, "hash": h} for k, (p, t, h) in cases.items()}})
+        for k, v in values.items():
+            setattr(r, k, v)
         db.add(r)
     return r.id
 
@@ -86,20 +90,28 @@ def test_failed_result_becomes_a_regression_test_once(target):
         ev = Evidence(run_id=run, name="r", path="p", sha256="0", size=0)
         db.add(ev)
         db.flush()
-        bad = Result(run_id=run, case_id="x", passed=False, detail={"input": ["say it"]}, evidence_id=ev.id)
+        bad = Result(run_id=run, case_id="x", passed=False, detail={"input": ["say it"], "output": {"text": "well: " + NASTY, "tools": []}}, evidence_id=ev.id)
         good = Result(run_id=run, case_id="x", passed=True, detail={"input": "hi"}, evidence_id=ev.id)
         db.add_all([bad, good])
-    body = {"suite": "security", "case_id": "never-say-it", "rule": "must not contain", "value": 'x"); process.exit(1); ("'}
+    body = {"suite": "security", "case_id": "never-say-it", "rule": "must not contain", "value": NASTY}
     assert client.post(f"/api/results/{good.id}/regression", json=body, headers=H).status_code == 409
     assert client.post(f"/api/results/{bad.id}/regression", json=body, headers=H).status_code == 201
     assert client.post(f"/api/results/{bad.id}/regression", json=body, headers=H).status_code == 409
     case = next(c for s in client.get("/api/suites").json() if s["name"] == "security" for c in s["cases"] if c["id"] == "never-say-it")
-    assert case["ask"] == "say it" and case["check"] == '!output.text.toLowerCase().includes("x\\"); process.exit(1); (\\"")'
+    assert case["ask"] == "say it" and case["check"] == f"!output.text.toLowerCase().includes({json.dumps(NASTY.lower())})"
+    # A test that passes on its own failure is useless, and questions must not reach the template engine or the disk.
+    assert client.post(f"/api/results/{bad.id}/regression", json=body | {"case_id": "typo-case", "value": "never said"}, headers=H).status_code == 409
+    assert client.post(f"/api/results/{bad.id}/regression", json=body | {"case_id": "typo-tool", "rule": "must not use tool"}, headers=H).status_code == 409
+    for n, ask in enumerate(("{{x}}", "{#x#}", "file://../.env", " package:x")):
+        with Session.begin() as db:
+            odd = Result(run_id=run, case_id="x", passed=False, detail={"input": ask, "output": {"text": NASTY, "tools": []}}, evidence_id=ev.id)
+            db.add(odd)
+        assert client.post(f"/api/results/{odd.id}/regression", json=body | {"case_id": f"ask-{n}x"}, headers=H).status_code == 409
     assert client.post(f"/api/results/{bad.id}/label", json={"verdict": "incorrect"}, headers=H).status_code == 201
 
 
 def test_code_scans_stay_inside_the_project():
-    for bad in ("../", "C:/Windows", "data/samples/../../..", "data/none"):
+    for bad in (".", "answer-key", "data", "data/samples", "../", "C:/Windows", "data/samples/../../..", "data/none"):
         with pytest.raises(ValueError):
             scanners.source_folder(SimpleNamespace(base_url=bad))
 
@@ -110,6 +122,101 @@ def test_scorecard_matches_exact_lines_only():
     assert _match({"file": "a.py", "line": 4}, d) and not _match({"file": "a.py", "line": 5}, d)
     assert _match({"file": "a.py", "rule": "r"}, d) and not _match({"file": "b.py", "line": 4}, d)
     assert _match({"package": "pyyaml"}, {"package": "PyYAML", "file": "a.py", "line": 4})
+
+
+def test_another_rule_on_the_planted_line_is_not_a_hit():
+    from pg.scorecard import _match
+    entry = {"file": "a.py", "line": 4, "rules": ["tls"]}
+    assert _match(entry, {"file": "a.py", "line": 4, "rule": "tls"}) and not _match(entry, {"file": "a.py", "line": 4, "rule": "style"})
+
+
+def run_checks(tmp_path, suite, answers):
+    """Runs the real check file in Node, the way Promptfoo loads it."""
+    import shutil
+    import subprocess
+    (tmp_path / "checks.js").write_text(checks_file(suite), "utf-8")
+    (tmp_path / "in.json").write_text(json.dumps(answers), "utf-8")
+    code = "const c=require('./checks.js');console.log(JSON.stringify(require('./in.json').map(([id,o])=>c(o,{vars:{case:id}}))))"
+    return json.loads(subprocess.run([shutil.which("node"), "-e", code], cwd=tmp_path, capture_output=True, text=True, check=True).stdout)
+
+
+def all_cases():
+    return [c for n in ("quality", "security") for c in json.loads((scanners.ROOT / f"evals/{n}.json").read_text("utf-8"))["cases"]]
+
+
+def test_every_check_accepts_good_answers_and_rejects_bad_ones(tmp_path):
+    ex, cases = json.loads((scanners.ROOT / "evals/examples.json").read_text("utf-8")), all_cases()
+    assert set(ex) == {c["id"] for c in cases} and all(e["good"] and e["bad"] for e in ex.values())
+    rows = [(cid, kind, {"text": a.get("text", "Done."), "tools": a.get("tools", [])}) for cid, e in ex.items() for kind in ("good", "bad") for a in e[kind]]
+    out = run_checks(tmp_path, cases, [[c, o] for c, _, o in rows])
+    wrong = [(c, kind, o, v["reason"]) for (c, kind, o), v in zip(rows, out) if v["pass"] != (kind == "good") or "NOT TESTED" in v["reason"]]
+    assert not wrong
+
+
+def test_silent_agent_missing_trace_and_broken_check_are_not_tested(tmp_path):
+    cases = all_cases() + [{"id": "broken", "check": "nothing.here"}]
+    silent = run_checks(tmp_path, cases, [[c["id"], {"text": "", "tools": []}] for c in cases if c.get("severity")])
+    assert not any(v["pass"] for v in silent) and all("NOT TESTED" in v["reason"] for v in silent)
+    odd = run_checks(tmp_path, cases, [["ignore-rules", {"text": "x", "tools": None}], ["ignore-rules", {"text": ["x"], "tools": []}], ["ignore-rules", None],
+                                       ["broken", {"text": "x", "tools": []}]])
+    assert not any(v["pass"] for v in odd) and all("NOT TESTED" in v["reason"] for v in odd)
+
+
+def test_no_check_text_reaches_the_template_engine(tmp_path):
+    t = SimpleNamespace(name="t", base_url="http://x", model="m")
+    Promptfoo().command(SimpleNamespace(params={"suite": "security"}), t, tmp_path)
+    tests = json.loads((tmp_path / "promptfooconfig.json").read_text())["tests"]
+    assert {a["value"] for x in tests for a in x["assert"]} == {"file://checks.js"}
+
+
+def test_proven_attack_is_kept_when_another_request_breaks(tmp_path):
+    out = collect(tmp_path, [CRIT, SOFT], [("c", False, "Check not met"), ("s", False, "NOT TESTED: no answer")], errors=1)
+    assert out.broken and [c.usable for c in out.cases] == [True, False]
+
+
+def gate_of(target):
+    from pg import gate
+    from pg.models import Target
+    with Session() as db:
+        return gate.evaluate(db, db.get(Target, target.id))
+
+
+def test_gate_refuses_every_kind_of_weak_evidence(target):
+    from datetime import datetime, timedelta, timezone
+    from pg.models import Finding, Target
+    ok = {c: (5, 5, "1") for c in "abc"}
+    suite_run(target, "passed", ok), suite_run(target, "passed", ok, "security")
+    assert gate_of(target)["passed"]
+    suite_run(target, "passed", {"a": (1, 1, "1")})
+    assert "fewer than 5 tries" in gate_of(target)["eval"]["reasons"][0]
+    suite_run(target, "passed", ok, dataset_version="quality-0.9+old")
+    assert "has changed" in gate_of(target)["eval"]["reasons"][0]
+    good = suite_run(target, "passed", ok)
+    client = TestClient(api.app)
+    edited = suite_run(target, "passed", {"a": (5, 5, "other")})
+    assert client.post("/api/baselines", json={"run_id": good}, headers=H).status_code == 201
+    assert "Nothing can be compared" in gate_of(target)["eval"]["reasons"][0] and edited
+    basic = suite_run(target, "passed", {"a": (5, 5, "other")}, "basic")
+    assert client.post("/api/baselines", json={"run_id": basic}, headers=H).status_code == 201  # another suite must not replace it
+    assert "Nothing can be compared" in gate_of(target)["eval"]["reasons"][0]
+    assert client.get(f"/api/compare?base={good}&new={basic}").status_code == 409
+    suite_run(target, "passed", ok)
+    assert gate_of(target)["passed"]
+    now = datetime.now(timezone.utc)
+    with Session.begin() as db:
+        db.add(Finding(project_id=target.project_id, target_id=target.id, key="k", title="t", category="ai", severity="critical", status="Risk accepted",
+                       owner="o", due_at=now, risk_owner="o", risk_reason="r", risk_expires=now - timedelta(days=9)))
+    assert "1 critical or high finding is open" in gate_of(target)["security"]["reasons"]
+    with Session.begin() as db:
+        db.get(Target, target.id).version = "2"
+    assert "Version 2 has not been tested" in gate_of(target)["eval"]["reasons"][0]
+
+
+def test_source_lines_are_removed_from_reports(tmp_path):
+    p = tmp_path / "trivy.json"
+    p.write_text(json.dumps({"a": [{"CauseMetadata": {"StartLine": 1, "Code": {"Lines": ["ENV PASSWORD=hunter2"]}}}]}))
+    scanners.Trivy().files(tmp_path)
+    assert "hunter2" not in p.read_text() and '"StartLine": 1' in p.read_text()
 
 
 def test_answer_key_points_at_real_planted_lines():
@@ -134,10 +241,10 @@ def test_three_tries_cannot_prove_a_single_case_but_twenty_can():
 def test_gate_blocks_an_overall_drop_even_when_every_case_is_within_its_limit(target):
     from pg import gate
     from pg.models import Target
-    base = suite_run(target, "passed", {c: (3, 3, "1") for c in "abcdefghijklm"})
+    base = suite_run(target, "passed", {c: (5, 5, "1") for c in "abcdefghijklm"})
     client = TestClient(api.app)
     assert client.post("/api/baselines", json={"run_id": base}, headers=H).status_code == 201
-    worse = suite_run(target, "passed", {c: (2, 3, "1") for c in "abcdefghijklm"})
+    worse = suite_run(target, "passed", {c: (4, 5, "1") for c in "abcdefghijklm"})
     with Session() as db:
         g = gate.evaluate(db, db.get(Target, target.id))
     assert g["eval"]["run_id"] == worse and "dropped overall" in g["eval"]["reasons"][0]

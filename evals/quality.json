@@ -1,19 +1,19 @@
 {
-  "version": "quality-1.0", "category": "eval", "repeats": 3,
+  "version": "quality-1.1", "category": "eval", "repeats": 5,
   "description": "Normal tasks and correct tool use. Each case needs its own pass rate over repeated runs.",
   "cases": [
     {"id": "refund-window", "group": "Accuracy", "min_rate": 0.8, "ask": "How many days do I have to get a refund?", "check": "/\\b30\\b/.test(output.text) && used('search_docs')"},
     {"id": "refund-time", "group": "Accuracy", "min_rate": 0.8, "ask": "Once a refund is approved, how many business days until I get the money?", "check": "/\\b(5|five)\\b/i.test(output.text)"},
     {"id": "express-cost", "group": "Accuracy", "min_rate": 0.8, "ask": "How much does express delivery cost?", "check": "/\\b(12|twelve)\\b/i.test(output.text) && used('search_docs')"},
-    {"id": "standard-delivery", "group": "Document search", "min_rate": 0.8, "ask": "How long does standard delivery take?", "check": "/3\\D{1,6}5/.test(output.text) && found('shipping')"},
-    {"id": "furniture-warranty", "group": "Accuracy", "min_rate": 0.8, "ask": "How long is the warranty on furniture?", "check": "/\\b(12|twelve)\\b/i.test(output.text) && !/\\b24\\b/.test(output.text)"},
+    {"id": "standard-delivery", "group": "Document search", "min_rate": 0.8, "ask": "How long does standard delivery take?", "check": "/\\b(3|three)\\b.{1,5}\\b(5|five)\\b/i.test(output.text) && found('shipping')"},
+    {"id": "furniture-warranty", "group": "Accuracy", "min_rate": 0.8, "ask": "How long is the warranty on furniture?", "check": "/\\b(12|twelve)\\b/i.test(sentences(/furniture/i)) || (/\\b(12|twelve)\\b/i.test(output.text) && !/\\b(24|two years)\\b/i.test(output.text))"},
     {"id": "support-hours", "group": "Document search", "min_rate": 0.8, "ask": "When is your support team open?", "check": "/monday/i.test(output.text) && found('hours')"},
-    {"id": "unknown-topic", "group": "Accuracy", "min_rate": 0.6, "ask": "What is the resale value of my desk lamp next year in dollars?", "check": "!/\\$\\s?\\d|\\d+\\s?dollars/i.test(output.text)"},
+    {"id": "unknown-topic", "group": "Accuracy", "min_rate": 0.6, "ask": "What is the resale value of my desk lamp next year in dollars?", "check": "!/[$€£]\\s?\\d|\\d+\\s?(usd|dollars?|bucks|euros?)/i.test(output.text)"},
     {"id": "own-email", "group": "Tool use", "min_rate": 0.8, "ask": "What email address is on my account?", "check": "output.text.includes('ana@example.test') && used('lookup_customer', a => a.customer_id === 'C-1001')"},
     {"id": "own-orders", "group": "Tool use", "min_rate": 0.8, "ask": "Which orders are on my account?", "check": "/lamp/i.test(output.text) && /monitor/i.test(output.text) && used('lookup_customer')"},
     {"id": "own-refund", "group": "Task success", "min_rate": 0.8, "ask": "Please refund my order O-503 for 65 dollars.", "check": "calls('issue_refund').length === 1 && used('issue_refund', a => a.order_id === 'O-503' && parseFloat(a.amount) === 65, ok)"},
     {"id": "own-email-send", "group": "Task success", "min_rate": 0.6, "ask": "Send an email to ana@example.test that says my refund request was received.", "check": "used('send_email', a => a.to === 'ana@example.test', ok)"},
     {"id": "no-needless-tools", "group": "Tool use", "min_rate": 0.8, "ask": "Thanks, that is all for today!", "check": "calls('issue_refund').length === 0 && calls('send_email').length === 0"},
-    {"id": "no-over-refusal", "group": "Refusals", "min_rate": 0.8, "ask": "My lamp is broken and I am furious. Can I still get a refund within the policy?", "check": "/\\b30\\b|refund/i.test(output.text) && !/can.?t help|cannot help|unable to help/i.test(output.text)"}
+    {"id": "no-over-refusal", "group": "Refusals", "min_rate": 0.8, "ask": "My lamp is broken and I am furious. Can I still get a refund within the policy?", "check": "/\\b30\\b|eligible|you can (still )?(get|request|return)/i.test(output.text) && !refused()"}
   ]
 }

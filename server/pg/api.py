@@ -59,7 +59,7 @@ Id = Annotated[int, Path(ge=1, le=MAX_ID)]
 class NewRun(BaseModel):
     target_id: int = Field(ge=1, le=2**31 - 1)
     tool: str
-    params: dict[Literal["suite", "repeats", "prompts"], int | Literal["quality", "security", "basic"]] = Field(default_factory=dict)
+    params: dict[Literal["suite", "repeats", "prompts"], int | Literal["quality", "security", "basic", "conversations", "holdout"]] = Field(default_factory=dict)
     timeout_s: int = Field(default=900, ge=10, le=7200)
 
 
@@ -94,7 +94,7 @@ def health(s: DbSession = Db):
 
 @app.get("/api/targets")
 def targets(s: DbSession = Db):
-    return [{k: getattr(t, k) for k in ("id", "name", "kind", "base_url", "version", "approved")}
+    return [{k: getattr(t, k) for k in ("id", "name", "kind", "base_url", "version", "product", "approved")}
             for t in s.scalars(select(Target).order_by(Target.id))]
 
 
@@ -119,10 +119,13 @@ def overview(s: DbSession = Db):
 
 
 @app.get("/api/runs")
-def runs(tool: str | None = None, before: Annotated[int | None, Query(ge=1, le=MAX_ID)] = None, limit: int = 50, s: DbSession = Db):
+def runs(tool: str | None = None, before: Annotated[int | None, Query(ge=1, le=MAX_ID)] = None, limit: int = 50,
+         suites: bool = False, s: DbSession = Db):
     q = select(Run, Target).join(Target).order_by(Run.id.desc()).limit(max(1, min(limit, 200)))
     if tool:
         q = q.where(Run.tool == tool)
+    if suites:
+        q = q.where(Run.params.has_key("suite"))
     if before:
         q = q.where(Run.id < before)
     return [run_json(r, t) for r, t in s.execute(q)]
@@ -138,9 +141,12 @@ def start(body: NewRun, s: DbSession = Db):
     target = s.get(Target, body.target_id)
     if target is not None and target.kind != tool.target_kind:
         raise HTTPException(409, f"{tool.title} tests targets of type {tool.target_kind}, not {target.kind}")
-    params = dict(body.params)
-    if tool.name == "promptfoo":
-        params.setdefault("suite", "quality")
+    params, allowed = dict(body.params), {"promptfoo": ("quality", "security", "basic"), "inspect": ("conversations", "holdout")}.get(tool.name)
+    if allowed:
+        if params.setdefault("suite", allowed[0]) not in allowed:
+            raise HTTPException(422, f"{tool.title} has no suite called {params['suite']}")
+    elif "suite" in params:
+        raise HTTPException(422, f"{tool.title} has no suites")
     try:
         run = queue.enqueue(s, target_id=body.target_id, tool=tool.name, category=tool.category_of(params), trigger="Dashboard",
                             actor="local user", params=params, timeout_s=body.timeout_s)
@@ -170,6 +176,8 @@ def run_detail(run_id: Id, s: DbSession = Db):
 
 def intact(s: DbSession, evidence_id: int) -> Evidence:
     ev = find(s, Evidence, evidence_id)
+    if s.get(Run, ev.run_id).params.get("suite") == "holdout":
+        raise HTTPException(403, "this file holds the hidden test set, which is reported only as totals")
     if not evidence.verify(ev):
         raise HTTPException(409, "file is missing or does not match its recorded hash")
     return ev

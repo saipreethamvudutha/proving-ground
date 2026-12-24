@@ -1,6 +1,8 @@
 """Semgrep, Gitleaks and Trivy: read-only scanners for a local source folder."""
+import hashlib
 import json
 import os
+import re
 import subprocess
 from importlib import metadata
 from pathlib import Path
@@ -15,10 +17,10 @@ LEVEL = {"CRITICAL": "critical", "HIGH": "high", "MEDIUM": "medium", "LOW": "low
 
 
 def source_folder(target) -> Path:
-    """A code target is a folder inside this project. Nothing else may be scanned."""
+    """A code target is a folder under data/samples or data/checkouts. The repo itself also holds the answer key."""
     path = (ROOT / target.base_url).resolve()
-    if not path.is_relative_to(ROOT) or not path.is_dir():
-        raise ValueError(f"source folder not found inside the project: {target.base_url}")
+    if not path.is_dir() or not any(path.is_relative_to(ROOT / "data" / d) and path != ROOT / "data" / d for d in ("samples", "checkouts")):
+        raise ValueError(f"not an allowed source folder: {target.base_url}")
     return path
 
 
@@ -28,8 +30,28 @@ def vuln_title(pkg: str, title: str) -> str:
     return f"{pkg}: {rest.strip()}" if rest and pkg.lower() in head.lower() and len(head) < 40 else f"{pkg}: {title}"
 
 
-def count_files(folder: Path) -> int:
-    return sum(p.is_file() for p in folder.rglob("*"))
+def list_files(folder: Path) -> set[str]:
+    return {p.relative_to(folder).as_posix() for p in folder.rglob("*") if p.is_file()}
+
+
+def line_key(folder: Path, file: str, line: int) -> str:
+    """Identifies a flaw by the text of its line, so it is still the same flaw after code above it moves."""
+    path = (folder / file).resolve()
+    try:
+        text = path.read_text("utf-8", "replace").splitlines()[line - 1] if path.is_relative_to(folder) else str(line)
+    except (OSError, IndexError):
+        text = str(line)
+    return hashlib.sha256(" ".join(text.split()).encode()).hexdigest()
+
+
+def drop_source(path: Path, keys: tuple[str, ...]) -> None:
+    """Scanners copy lines of source into their reports, and those lines can hold secrets. Remove them before storing."""
+    def walk(v):
+        if isinstance(v, dict):
+            return {k: "[removed: may hold secrets]" if k in keys and x else walk(x) for k, x in v.items()}
+        return [walk(x) for x in v] if isinstance(v, list) else v
+    if path.is_file():
+        path.write_text(json.dumps(walk(json.loads(path.read_text("utf-8"))), indent=1), "utf-8")
 
 
 # The same problem under two tools' names, so it becomes one finding. Add a pair only after reading both rules.
@@ -41,8 +63,13 @@ class Scanner(Connector):
     target_kind = "code"
     uses_model = False
     report = ""
+    source_keys: tuple[str, ...] = ()
 
     def files(self, workdir: Path) -> list[Path]:
+        try:
+            drop_source(workdir / self.report, self.source_keys)
+        except ValueError:  # half a report after a crash cannot be cleaned, so it is not kept
+            return []
         return [workdir / self.report]
 
 
@@ -71,6 +98,7 @@ class Semgrep(Scanner):
     name = "semgrep"
     title = "Semgrep"
     report = "semgrep.json"
+    source_keys = ("lines", "metavars", "dataflow_trace", "fix")
     rules = ("python", "dockerfile/security")
 
     def health(self) -> Health:
@@ -86,7 +114,7 @@ class Semgrep(Scanner):
         folder = source_folder(target)
         (workdir / "meta.json").write_text(json.dumps({"folder": str(folder)}))
         configs = [x for r in self.rules for x in ("--config", str(settings.tools_dir / "semgrep-rules" / r))]
-        return Command([str(scripts / f"semgrep{EXE}"), "scan", "--metrics=off", "--no-git-ignore", "--json",
+        return Command([str(scripts / f"semgrep{EXE}"), "scan", "--metrics=off", "--no-git-ignore", "--disable-nosem", "--json",
                         "--output", str(workdir / self.report), *configs, str(folder)],
                        env={"SEMGREP_SEND_METRICS": "off", "SEMGREP_ENABLE_VERSION_CHECK": "0", "USERPROFILE": str(workdir),
                             "HOME": str(workdir), "PATH": f"{scripts}{os.pathsep}{os.environ.get('PATH', '')}"})
@@ -101,7 +129,7 @@ class Semgrep(Scanner):
                 else [extra["metadata"]["cwe"].split(":")[0]]
             rule = r["check_id"].split(".")[-1]
             twin = SAME_AS.get(rule)
-            identity = ["infra", file, twin[0]] if twin else ["code", file, line, sorted(cwes)[0] if cwes else rule]
+            identity = ["infra", file, twin[0]] if twin else ["code", file, line_key(folder, file, line), sorted(cwes)[0] if cwes else rule]
             cases.append(Case(f"{rule} {file}:{line}", False, {
                 "file": file, "line": line, "rule": rule, "message": extra["message"], "severity": extra["severity"]},
                 self.report, finding={
@@ -109,10 +137,13 @@ class Semgrep(Scanner):
                     "title": rule.replace("-", " ").capitalize(), "severity": LEVEL.get(extra["severity"], "medium"),
                     "severity_reason": f"Rated {extra['severity']} by the Semgrep rule", "location": f"{file}:{line}",
                     "refs": {"cwe": cwes}}))
-        scanned = len(data["paths"]["scanned"])
+        inside = lambda p: Path(p).relative_to(folder).as_posix() if Path(p).is_absolute() else Path(p).as_posix()  # noqa: E731
+        scanned = {inside(p) for p in data["paths"]["scanned"]}
+        partly = {inside(e["path"]) for e in data["errors"] if e.get("path")}  # for example a line it could not parse
         bad = [e for e in data["errors"] if e.get("level") == "error"]
         commit = (ROOT / "tools/semgrep-rules.commit").read_text().strip()[:12]
-        return Outcome(cases, {"files": scanned}, f"semgrep-rules@{commit}", checked=scanned,
+        return Outcome(cases, {"files": len(scanned), "partly_checked": sorted(partly)}, f"semgrep-rules@{commit}", checked=len(scanned),
+                       scanned=scanned - partly, present=list_files(folder),
                        broken=f"{len(bad)} rules or files could not be checked" if bad else "")
 
 
@@ -127,9 +158,11 @@ class Gitleaks(Scanner):
 
     def command(self, run, target, workdir):
         folder = source_folder(target)
-        (workdir / "meta.json").write_text(json.dumps({"files": count_files(folder), "folder": str(folder)}))
+        (workdir / "meta.json").write_text(json.dumps({"files": sorted(list_files(folder)), "folder": str(folder)}))
+        (workdir / "rules.toml").write_text("[extend]\nuseDefault = true\n")  # the target's own config must not switch rules off
         # Redacted: evidence must never hold a usable secret.
         return Command([str(settings.tools_dir / "gitleaks/bin" / f"gitleaks{EXE}"), "dir", str(folder), "--redact", "--no-banner",
+                        "--config", str(workdir / "rules.toml"), "--ignore-gitleaks-allow",
                         "--report-format", "json", "--report-path", str(workdir / self.report)], ok_codes=(0, 1))
 
     def collect(self, run, workdir):
@@ -141,16 +174,23 @@ class Gitleaks(Scanner):
             line, rule = f["StartLine"], f["RuleID"]
             cases.append(Case(f"{rule} {file}:{line}", False, {"file": file, "line": line, "rule": rule, "message": f["Description"]},
                               self.report, finding={
-                "identity": ["secret", file, line], "rule": rule, "category": "secret", "title": f"Exposed secret: {rule.replace('-', ' ')}",
+                "identity": ["secret", file, rule, line_key(Path(meta["folder"]), file, line)], "rule": rule, "category": "secret", "title": f"Exposed secret: {rule.replace('-', ' ')}",
                 "severity": "high", "severity_reason": "A stored secret may still be valid. Rotate it, then remove it.",
                 "location": f"{file}:{line}", "refs": {"cwe": ["CWE-798"]}}))
-        return Outcome(cases, {"files": meta["files"]}, "gitleaks built-in rules", checked=meta["files"])
+        # Gitleaks logs how much it read. Without that line nothing was scanned. An ignore file in the target hides results.
+        log = (workdir / "console.log").read_text("utf-8", "replace") if (workdir / "console.log").is_file() else ""
+        read = re.search(r"scanned ~(\d+) bytes", log)
+        files = set(meta["files"]) if read and int(read[1]) else set()
+        ignores = sorted(f for f in files if f.endswith(".gitleaksignore"))
+        return Outcome(cases, {"files": len(files), "ignore_files": ignores}, "gitleaks built-in rules", checked=len(files),
+                       scanned=set() if ignores else files, present=set(meta["files"]))
 
 
 class Trivy(Scanner):
     name = "trivy"
     title = "Trivy"
     report = "trivy.json"
+    source_keys = ("Code",)
 
     def health(self) -> Health:
         v = Cached.version("trivy", ["--version"])
@@ -158,9 +198,11 @@ class Trivy(Scanner):
 
     def command(self, run, target, workdir):
         folder = source_folder(target)
+        quiet = sorted(f for f in list_files(folder) if b"trivy:ignore" in (folder / f).read_bytes())
+        (workdir / "meta.json").write_text(json.dumps({"files": sorted(list_files(folder)), "ignores": quiet}))
         # Secrets are left to Gitleaks, so the same check does not run twice.
         return Command([str(settings.tools_dir / "trivy/bin" / f"trivy{EXE}"), "fs", "--scanners", "vuln,misconfig", "--format", "json",
-                        "--quiet", "--disable-telemetry", "--skip-version-check", "--output", str(workdir / self.report), str(folder)],
+                        "--quiet", "--list-all-pkgs", "--disable-telemetry", "--skip-version-check", "--output", str(workdir / self.report), str(folder)],
                        env={"TRIVY_CACHE_DIR": str(settings.tools_dir / "trivy/cache")})
 
     def collect(self, run, workdir):
@@ -190,4 +232,7 @@ class Trivy(Scanner):
                     "identity": ["infra", res["Target"], m["ID"]], "rule": m["ID"], "category": "infra", "title": m["Title"],
                     "severity": LEVEL[m["Severity"]], "severity_reason": f"Rated {m['Severity']} by the Trivy check",
                     "location": f"{res['Target']}:{line}" if line else res["Target"], "refs": {"url": m.get("PrimaryURL")}}))
-        return Outcome(cases, {"files": len(results)}, "trivy database", checked=len(results))
+        meta, db = json.loads((workdir / "meta.json").read_text()), settings.tools_dir / "trivy/cache/db/metadata.json"
+        day = json.loads(db.read_text())["UpdatedAt"][:16] if db.is_file() else "date unknown"
+        return Outcome(cases, {"files": len(results), "ignore_files": meta["ignores"]}, f"trivy-db {day}", checked=len(results),
+                       scanned={r["Target"] for r in results} - set(meta["ignores"]), present=set(meta["files"]))
