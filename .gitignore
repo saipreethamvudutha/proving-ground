@@ -1,0 +1,14 @@
+.venv/
+.tools/
+node_modules/
+__pycache__/
+*.pyc
+.pytest_cache/
+dist/
+.env
+.env.*
+!.env.example
+data/
+evidence/
+test-results/
+playwright-report/

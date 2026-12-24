@@ -1,0 +1,87 @@
+# Plan
+
+Proving Ground is a self-hosted command center for AI evals, security testing
+and vulnerability management. A milestone passes only when every check below is
+met by something that was actually run. Results are recorded in STATUS.md.
+
+## Checks that apply to every milestone
+
+- Each new tool completed a real run against a practice target.
+- Its dashboard shows that run, and its official UI or report opens if one exists.
+- Unit, API and browser tests pass, and the screens were looked at.
+- Failure, cancel and tool-not-installed cases were tested.
+- A fresh reviewer agent checked the work, real problems were fixed, work is committed.
+
+## M1 Foundation
+
+| # | Acceptance check |
+|---|---|
+| 1.1 | `alembic upgrade head` builds the schema on an empty PostgreSQL, and downgrade works |
+| 1.2 | A queued job survives an API and worker restart; a job whose worker is killed is recovered |
+| 1.3 | A job that crashes, hangs or exceeds its time limit ends as failed, and the next job still runs |
+| 1.4 | Cancel stops the whole process tree of a running job |
+| 1.5 | A scan of a target that is not approved is rejected by the API and again by the worker |
+| 1.6 | The practice agent answers through an OpenAI-compatible API with document search and simulated lookup, refund and email tools, in vulnerable and fixed versions |
+| 1.7 | The agent container cannot reach the internet, database or host files, but can reach the model |
+| 1.8 | Promptfoo runs basic evals checked by code; every case, output and assertion is stored |
+| 1.9 | garak completes a small probe run; attempts and hits are stored |
+| 1.10 | "No tests ran" is recorded as a failure |
+| 1.11 | The command center shows live jobs, eval status and security status separately, and each number links to tool, run and raw evidence |
+| 1.12 | Raw evidence is hashed, and altering a file is detected |
+
+## M2 Findings and evals
+
+| # | Acceptance check |
+|---|---|
+| 2.1 | Findings follow New, Confirmed, Assigned, Fixed, Retested, Closed, Risk accepted; the server refuses Retested without a passing retest |
+| 2.2 | Every finding has an owner and a due date by severity; accepted risk needs owner, reason and expiry |
+| 2.3 | Duplicates merge while listing every tool that found the issue |
+| 2.4 | Semgrep, Gitleaks and Trivy run on planted samples |
+| 2.5 | The scorecard reports found, missed and wrongly reported per tool, using an answer key the scanners cannot read |
+| 2.6 | At least 25 regression tests; critical security tests fail on one bad result; quality tests use pass rates with intervals |
+| 2.7 | A version is compared with an approved baseline, with a statistical test of whether the change could be random |
+| 2.8 | A failed run can be promoted to a permanent regression test |
+| 2.9 | The Evals dashboard shows datasets, runs, comparisons, regressions and full transcripts |
+
+## M3 Deeper attacks and defences
+
+| # | Acceptance check |
+|---|---|
+| 3.1 | Inspect AI benchmark and PyRIT attack each complete against the agent |
+| 3.2 | NeMo Guardrails runs in front of the agent; on/off comparison shows attack success, task success, false blocks and added delay |
+| 3.3 | An attack path (poisoned document > agent > email tool > data leak) is built from recorded evidence |
+| 3.4 | Tracing tool chosen, running, and linked from runs |
+
+## M4 Remaining tools
+
+| # | Acceptance check |
+|---|---|
+| 4.1 | DeepEval runs with the local model; judge scores stay "not validated" until human labels exist |
+| 4.2 | Sample answers can be labelled in the dashboard, and judge agreement is calculated |
+| 4.3 | ZAP and Nuclei scan a local Juice Shop only |
+| 4.4 | MCP Inspector and an MCP scanner run against a vulnerable MCP server |
+| 4.5 | OSV-Scanner, Syft, ModelScan and Promptfoo red teaming complete real runs |
+| 4.6 | Coverage page lists what is tested, untested, and needs a person |
+
+## M5 Enterprise
+
+| # | Acceptance check |
+|---|---|
+| 5.1 | OIDC sign-on works with a local Keycloak; four roles enforced by the server |
+| 5.2 | Project data separation is tested with cross-project requests |
+| 5.3 | Slack, email, Jira and GitHub connections pass against local stand-ins, labelled "not tested live" |
+| 5.4 | SARIF round trip, PDF and CSV reports, hashed evidence export |
+| 5.5 | GitHub Actions for pull request, daily, weekly and release, pinned to commits |
+| 5.6 | The release gate requires evals and security to pass separately |
+
+## M6 Hardening
+
+| # | Acceptance check |
+|---|---|
+| 6.1 | Our own scanners run on this repo and real findings are fixed |
+| 6.2 | Load test with a fake model server, measured limits published |
+| 6.3 | Backup restored into an empty database and verified |
+| 6.4 | Automated accessibility checks and a keyboard-only walk through |
+| 6.5 | Clean install from a new clone |
+| 6.6 | Server Compose setup tested locally behind one HTTPS entry point |
+| 6.7 | Threat model, deployment guide, licence list, contributor docs complete |
