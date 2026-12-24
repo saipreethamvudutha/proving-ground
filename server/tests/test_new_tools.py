@@ -264,5 +264,7 @@ def test_every_tool_can_build_its_command(name, tmp_path, monkeypatch):
     target = SimpleNamespace(base_url=url, model="m", version="1", kind=tool.target_kind, max_requests_per_second=40, name="t", id=1)
     command = tool.command(SimpleNamespace(id=5, params={}, project_id=0, timeout_s=60, memory_mb=512), target, tmp_path)
     assert command.argv and all(isinstance(x, str) for x in command.argv)
+    if name == "semgrep":
+        assert command.argv[command.argv.index("--project-root") + 1] == str(tmp_path)  # else it reads every file around the target
     if name in ("deepeval", "pyrit"):
         assert any(f"{settings.gateway_url}/{'judge' if name == 'deepeval' else 'attacker'}/5" in p.read_text("utf-8") for p in tmp_path.glob("*.json"))

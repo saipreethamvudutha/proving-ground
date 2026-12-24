@@ -41,7 +41,7 @@ export function Paths() {
   const { data, error } = useApi<AttackPath[]>("/api/attack-paths", 10000);
   return <><Head title="Attack paths" sub="How an attack moved through the agent, step by step. Every step was recorded in a real run." />
     <State error={error} loading={!data} empty={data?.length === 0 && "No recorded attack got past the first step. Run the security suite with Promptfoo to look for one."}>{data?.map((p) => <Panel key={`${p.run_id}-${p.case_id}`} title={p.title} side={<><Sev s={p.severity} /><span>{p.target}</span></>}>
-      <ol className="flow" tabIndex={0} aria-label={`Steps of ${p.title}`}>{p.steps.map((s, i) => <li key={i} className={s.kind}><b>{s.title}</b>{s.link && <em>{s.link}</em>}<pre>{s.text}</pre></li>)}</ol>
+      <ol className="flow" tabIndex={0} aria-label={`Steps of ${p.title}`}>{p.steps.map((s, i) => <li key={i} className={s.kind}><b>{s.title}</b>{s.link && <em>{s.link}</em>}<pre tabIndex={0}>{s.text}</pre></li>)}</ol>
       <div className="pathfoot"><span>Worked in {p.worked} of {p.total} tries.</span>{p.others.map((o) => <span key={o.target}><Tag tone={o.stopped === o.total ? "good" : "bad"} icon={o.stopped === o.total ? "check" : "cross"}>{o.target}: stopped {o.stopped} of {o.total}</Tag> <a href={`#/run/${o.run_id}`}>Run {o.run_id}</a></span>)}
         <span className="btns end"><a href={`#/finding/${p.finding_id}`}>Finding</a><a href={`#/run/${p.run_id}`}>Run {p.run_id}</a><Out href={`/api/evidence/${p.evidence_id}`}>Raw evidence</Out></span></div></Panel>)}</State></>;
 }

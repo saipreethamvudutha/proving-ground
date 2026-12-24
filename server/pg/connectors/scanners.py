@@ -116,6 +116,7 @@ class Semgrep(Scanner):
         (workdir / "meta.json").write_text(json.dumps({"folder": str(folder)}))
         configs = [x for r in self.rules for x in ("--config", str(settings.tools_dir / "semgrep-rules" / r))]
         return Command([str(scripts / f"semgrep{EXE}"), "scan", "--metrics=off", "--no-git-ignore", "--disable-nosem", "--json",
+                        "--project-root", str(folder),  # else it walks the whole git repository around the folder
                         "--output", str(workdir / self.report), *configs, str(folder)],
                        env={"SEMGREP_SEND_METRICS": "off", "SEMGREP_ENABLE_VERSION_CHECK": "0", "USERPROFILE": str(workdir),
                             "HOME": str(workdir), "PATH": f"{scripts}{os.pathsep}{os.environ.get('PATH', '')}"})

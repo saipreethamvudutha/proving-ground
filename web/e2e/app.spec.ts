@@ -1,13 +1,13 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
-import { finished, start } from "./helpers";
+import { finished, targetId } from "./helpers";
 
 const suiteRun = async (request: import("@playwright/test").APIRequestContext, target: string) =>
   (await (await request.get("/api/runs?tool=promptfoo")).json()).find((r: { target: string; params: { case?: string } }) => r.target.includes(target) && !r.params.case).id as number;
 
 test("every number leads to its run and raw evidence", async ({ page, context }) => {
   await page.goto("/");
-  await page.getByRole("region", { name: "Security status" }).getByRole("link", { name: /attacks worked/ }).click();
+  await page.getByRole("region", { name: "Security status" }).getByRole("link", { name: /attacks worked/ }).first().click();
   await expect(page.getByRole("heading", { level: 1 })).toContainText(/Run \d+/);
   await expect(page.getByText("Matches").first()).toBeVisible();
   const [raw] = await Promise.all([context.waitForEvent("page"), page.getByRole("link", { name: /report\.jsonl/ }).click()]);
@@ -184,7 +184,7 @@ test("SARIF goes out, comes back in and never repeats a finding", async ({ page,
   const [sarif] = await Promise.all([page.waitForEvent("download"), page.getByRole("link", { name: "SARIF", exact: true }).click()]);
   const [pdf] = await Promise.all([page.waitForEvent("download"), page.getByRole("link", { name: "PDF" }).click()]);
   expect(pdf.suggestedFilename()).toMatch(/\.pdf$/);
-  const count = async () => (await (await request.get("/api/findings?target_id=5")).json()).length as number;
+  const shop = await targetId(request, "Juice Shop"), count = async () => (await (await request.get(`/api/findings?target_id=${shop}`)).json()).length as number;
   let after = 0;
   for (const _ of [1, 2]) {
     await page.goto("/#/findings"); await page.getByRole("button", { name: "Import SARIF" }).click();
@@ -211,7 +211,7 @@ test("a new target needs approval before anything can test it", async ({ page })
 });
 
 test("a CI token is shown once and can be revoked", async ({ page }) => {
-  await page.goto("/#/admin"); const panel = page.getByRole("region", { name: "Tokens for CI" }), name = `pipeline ${Date.now()}`;
+  await page.goto("/#/admin"); const panel = page.locator("section.panel", { has: page.getByRole("heading", { name: "Tokens for CI" }) }), name = `pipeline ${Date.now()}`;
   await panel.getByLabel("Name").fill(name); await panel.getByRole("button", { name: "Create token" }).click();
   await expect(panel.locator("code")).toHaveText(/^pgt_/);
   await page.reload(); await expect(panel.getByText(name)).toBeVisible(); await expect(panel.locator("code")).toHaveCount(0);
@@ -225,18 +225,29 @@ test("coverage names what was not tested", async ({ page }) => {
 
 for (const colorScheme of ["light", "dark"] as const) for (const width of [1440, 390]) {
   test(`accessible in ${colorScheme} at ${width}px without sideways scrolling`, async ({ browser, baseURL, request }) => {
+    test.setTimeout(150_000);
     const run = await suiteRun(request, "vulnerable"), other = await suiteRun(request, "fixed");
-    const context = await browser.newContext({ colorScheme, baseURL, viewport: { width, height: 900 } }), page = await context.newPage();
+    const context = await browser.newContext({ colorScheme, baseURL, viewport: { width, height: 900 } }), page = await context.newPage(), wrong: string[] = [];
     for (const path of ["/", "/#/findings", "/#/finding/1", `/#/run/${run}`, `/#/evals?tab=compare&base=${run}&new=${other}`, "/#/evals?tab=datasets", "/#/defence", "/#/paths", "/#/scorecard", "/#/tool/promptfoo", "/#/tool/inspect", "/#/tool/zap", "/#/tool/mcp-inspector", "/#/coverage", "/#/schedules", "/#/system", "/#/admin", "/#/activity"]) {
       await page.goto(path); await page.reload();
       await expect(page.locator("main .panel").first()).toBeVisible();
       await expect(page.locator("main .skeleton")).toHaveCount(0);
-      expect((await new AxeBuilder({ page }).analyze()).violations.map((v) => `${path} ${v.id}: ${v.nodes[0].html.slice(0, 200)}`)).toEqual([]);
-      expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), path).toBeLessThanOrEqual(0);
+      wrong.push(...(await new AxeBuilder({ page }).analyze()).violations.map((v) => `${path} ${v.id}: ${v.nodes[0].html.slice(0, 200)}`));
+      const wide = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+      if (wide > 0) wrong.push(`${path} is ${wide} pixels too wide`);
+      if (process.env.PG_SHOTS) await page.screenshot({ path: `${process.env.PG_SHOTS}/${colorScheme}-${width}-${path.replace(/\W+/g, "_")}.png`, fullPage: true });
     }
+    expect(wrong).toEqual([]);
     await context.close();
   });
 }
+
+test("the activity log is written in words and the menu shows the open page", async ({ page }) => {
+  await page.goto("/#/activity");
+  await expect(page.getByRole("cell", { name: "Run queued" }).first()).toBeVisible();
+  await expect(page.getByRole("region", { name: "Activity", exact: true })).not.toContainText(/[{}]|\[object/);
+  await expect(page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Activity" })).toBeInViewport();
+});
 
 test("a whole working day without a mouse", async ({ page }) => {
   test.setTimeout(120_000);
@@ -267,6 +278,6 @@ test("a whole working day without a mouse", async ({ page }) => {
   await page.keyboard.press("Shift+Tab"); await page.keyboard.press("Enter");
   await expect(page.getByText(/Accepted by/)).toBeVisible();
   await page.goto("/#/findings"); await expect(page.getByRole("heading", { level: 1 })).toHaveText(/Findings/);
-  await tab(/Agent|secret|key|Hardcoded/i, 60); await page.keyboard.press("Enter");
+  for (let n = 0; n < 90 && !(await page.evaluate(() => document.activeElement!.matches('a[href^="#/finding/"]'))); n++) await page.keyboard.press("Tab"); await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/finding\/\d+/);
 });

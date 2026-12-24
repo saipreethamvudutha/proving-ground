@@ -1,5 +1,9 @@
 import { useApi, type ActivityRow, type Card } from "../api";
-import { Head, Icon, Panel, State, Table, when } from "../ui";
+import { cap, Head, Icon, Panel, State, Table, when } from "../ui";
+
+/** One logged value as words. */
+const plain = (v: unknown): string => v === null || v === "" ? "none" : typeof v === "boolean" ? (v ? "yes" : "no") : Array.isArray(v) ? v.map(plain).join(" and ") || "none"
+  : typeof v === "object" ? Object.entries(v).map(([k, x]) => `${k.replace(/_/g, " ")} ${plain(x)}`).join(" and ") : String(v);
 
 export function Scorecard() {
   const { data, error } = useApi<Card[]>("/api/scorecard", 10000);
@@ -15,5 +19,5 @@ export function Scorecard() {
 export function Activity() {
   const { data, error } = useApi<ActivityRow[]>("/api/activity", 5000);
   return <><Head title="Activity" sub="Append-only record of what people and workers did. The latest 100 entries." /><Panel title="Entries" flush><State error={error} loading={!data} empty={data?.length === 0 && "Nothing has happened yet."}>
-    <Table label="Activity" heads={["Time", "Who", "Action", "Detail"]}>{data?.map((a) => <tr key={a.id}><td>{when(a.at)}</td><td>{a.actor}</td><td>{a.action}</td><td className="mono">{a.detail.run ? <a href={`#/run/${a.detail.run}`}>{JSON.stringify(a.detail)}</a> : JSON.stringify(a.detail)}</td></tr>)}</Table></State></Panel></>;
+    <Table label="Activity" heads={["Time", "Who", "Action", "Detail"]}>{data?.map((a) => <tr key={a.id}><td>{when(a.at)}</td><td>{a.actor}</td><td>{cap(a.action.replace(/[._]/g, " "))}</td><td className="wraps">{!!a.detail.run && <><a href={`#/run/${a.detail.run}`}>Run {String(a.detail.run)}</a>{" "}</>}{Object.entries(a.detail).filter(([k]) => k !== "run").map(([k, v]) => `${cap(k.replace(/_/g, " "))}: ${plain(v)}`).join(", ")}</td></tr>)}</Table></State></Panel></>;
 }

@@ -66,7 +66,7 @@ export const Panel = ({ title, side, children, flush }: { title: string; side?: 
 export const Head = ({ title, sub, children }: { title: ReactNode; sub?: ReactNode; children?: ReactNode }) => (
   <div className="head"><div><h1>{title}</h1>{sub && <p>{sub}</p>}</div>{children && <div className="actions">{children}</div>}</div>);
 export const Table = ({ label, heads, children }: { label: string; heads: string[]; children: ReactNode }) => (
-  <div className="scroll" tabIndex={0} role="region" aria-label={label}><table><thead><tr>{heads.map((h) => <th key={h} scope="col">{h}</th>)}</tr></thead><tbody>{children}</tbody></table></div>);
+  <div className="scroll" tabIndex={0} role="region" aria-label={label}><table><thead><tr>{heads.map((h) => <th key={h} scope="col">{h || <span className="sr">Actions</span>}</th>)}</tr></thead><tbody>{children}</tbody></table></div>);
 export const Out = ({ href, children, button }: { href: string; children: ReactNode; button?: boolean }) =>
   <a href={href} target="_blank" rel="noopener noreferrer" className={button ? "btn" : undefined}>{children} <Icon name="out" /></a>;
 

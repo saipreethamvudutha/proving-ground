@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { may, message, post, useApi, type JudgeCheck, type Run, type Suite, type Target, type Tool } from "../api";
 import { Head, Icon, Out, outcome, Panel, RunTable, State, Tag } from "../ui";
 
@@ -29,9 +29,10 @@ function Agreement() {
 
 const SUITED = ["promptfoo", "inspect"];
 
-export function ToolPage({ name, pinned, pin }: { name: string; pinned: boolean; pin: () => void }) {
+export function ToolPage({ name, stopped, pinned, pin }: { name: string; stopped: boolean; pinned: boolean; pin: () => void }) {
   const tools = useApi<Tool[]>("/api/tools", 15000), targets = useApi<Target[]>("/api/targets"), runs = useApi<Run[]>(`/api/runs?tool=${encodeURIComponent(name)}`, 3000), suites = useApi<Suite[]>(SUITED.includes(name) ? "/api/suites" : null);
   const [target, setTarget] = useState(""), [suite, setSuite] = useState(name === "inspect" ? "conversations" : "quality"), [amount, setAmount] = useState(""), [note, setNote] = useState(""), [busy, setBusy] = useState(false);
+  useEffect(() => { if (!stopped) setNote(""); }, [stopped]); // an old refusal is no longer true
   const tool = tools.data?.find((t) => t.name === name), about = ABOUT[name];
   if (tools.data && !tool) return <Head title="Tool not found" sub={`There is no tool called ${name}.`} />;
   if (!tool) return <State error={tools.error} loading />;
@@ -55,7 +56,7 @@ export function ToolPage({ name, pinned, pin }: { name: string; pinned: boolean;
       {SUITED.includes(name) && <label>Suite<select value={suite} onChange={(e) => setSuite(e.target.value)}>{suites.data?.filter((s) => s.tool === name).map((s) => <option key={s.name} value={s.name}>{s.name} ({s.size ?? s.cases.length} cases)</option>)}</select></label>}
       {about?.amount && <label>{about.amount[0]}<input type="number" min={1} max={about.amount[1]} value={amount} placeholder="Default" onChange={(e) => setAmount(e.target.value)} /></label>}
       <button className="btn primary" disabled={busy || !tool.installed || !chosen}>Start run</button><span role="status">{note}</span></form>{targets.data && !usable.length && <p>No approved target of type {tool.target_kind} exists.</p>}</Panel>}
-    {live && <Panel title="Live log" side={<a href={`#/run/${live.id}`}>Run {live.id}</a>}><pre aria-live="polite">{live.progress || "Starting"}</pre></Panel>}
+    {live && <Panel title="Live log" side={<a href={`#/run/${live.id}`}>Run {live.id}</a>}><pre tabIndex={0} aria-live="polite">{live.progress || "Starting"}</pre></Panel>}
     <Panel title="Runs" flush><State error={runs.error} loading={!runs.data} empty={runs.data?.length === 0 && "No runs yet. Start one above."}><RunTable runs={runs.data ?? []} label={`${tool.title} runs`} /></State></Panel>
     {name === "deepeval" && <Agreement />}
     {about && <Panel title="First lesson"><p className="read">{about.lesson}</p></Panel>}

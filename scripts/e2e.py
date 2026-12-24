@@ -43,7 +43,7 @@ def main() -> int:
             services.append(Contained([py, "-m", "pg", name], cwd=ROOT / "server", env=env, stdout=log, stderr=subprocess.STDOUT))
         code = subprocess.call([shutil.which("npx"), "playwright", "test", *sys.argv[1:]], cwd=ROOT / "web", env=env)
         if code:
-            print((work / "worker.log").read_text("utf-8", "replace")[-1500:])
+            print((work / "worker.log").read_text("utf-8", "replace")[-6000:])
         return code
     finally:
         for s in services:
