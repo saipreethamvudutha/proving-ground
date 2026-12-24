@@ -47,7 +47,7 @@ Small samples that we wrote ourselves. They show that the platform works, and ar
 
 ## Not tested
 - Slack, Jira, GitHub and a real mail server. The connections passed against local stand-ins only.
-- The GitHub Actions workflows on GitHub, because nothing was pushed.
+- The daily, weekly and release workflows on GitHub. The pull request workflow runs there for the first time with the first pull request.
 - A sign-on service other than Keycloak, a public certificate (`PG_TLS=public`), and a real server.
 - On Linux: ZAP, Nuclei and OSV-Scanner (`scanners.yml`), DeepEval, PyRIT and NeMo Guardrails.
 - Docker Desktop and Docker Engine. Everything ran on Podman.
@@ -64,7 +64,7 @@ Small samples that we wrote ourselves. They show that the platform works, and ar
 2. **A review of the runs** that should count as evidence, then an approved baseline.
 3. **Accepted scanner reports** in `scripts/scan_accepted.json`. Please confirm the reasons. They run out on 2027-03-24.
 4. **Promptfoo's red team generator** needs a verified email address and sends data to an outside service (D27).
-5. **Permission to push.** All work after the first commit is local, on `build/m1-foundation`.
+5. **A look at the pull request** from `build/m1-foundation` to `main`, and the merge.
 6. **Licence of the Semgrep rules.** It needs a legal look before this is offered to others as a service (D12).
 7. **Docker Desktop** crashes on start on this machine (D2). Podman is used instead.
 
