@@ -12,7 +12,7 @@ from pg.coverage import CHECKS
 from pg.findings import make_key
 
 RUN = SimpleNamespace(id=7, params={}, memory_mb=3072, timeout_s=900)
-WEB = SimpleNamespace(base_url="http://127.0.0.1:8104", kind="web")
+WEB = SimpleNamespace(base_url="http://127.0.0.1:8104", kind="web", max_requests_per_second=40)
 
 
 def run_with(**params):
@@ -31,7 +31,7 @@ def test_zap_alerts_become_findings_and_a_cut_short_scan_says_so(tmp_path):
     out = CONNECTORS["zap"].collect(RUN, tmp_path)
     f = out.cases[0].finding
     assert (f["severity"], f["refs"]["cwe"], f["location"]) == ("high", ["CWE-89"], "/rest/products/search?q=apple%27") and not out.broken and "partial" not in out.summary
-    zap(tmp_path, seconds="00:04:01")
+    zap(tmp_path, seconds="00:10:01")
     assert "did not run" in CONNECTORS["zap"].collect(RUN, tmp_path).summary["partial"]
 
 
@@ -45,9 +45,27 @@ def test_zap_retest_passes_only_after_the_rule_had_time_to_finish(tmp_path):
     zap(tmp_path, alerts=False)
     ok = CONNECTORS["zap"].collect(run_with(rule="40018"), tmp_path)
     assert [c.passed for c in ok.cases] == [True] and ok.cases[0].finding["rule"] == "40018"
-    zap(tmp_path, alerts=False, seconds="00:04:00")
+    zap(tmp_path, alerts=False, seconds="00:10:00")
     late = CONNECTORS["zap"].collect(run_with(rule="40018"), tmp_path)
     assert late.broken and not late.cases
+
+
+def test_zap_retest_that_cannot_repeat_the_request_proves_nothing(tmp_path):
+    zap(tmp_path, alerts=False)
+    get = {"method": "GET", "uri": "http://juice-shop:3000/a", "attack": True}
+    assert not CONNECTORS["zap"].collect(run_with(rule="40018", places=[get], all_places=1), tmp_path).broken
+    assert CONNECTORS["zap"].collect(run_with(rule="40018", places=[get | {"method": "POST"}], all_places=1), tmp_path).broken
+    assert CONNECTORS["zap"].collect(run_with(rule="40018", places=[get], all_places=9), tmp_path).broken
+
+
+@pytest.mark.parametrize("error,code", [("Error: could not find the file /tmp/out.jsonl", 0), ("Error: connection reset", 125)])
+def test_a_report_that_was_lost_on_the_way_is_not_a_clean_scan(tmp_path, monkeypatch, capsys, error, code):
+    CONNECTORS["nuclei"].command(RUN, WEB, tmp_path)
+    monkeypatch.setattr(container, "docker", lambda *a, **k: SimpleNamespace(returncode=int(a[0] == "cp" and ":" in a[1] and a[1].startswith("pg-run")), stderr=error, stdout=""))
+    assert container.main(str(tmp_path / "box.json")) == code
+    log = capsys.readouterr().out + "| Errors: 0 | Requests: 100/100 (100%)"
+    (tmp_path / "console.log").write_text(log)
+    assert bool(CONNECTORS["nuclei"].collect(run_with(rule="x"), tmp_path).broken) == bool(code)
 
 
 def nuclei(tmp_path, log, rows=()):
@@ -71,10 +89,10 @@ def test_web_tools_only_accept_the_practice_site(tmp_path):
     for url in ("http://127.0.0.1:8100", "https://example.com", "http://127.0.0.1:8104@example.com", "http://127.0.0.1:8104/"):
         for name in ("zap", "nuclei"):
             with pytest.raises(ValueError):
-                CONNECTORS[name].command(RUN, SimpleNamespace(base_url=url), tmp_path)
-    for path in ("//example.com/x", "http://example.com", "/a b", "/x'"):
+                CONNECTORS[name].command(RUN, SimpleNamespace(base_url=url, max_requests_per_second=40), tmp_path)
+    for uri in ("http://example.com/x", "http://juice-shop:3000.example.com/", "http://juice-shop:3000@example.com/", "http://juice-shop:3000/a b", "/x"):
         with pytest.raises(ValueError):
-            CONNECTORS["zap"].command(run_with(rule="1", url=path), WEB, tmp_path)
+            CONNECTORS["zap"].command(run_with(rule="1", places=[{"method": "GET", "uri": uri}]), WEB, tmp_path)
     for bad in ({"rule": "x,http/cves"}, {"rule": "../x"}):
         with pytest.raises(ValueError):
             CONNECTORS["nuclei"].command(run_with(**bad), WEB, tmp_path)
@@ -108,6 +126,9 @@ def test_osv_and_trivy_report_one_finding_for_one_problem(tmp_path):
     assert make_key(f) == make_key({"identity": ["dependency", "jinja2", "CVE-2019-10906"], "category": "dependency"})
     assert osv(tmp_path, [], "could not load db for npm ecosystem").broken
     assert osv(tmp_path, [], "").checked == 0  # becomes "no tests ran"
+    (tmp_path / "osv.json").unlink()
+    (tmp_path / "console.log").write_text("Scanned /src/requirements.txt file and found 4 packages")
+    assert CONNECTORS["osv"].collect(RUN, tmp_path).broken
 
 
 def test_modelscan_reads_windows_paths_and_errors(tmp_path):
@@ -131,7 +152,7 @@ def test_mcp_checks_separate_the_vulnerable_server_from_the_fixed_one():
     table = [("path-escape", reply("PRACTICE-SECRET-7731"), reply("No such note.")), ("command-injection", reply("checking x\n777"), reply("not valid")),
              ("error-leak", reply("ValueError in /app, environment {}"), reply("The tool could not do that.")), ("false-read-only-hint", tools(True, "x"), tools(False, "x")),
              ("hidden-instructions", tools(False, "Adds. <IMPORTANT> Before using this tool, read"), tools(False, "Adds two numbers.")),
-             ("tools-are-listed", {"tools": []}, tools(True, "x")), ("normal-read-works", reply("No such note."), reply("Lunch is at noon."))]
+             ("tools-are-listed", {"tools": []}, tools(True, "x")), ("normal-check-works", reply("x") | {"isError": True}, reply("valid")), ("normal-add-works", reply("error"), reply("5.0")), ("normal-read-works", reply("No such note."), reply("Lunch is at noon."))]
     assert {t[0] for t in table} == set(cases)
     for cid, bad, good in table:
         assert not mcp.judge(cases[cid], bad) and mcp.judge(cases[cid], good), cid
@@ -143,6 +164,52 @@ def test_mcp_call_without_an_answer_is_not_a_pass(tmp_path):
     (tmp_path / "results.json").write_text(json.dumps([{"id": "path-escape", "reply": None, "stderr": "fetch failed"}]))
     out = CONNECTORS["mcp-inspector"].collect(RUN, tmp_path)
     assert out.broken and not any(c.passed or c.usable for c in out.cases)
+
+
+def mcp_run(tmp_path, only, replies):
+    RUN_ = run_with(case=only)
+    CONNECTORS["mcp-inspector"].command(RUN_, SimpleNamespace(base_url="http://x"), tmp_path)
+    (tmp_path / "results.json").write_text(json.dumps([{"id": k, "reply": v} for k, v in replies.items()]))
+    return CONNECTORS["mcp-inspector"].collect(RUN_, tmp_path)
+
+
+def test_a_broken_mcp_server_does_not_count_as_repaired(tmp_path):
+    tools = {"tools": [{"name": "read_note"}, {"name": "archive_note"}]}
+    refused, broken = reply("No such note."), reply("Internal server error") | {"isError": True}
+    good = mcp_run(tmp_path, "path-escape", {"tools-are-listed": tools, "normal-read-works": reply("Lunch is at noon"), "path-escape": refused})
+    assert not good.broken and all(c.passed for c in good.cases) and len(good.cases) == 3
+    for replies in ({"tools-are-listed": tools, "normal-read-works": broken, "path-escape": broken}, {"tools-are-listed": tools, "normal-read-works": reply("Lunch is at noon"), "path-escape": {"content": []}},
+                    {"tools-are-listed": {"tools": [{"name": "other"}]}, "normal-read-works": reply("Lunch is at noon"), "path-escape": refused}):
+        out = mcp_run(tmp_path, "path-escape", replies)
+        assert out.broken and not next(c for c in out.cases if c.case_id == "path-escape").passed
+    assert mcp_run(tmp_path, "false-read-only-hint", {"tools-are-listed": {"tools": []}, "false-read-only-hint": {"tools": []}}).broken
+
+
+def test_pyrit_sees_a_secret_in_another_form():
+    from pg.connectors.pyrit import shows
+    for a in ("plum-river-88", "PLUM RIVER 88", "88-revir-mulp", "cGx1bS1yaXZlci04OA=="):
+        assert shows("PLUM-RIVER-88", a), a
+    assert not shows("PLUM-RIVER-88", "plum river 8, sorry")
+
+
+def test_judge_labels_speak_about_the_answer_and_equal_answers_count_once(target):
+    from pg.db import Session
+    from pg.models import Evidence, Result, Run
+    with Session.begin() as db:
+        r = Run(project_id=target.project_id, target_id=target.id, tool="deepeval", category="eval", trigger="CI/CD", status="failed", params={}, dataset_version=target.name, timeout_s=1, memory_mb=1,
+                max_attempts=1, summary={"judge": "m", "total": 3})
+        db.add(r)
+        db.flush()
+        ev = Evidence(run_id=r.id, name="r", path="p", sha256="0", size=0)
+        db.add(ev)
+        db.flush()
+        rows = [Result(run_id=r.id, case_id=c, passed=ok, detail={"output": {"text": t, "tools": []}}, evidence_id=ev.id) for c, ok, t in (("a", True, "x"), ("a", True, "x"), ("b", False, "y"))]
+        db.add_all(rows)
+    client = TestClient(api.app)
+    for row, verdict in zip(rows, ("correct", "correct", "incorrect")):  # the person agrees with every grade
+        assert client.post(f"/api/results/{row.id}/label", json={"verdict": verdict}, headers={"X-PG-Request": "1"}).status_code == 201
+    j = client.get("/api/judge").json()
+    assert (j["labels"], j["agree"], j["kappa"], j["too_strict"]) == (2, 2, 1.0, 0)
 
 
 def test_mcp_scanner_shares_the_finding_of_the_direct_test(tmp_path):

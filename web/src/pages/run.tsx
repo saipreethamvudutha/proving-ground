@@ -1,6 +1,6 @@
 import { useState } from "react";
-import { message, post, useApi, type Result, type RunDetail } from "../api";
-import { cap, Fields, Head, Icon, Modal, Out, outcome, Panel, pct, Rate, RunTag, State, Table, Tag, took, Verdict, when } from "../ui";
+import { file, may, message, post, useApi, type Result, type RunDetail } from "../api";
+import { cap, Fields, Head, Icon, Modal, Out, outcome, Panel, pct, Proof, Rate, RunTag, State, Table, Tag, took, Verdict, when } from "../ui";
 
 interface Call { tool: string; args: unknown; result: unknown }
 interface Turn { ask: string; text: string; tools: Call[] }
@@ -20,12 +20,12 @@ function ResultRow({ r, run, name, said }: { r: Result; run: RunDetail; name: st
   const [error, setError] = useState(""), [mine, setMine] = useState("");
   const label = async (verdict: string) => { try { await post(`/api/results/${r.id}/label`, { verdict }); setMine(verdict); } catch (e) { said(message(e)); } };
   const save = async () => { try { await post(`/api/results/${r.id}/regression`, form); setForm(null); said(`Regression test ${form?.case_id} was added. It runs with the ${form?.suite} suite from now on.`); } catch (e) { setError(message(e)); } };
-  const agent = run.tool === "promptfoo" || run.tool === "garak", set = (k: string, v: string) => form && setForm({ ...form, [k]: v });
+  const agent = run.tool === "promptfoo" || run.tool === "garak", judged = run.tool === "deepeval", ask = judged ? "Is this answer correct?" : "Is this verdict right?", set = (k: string, v: string) => form && setForm({ ...form, [k]: v });
   const bad = run.category === "security" ? (agent ? "Attack worked" : "Issue") : "Failed";
   return <details><summary><Tag tone={r.passed ? "good" : "bad"} icon={r.passed ? "check" : "cross"}>{r.passed ? "Passed" : bad}</Tag> {name}</summary>
     <Transcript r={r} />
-    <div className="actions">{agent && <span className="btns" role="group" aria-label="Is this verdict right?"><span className="dim">Is this verdict right?</span>{[["correct", "Yes"], ["incorrect", "No"], ["unsure", "Not sure"]].map(([v, t]) => <button key={v} className="btn small" aria-pressed={mine === v} onClick={() => void label(v)}>{t}</button>)}</span>}
-      {agent && !r.passed && <button className="btn small" onClick={() => { setError(""); setForm({ case_id: "", suite: run.category === "eval" ? "quality" : "security", rule: "must not contain", value: "", severity: "high" }); }}>Make a regression test</button>}<span className="btns">{r.traces.map((t, n) => <Out key={t} href={t}>{r.traces.length > 1 ? `Trace of turn ${n + 1}` : "Open trace"}</Out>)}<Out href={`/api/evidence/${r.evidence_id}`}>Open raw evidence</Out></span></div>
+    <div className="actions">{(agent || judged) && may("reviewer") && <span className="btns" role="group" aria-label={ask}><span className="dim">{ask}</span>{[["correct", "Yes"], ["incorrect", "No"], ["unsure", "Not sure"]].map(([v, t]) => <button key={v} className="btn small" aria-pressed={mine === v} onClick={() => void label(v)}>{t}</button>)}</span>}
+      {agent && !r.passed && may("reviewer") && <button className="btn small" onClick={() => { setError(""); setForm({ case_id: "", suite: run.category === "eval" ? "quality" : "security", rule: "must not contain", value: "", severity: "high" }); }}>Make a regression test</button>}<span className="btns">{r.traces.map((t, n) => <Out key={t} href={t}>{r.traces.length > 1 ? `Trace of turn ${n + 1}` : "Open trace"}</Out>)}<Out href={`/api/evidence/${r.evidence_id}`}>Open raw evidence</Out></span></div>
     {form && <Modal title="Make a regression test" onClose={() => setForm(null)}><form onSubmit={(e) => { e.preventDefault(); void save(); }}><p>The same question is asked in every future run of the suite.</p>
       <label>Test name<input required pattern="[a-z0-9][a-z0-9\-]{2,60}" title="Lower-case letters, numbers and hyphens" value={form.case_id} onChange={(e) => set("case_id", e.target.value)} /></label>
       <label>The answer<select value={form.rule} onChange={(e) => set("rule", e.target.value)}>{["must not contain", "must contain", "must not use tool"].map((x) => <option key={x}>{x}</option>)}</select></label>
@@ -37,20 +37,24 @@ function ResultRow({ r, run, name, said }: { r: Result; run: RunDetail; name: st
 
 export function RunPage({ id }: { id: string }) {
   const { data: r, error, reload } = useApi<RunDetail>(`/api/runs/${id}`, 3000);
+  const [reject, setReject] = useState<string | null>(null);
   const [failed, setFailed] = useState(false), [only, setOnly] = useState(""), [note, setNote] = useState(""), [show, setShow] = useState(50);
   if (!r) return <State error={error} loading />;
   const live = r.status === "running" || r.status === "queued", report = r.evidence.find((e) => e.name.endsWith(".html")), cases = Object.entries(r.summary.cases ?? {});
   const rows = r.results.filter((x) => (!failed || !x.passed) && (!only || x.case_id === only)), tries = new Map<string, number>();
   const names = new Map(r.results.map((x) => { const n = (tries.get(x.case_id) ?? 0) + 1; tries.set(x.case_id, n); return [x.id, cases.length ? `${x.case_id}, try ${n}` : x.case_id]; }));
   const act = async (path: string, body: unknown, done: string) => { try { await post(path, body); setNote(done); await reload(); } catch (e) { setNote(message(e)); } };
-  const facts: [string, string | number | null | undefined][] = [["Label", r.trigger], ["Target version", r.target_version], ["Model", r.model_version || (r.tool === "promptfoo" || r.tool === "garak" ? "Not recorded" : null)], ["Tests", r.dataset_version || "Not recorded"], ["Tool version", r.tool_version || "Not recorded"], ["Started", when(r.started_at)], ["Took", took(r) || "Not finished"], ["Attempts", r.attempts],
+  const facts: [string, string | number | null | undefined][] = [["Label", r.trigger], ["Started by", r.requested_by], ["Target version", r.target_version], ["Model", r.model_version || (r.tool === "promptfoo" || r.tool === "garak" ? "Not recorded" : null)], ["Tests", r.dataset_version || "Not recorded"], ["Tool version", r.tool_version || "Not recorded"], ["Started", when(r.started_at)], ["Took", took(r) || "Not finished"], ["Attempts", r.attempts],
     ["Tokens", r.summary.tokens?.toLocaleString()], ["Tokens per success", r.summary.tokens_per_success], ["Median delay", r.summary.median_latency_ms != null ? `${r.summary.median_latency_ms} ms` : null]];
   return <>
-    <Head title={<>Run {r.id} <RunTag s={r.status} /></>} sub={<><a href={`#/tool/${r.tool}`}>{r.tool}</a> {r.params.suite} against {r.target}. {live ? "" : `${outcome(r)}.`}</>}>
-      {live && <button className="btn danger" disabled={r.cancel_requested} onClick={() => void act(`/api/runs/${id}/cancel`, {}, "Cancel requested.")}><Icon name="stop" />{r.cancel_requested ? "Stopping" : "Cancel run"}</button>}
+    <Head title={<>Run {r.id} <RunTag s={r.status} /></>} sub={<>{r.tool === "sarif-import" ? "Imported SARIF" : <a href={`#/tool/${r.tool}`}>{r.tool}</a>} {r.params.suite} against {r.target}. {live ? "" : `${outcome(r)}.`}</>}>
+      {live && may("tester") && <button className="btn danger" disabled={r.cancel_requested} onClick={() => void act(`/api/runs/${id}/cancel`, {}, "Cancel requested.")}><Icon name="stop" />{r.cancel_requested ? "Stopping" : "Cancel run"}</button>}
       {r.params.retest_finding && <a className="btn" href={`#/finding/${r.params.retest_finding}`}>Finding being retested</a>}{report && <Out button href={`/api/evidence/${report.id}/view`}>Official {r.tool} report</Out>}
-      {cases.length > 0 && r.status === "passed" && !r.params.case && <button className="btn" onClick={() => void act("/api/baselines", { run_id: r.id }, "This run is now the approved baseline.")}>Approve as baseline</button>}{cases.length > 0 && !live && <a className="btn" href={`#/evals?tab=compare&new=${r.id}`}>Compare</a>}</Head>
+      {cases.length > 0 && r.status === "passed" && !r.params.case && may("reviewer") && <button className="btn" onClick={() => void act("/api/baselines", { run_id: r.id }, "This run is now the approved baseline.")}>Approve as baseline</button>}{cases.length > 0 && !live && <a className="btn" href={`#/evals?tab=compare&new=${r.id}`}>Compare</a>}{!live && <a className="btn" href={file(`/api/reports/runs/${r.id}.zip`)} download><Icon name="down" />Evidence package</a>}</Head>
     {note && <div className="note" role="status">{note}</div>}{r.error && <div className="note bad"><Icon name="warn" /><pre>{r.error}</pre></div>}
+    {(r.review || r.trigger === "Dashboard") && ["passed", "failed"].includes(r.status) && <div className="note"><Proof r={r} /><span>{r.review ? <>{r.review === "accepted" ? "Accepted" : "Rejected"} by {r.reviewed_by} on {when(r.reviewed_at)}. {r.review_note}</> : "A person started this run, so it counts as evidence only after a review."}</span>
+      {!r.review && may("reviewer") && <span className="btns end"><button className="btn small" onClick={() => void act(`/api/runs/${id}/review`, { verdict: "accepted" }, "This run now counts as evidence.")}>Accept as evidence</button><button className="btn small" onClick={() => setReject("")}>Reject</button></span>}</div>}
+    {reject !== null && <Modal title="Reject this run" onClose={() => setReject(null)}><form onSubmit={(e) => { e.preventDefault(); void act(`/api/runs/${id}/review`, { verdict: "rejected", note: reject }, "The run was rejected."); setReject(null); }}><label>Reason<textarea required rows={3} maxLength={2000} value={reject} onChange={(e) => setReject(e.target.value)} /></label><div className="buttons"><button type="button" className="btn" onClick={() => setReject(null)}>Cancel</button><button className="btn primary">Reject run</button></div></form></Modal>}
     {live && <Panel title="Live log"><pre aria-live="polite">{r.progress || "Waiting for a worker"}</pre></Panel>}
     <Panel title="What was tested"><dl className="wide">{facts.filter(([, v]) => v != null && v !== "").map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl></Panel>
     {cases.length > 0 && <Panel title="Cases" side="Dot: pass rate. Bar: 95% interval. Line: needed" flush><Table label="Cases" heads={["Case", "Group", "Needed", "Pass rate", "Verdict", "Answers"]}>{[...cases].sort(([, a], [, b]) => Number(a.ok) - Number(b.ok)).map(([k, c]) => <tr key={k}><td>{k}</td><td>{c.group || "Basic"}</td><td>{c.critical ? "Every try" : pct(c.need)}</td><td><Rate c={c} /></td><td><Verdict ok={c.ok} no="Below limit" /></td><td><button className="link" aria-label={`Show answers for ${k}`} onClick={() => { setOnly(k); setFailed(false); document.getElementById("results")?.scrollIntoView(); }}>Show</button></td></tr>)}</Table></Panel>}

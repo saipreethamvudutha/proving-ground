@@ -43,7 +43,7 @@ CHECKS = [
 
 
 def build(db: Session) -> list[dict]:
-    names = dict(db.execute(select(Target.id, Target.name)).all())
+    targets = {t.id: t for t in db.scalars(select(Target).where(Target.approved))}
     out = []
     for area, check, tool, more in CHECKS:
         row = {"area": area, "check": check, "tool": None, "suite": None, "state": "untested", "note": "", "runs": []}
@@ -59,9 +59,13 @@ def build(db: Session) -> list[dict]:
                 q = q.where(Run.params["suite"].astext == more)
             latest = {}
             for r in db.scalars(q.order_by(Run.id)):
-                latest[r.target_id] = r
-            row |= {"tool": tool, "title": CONNECTORS[tool].title, "suite": more, "state": "tested" if latest else "untested",
-                    "note": "" if latest else "No valid run yet",
-                    "runs": [{"id": r.id, "target": names[r.target_id], "at": r.finished_at, "status": r.status} for r in latest.values()]}
+                if r.target_id in targets and (r.summary.get("total") or r.summary.get("checked")):  # a run that checked nothing tested nothing
+                    latest[r.target_id] = r
+            runs = [{"id": r.id, "target": targets[r.target_id].name, "at": r.finished_at, "status": r.status, "version": r.target_version, "partial": bool(r.summary.get("partial")),
+                     "old": r.target_version != targets[r.target_id].version} for r in latest.values()]
+            good = [r for r in runs if not r["old"] and not r["partial"]]
+            state = "tested" if good else "partial" if any(not r["old"] for r in runs) else "old" if runs else "untested"
+            row |= {"tool": tool, "title": CONNECTORS[tool].title, "suite": more, "state": state, "runs": runs,
+                    "note": {"untested": "No valid run yet", "partial": "The scan ran out of time, so some rules did not run", "old": "Only an older version was tested"}.get(state, "")}
         out.append(row)
     return out

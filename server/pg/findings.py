@@ -118,7 +118,7 @@ def settle_retest(db: Session, run: Run, status: str, outcome) -> None:
     if any(make_key(i) == f.key or (outcome.present is not None and i["rule"] in rules and i.get("location", "").split(":")[0] == file) for i in bad):
         return _move(db, f, "Assigned", run.tool, "Retest failed: the problem is still there", run.id)
     if outcome.present is None:
-        proven = bool(rules & {c.finding["rule"] for c in outcome.cases if c.finding and c.passed})
+        proven = bool(rules) and rules <= {c.finding["rule"] for c in outcome.cases if c.finding and c.passed}
     else:
         proven = file in outcome.scanned or (bool(outcome.scanned) and file not in outcome.present)
     if status == "error" or not proven:

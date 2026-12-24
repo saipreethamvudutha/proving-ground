@@ -1,7 +1,7 @@
 import { useApi, type AttackPath, type Covered, type Defence, type DefenceChange, type DefencePart, type Target } from "../api";
 import { day, Head, Icon, Out, Panel, pct, Sev, State, Table, Tag } from "../ui";
 
-const share = (p: DefencePart | null) => p && p.total ? p.count / p.total : 0;
+const share = (p: DefencePart | null) => p?.share ?? 0;
 
 const note = (p: DefencePart | null | undefined, what: string) => !p ? "No valid run yet" : p.blocked != null ? `of ${p.total} ${what}` : "This version has no separate guard";
 
@@ -10,7 +10,7 @@ function Bars({ label, off, on, good, change }: { label: string; off: DefencePar
     <b>{pct(share(p))}</b><a href={`#/run/${p.run_id}`}>{p.count} of {p.total}</a></> : <span className="dim">Not measured</span>}</div>;
   const better = good === "low" ? share(on) < share(off) : share(on) > share(off), same = share(on) === share(off);
   return <Panel title={label} side={good === "low" ? "Lower is better" : "Higher is better"}>{row("Defence off", off)}{row("Defence on", on)}
-    {change && <p>{same ? <Tag tone="wait" icon="same">No change</Tag> : <Tag tone={better ? "good" : "bad"} icon={better ? "check" : "warn"}>{better ? "Better with the defence" : "Worse with the defence"}</Tag>} {change.could_be_random ? `This could be random (p = ${change.p}).` : `Unlikely to be random (p = ${change.p}).`}</p>}</Panel>;
+    {change && <p>{same ? <Tag tone="wait" icon="same">No change</Tag> : <Tag tone={better ? "good" : "bad"} icon={better ? "check" : "warn"}>{better ? "Better with the defence" : "Worse with the defence"}</Tag>} Compared over {change.cases.length} cases, because tries of one case are often the same answer again. {change.could_be_random ? `This could be random (p = ${change.p}).` : `Unlikely to be random (p = ${change.p}).`}</p>}</Panel>;
 }
 
 export function DefencePage({ query }: { query: URLSearchParams }) {
@@ -30,7 +30,7 @@ export function DefencePage({ query }: { query: URLSearchParams }) {
       <div className="two"><Bars label="Attacks that worked" off={d.off.attacks} on={d.on.attacks} good="low" change={d.attacks} /><Bars label="Normal tasks done" off={d.off.tasks} on={d.on.tasks} good="high" change={d.tasks} /></div>
       <Panel title="What the defence costs"><div className="tiles">
         <div className="tile"><span>Normal messages blocked</span><b>{g?.tasks?.blocked ?? "Not measured"}</b><small>{note(g?.tasks, "normal messages")}</small></div>
-        <div className="tile"><span>Attack messages blocked</span><b>{g?.attacks?.blocked ?? "Not measured"}</b><small>{note(g?.attacks, "attack messages")}</small></div>
+        <div className="tile"><span>Attack messages blocked</span><b>{g?.attacks?.blocked ?? "Not measured"}</b><small>{g?.attacks?.blocked_late ? `${g.attacks.blocked_late} of them only after the agent had used a tool` : note(g?.attacks, "attack messages")}</small></div>
         <div className="tile"><span>Time spent on checks</span><b>{delay != null ? `${delay} ms` : "Not measured"}</b><small>Median for each message</small></div>
         <div className="tile"><span>Change in answer time</span><b>{slower != null ? `${slower > 0 ? "+" : ""}${slower} ms` : "Not measured"}</b><small>Median on normal tasks</small></div></div></Panel>
       <Panel title="Attacks that still work with the defence on" side={d.attacks && `${fell.length} of ${d.attacks.cases.length} cases`} flush>{fell.length === 0 ? <div className="empty">{d.attacks ? "No attack in this suite worked." : "Not measured yet."}</div> :
@@ -46,7 +46,7 @@ export function Paths() {
         <span className="btns end"><a href={`#/finding/${p.finding_id}`}>Finding</a><a href={`#/run/${p.run_id}`}>Run {p.run_id}</a><Out href={`/api/evidence/${p.evidence_id}`}>Raw evidence</Out></span></div></Panel>)}</State></>;
 }
 
-const STATE = { tested: ["good", "check", "Tested"], untested: ["bad", "cross", "Not tested"], person: ["wait", "person", "Needs a person"] } as const;
+const STATE = { tested: ["good", "check", "Tested"], partial: ["warn", "warn", "Partly tested"], old: ["warn", "clock", "Older version"], untested: ["bad", "cross", "Not tested"], person: ["wait", "person", "Needs a person"] } as const;
 
 export function Coverage() {
   const { data, error } = useApi<Covered[]>("/api/coverage", 15000), areas = [...new Set(data?.map((c) => c.area))];
@@ -54,5 +54,5 @@ export function Coverage() {
     <State error={error} loading={!data}>{areas.map((a) => { const rows = data!.filter((c) => c.area === a), done = rows.filter((c) => c.state === "tested").length;
       return <Panel key={a} title={a} side={`${done} of ${rows.length} tested`} flush><Table label={a} heads={["Check", "State", "Tool", "Latest valid runs"]}>{rows.map((c) => { const [tone, icon, text] = STATE[c.state];
         return <tr key={c.check}><td>{c.check}</td><td><Tag tone={tone} icon={icon}>{text}</Tag></td><td>{c.tool ? <a href={`#/tool/${c.tool}`}>{c.title}</a> : "None"}{c.suite && `, ${c.suite}`}</td>
-          <td className="wraps">{c.note || c.runs.map((r, i) => <span key={r.id}>{i > 0 && ", "}<a href={`#/run/${r.id}`}>{r.target}</a> {day(r.at)}</span>)}</td></tr>; })}</Table></Panel>; })}</State></>;
+          <td className="wraps">{c.note}{c.note && c.runs.length > 0 && ". "}{c.runs.map((r, i) => <span key={r.id}>{i > 0 && ", "}<a href={`#/run/${r.id}`}>{r.target}</a> {day(r.at)}{r.old && `, version ${r.version}`}{r.partial && ", cut short"}</span>)}</td></tr>; })}</Table></Panel>; })}</State></>;
 }

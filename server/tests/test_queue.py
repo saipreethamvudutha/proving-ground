@@ -112,18 +112,22 @@ def test_killed_worker_process_is_recovered(target, monkeypatch):
     assert get(run_id).status == "passed" and get(run_id).attempts == 2
 
 
-def test_two_workers_never_share_a_run(target):
-    ids = {add(target, "ok") for _ in range(6)}
+def test_two_workers_never_share_a_run_or_a_target(target):
+    with Session.begin() as db:
+        others = [Target(project_id=target.project_id, name=f"{target.name}-{n}", kind="fake", base_url="http://127.0.0.1:1", model="m", version="1", approved=True) for n in range(3)]
+        db.add_all(others)
+    first = {add(t, "ok") for t in (target, *others)}
+    [add(t, "ok") for t in (target, *others)]
     seen, lock = [], threading.Lock()
 
     def claim(n):
         with Session.begin() as db:
             run = queue.claim(db, f"w{n}")
         with lock:
-            seen.append(run.id)
+            seen.append(run and run.id)
     threads = [threading.Thread(target=claim, args=(n,)) for n in range(6)]
     [t.start() for t in threads], [t.join() for t in threads]
-    assert sorted(seen) == sorted(ids)
+    assert {x for x in seen if x} == first and seen.count(None) == 2  # the second run of each target waits for the first
 
 
 def test_evidence_tampering_is_detected_and_rows_are_append_only(target):

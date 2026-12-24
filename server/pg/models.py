@@ -5,6 +5,7 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 TS = TIMESTAMP(timezone=True)
 RUN_STATES = ("queued", "running", "passed", "failed", "error", "cancelled")
+ENVIRONMENTS = ("practice", "development", "staging", "production")
 TRIGGERS = ("CI/CD", "Scheduled", "Dashboard", "Tool UI")
 
 
@@ -24,6 +25,8 @@ class Project(Base):
 
 class Target(Base):
     __tablename__ = "targets"
+    __table_args__ = (CheckConstraint(_in("environment", ENVIRONMENTS), name="ck_targets_environment"),
+                      CheckConstraint("max_runs_per_hour BETWEEN 1 AND 1000 AND max_requests_per_second BETWEEN 1 AND 150", name="ck_targets_limits"))
     id: Mapped[int] = mapped_column(primary_key=True)
     project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"))
     name: Mapped[str] = mapped_column(String(100), unique=True)
@@ -33,6 +36,9 @@ class Target(Base):
     version: Mapped[str] = mapped_column(String(50))
     product: Mapped[str] = mapped_column(String(100), server_default="")  # targets of one product are versions of each other
     approved: Mapped[bool] = mapped_column(default=False, server_default="false")
+    max_runs_per_hour: Mapped[int] = mapped_column(server_default="60")
+    max_requests_per_second: Mapped[int] = mapped_column(server_default="40")
+    environment: Mapped[str] = mapped_column(String(20), server_default="practice")
 
 
 class Run(Base):
@@ -42,7 +48,9 @@ class Run(Base):
         CheckConstraint(_in("status", RUN_STATES), name="ck_runs_status"),
         CheckConstraint(_in("trigger", TRIGGERS), name="ck_runs_trigger"),
         CheckConstraint("category IN ('eval', 'security')", name="ck_runs_category"),
+        CheckConstraint("review IN ('', 'accepted', 'rejected') AND (review = '' OR reviewed_by <> '')", name="ck_runs_review"),
         Index("ix_runs_queue", "status", "id"),
+        Index("ix_runs_target_created", "target_id", "created_at"),
     )
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"))
@@ -69,6 +77,13 @@ class Run(Base):
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
     started_at: Mapped[datetime | None]
     finished_at: Mapped[datetime | None]
+    requested_by: Mapped[str] = mapped_column(String(100), server_default="")
+    requested_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    review: Mapped[str] = mapped_column(String(10), server_default="")
+    reviewed_by: Mapped[str] = mapped_column(String(100), server_default="")
+    review_note: Mapped[str] = mapped_column(Text, server_default="")
+    reviewed_at: Mapped[datetime | None]
+    schedule_id: Mapped[int | None] = mapped_column(ForeignKey("schedules.id"))
 
 
 class Evidence(Base):
@@ -99,6 +114,7 @@ class Activity(Base):
     actor: Mapped[str] = mapped_column(String(100))
     action: Mapped[str] = mapped_column(String(100))
     detail: Mapped[dict] = mapped_column(server_default="{}")
+    project_id: Mapped[int | None] = mapped_column(ForeignKey("projects.id"))
 
 
 SEVERITIES = ("critical", "high", "medium", "low", "info")
@@ -174,9 +190,11 @@ class Baseline(Base):
 class RegressionCase(Base):
     """A failed result a reviewer turned into a permanent test."""
     __tablename__ = "regression_cases"
+    __table_args__ = (UniqueConstraint("project_id", "case_id", name="uq_regression_cases"),)
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     suite: Mapped[str] = mapped_column(String(20))
-    case_id: Mapped[str] = mapped_column(String(100), unique=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"))
+    case_id: Mapped[str] = mapped_column(String(100))
     spec: Mapped[dict]
     result_id: Mapped[int] = mapped_column(ForeignKey("results.id"))
     created_by: Mapped[str] = mapped_column(String(100))
@@ -192,3 +210,120 @@ class Label(Base):
     note: Mapped[str] = mapped_column(Text, server_default="")
     actor: Mapped[str] = mapped_column(String(100))
     at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+ROLES = ("auditor", "tester", "reviewer", "admin")
+
+
+class User(Base):
+    __tablename__ = "users"
+    __table_args__ = (CheckConstraint("role IN ('admin', 'reviewer', 'tester', 'auditor')", name="ck_users_role"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    subject: Mapped[str] = mapped_column(String(300), unique=True)
+    name: Mapped[str] = mapped_column(String(100))
+    role: Mapped[str] = mapped_column(String(10))
+    disabled: Mapped[bool] = mapped_column(server_default="false")
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    last_seen_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class SignIn(Base):
+    """A signed-in browser. Only a hash is stored, so a copy of the database cannot be used to sign in."""
+    __tablename__ = "sessions"
+    hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    expires_at: Mapped[datetime]
+
+
+class Login(Base):
+    """A sign-in that was started and not finished."""
+    __tablename__ = "logins"
+    hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    nonce: Mapped[str] = mapped_column(String(64))
+    verifier: Mapped[str] = mapped_column(String(128))
+    expires_at: Mapped[datetime]
+
+
+class Member(Base):
+    __tablename__ = "members"
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"), primary_key=True)
+
+
+class ApiToken(Base):
+    """For CI. Works like a tester of one project."""
+    __tablename__ = "api_tokens"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(100))
+    hash: Mapped[str] = mapped_column(String(64), unique=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"))
+    created_by: Mapped[str] = mapped_column(String(100))
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    expires_at: Mapped[datetime]
+    revoked: Mapped[bool] = mapped_column(server_default="false")
+
+
+class Schedule(Base):
+    """Daily, or weekly when a weekday is set (0 is Monday). Times are UTC."""
+    __tablename__ = "schedules"
+    __table_args__ = (CheckConstraint("hour BETWEEN 0 AND 23 AND minute BETWEEN 0 AND 59 AND (weekday IS NULL OR weekday BETWEEN 0 AND 6)", name="ck_schedules_time"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"))
+    target_id: Mapped[int] = mapped_column(ForeignKey("targets.id"))
+    tool: Mapped[str] = mapped_column(String(40))
+    params: Mapped[dict] = mapped_column(server_default="{}")
+    weekday: Mapped[int | None]
+    hour: Mapped[int]
+    minute: Mapped[int]
+    enabled: Mapped[bool] = mapped_column(server_default="true")
+    next_at: Mapped[datetime]
+    created_by: Mapped[str] = mapped_column(String(100))
+
+
+class MissedRun(Base):
+    __tablename__ = "missed_runs"
+    __table_args__ = (UniqueConstraint("schedule_id", "due_at", name="uq_missed_runs"),)
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"))
+    schedule_id: Mapped[int] = mapped_column(ForeignKey("schedules.id"), index=True)
+    due_at: Mapped[datetime]
+    reason: Mapped[str] = mapped_column(Text)
+    at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class Control(Base):
+    """One row. While it says stopped, nothing can be queued or started."""
+    __tablename__ = "controls"
+    __table_args__ = (CheckConstraint("id = 1", name="ck_controls_one"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    stopped: Mapped[bool]
+    reason: Mapped[str] = mapped_column(Text, server_default="")
+    actor: Mapped[str] = mapped_column(String(100), server_default="")
+    at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class WorkerSeen(Base):
+    __tablename__ = "workers"
+    id: Mapped[str] = mapped_column(String(80), primary_key=True)
+    seen_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    run_id: Mapped[int | None] = mapped_column(BigInteger)
+
+
+class Outbox(Base):
+    """Messages for other systems. `unknown` means it may have arrived, so it is never sent again by itself."""
+    __tablename__ = "outbox"
+    __table_args__ = (CheckConstraint("channel IN ('slack', 'email', 'jira', 'github')", name="ck_outbox_channel"),
+                      CheckConstraint("state IN ('waiting', 'sending', 'sent', 'failed', 'unknown')", name="ck_outbox_state"))
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"))
+    channel: Mapped[str] = mapped_column(String(10))
+    subject: Mapped[str] = mapped_column(String(300))
+    body: Mapped[str] = mapped_column(Text)
+    finding_id: Mapped[int | None] = mapped_column(ForeignKey("findings.id"))
+    state: Mapped[str] = mapped_column(String(10), server_default="waiting")
+    attempts: Mapped[int] = mapped_column(server_default="0")
+    next_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    error: Mapped[str] = mapped_column(Text, server_default="")
+    link: Mapped[str] = mapped_column(Text, server_default="")
+    created_by: Mapped[str] = mapped_column(String(100))
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())

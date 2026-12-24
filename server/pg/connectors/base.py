@@ -64,6 +64,7 @@ class Connector(ABC):
     uses_model: bool = True
     official_ui: str | None = None  # how the tool's own UI or report is reached
     target_kind: str = "agent"
+    timeout_s: int = 900  # used when nobody asks for another limit
     boxed: bool = False  # runs in a container that has to be removed after the job
     ui_url: str | None = None  # local address of the official UI, when it runs as a service
 

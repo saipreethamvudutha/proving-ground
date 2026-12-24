@@ -9,7 +9,8 @@ const PATHS: Record<string, string> = {
   moon: "M13.5 9.6A5.8 5.8 0 0 1 6.4 2.5a5.8 5.8 0 1 0 7.1 7.1z", pin: "M8 1.8l1.9 3.9 4.2.6-3 3 .7 4.3L8 11.6l-3.8 2 .7-4.3-3-3 4.2-.6z", check: "M3 8.5l3.2 3.2L13 5", cross: "M4 4l8 8M12 4l-8 8",
   grid: "M2 2h5v5H2zM9 2h5v5H9zM2 9h5v5H2zM9 9h5v5H9z", shield: "M8 1.8 3 3.8v4c0 3.200 2 5.300 5 6.400 3-1.100 5-3.200 5-6.400v-4z", path: "M3.500 5a1.500 1.500 0 1 0 0-3 1.500 1.500 0 0 0 0 3zM12.500 14a1.500 1.500 0 1 0 0-3 1.500 1.500 0 0 0 0 3zM5 3.500h5a2.250 2.250 0 0 1 0 4.500H6a2.250 2.250 0 0 0 0 4.500h5",
   warn: "M8 2 1.6 13.5h12.8zM8 6.5v3.2M8 11.6v.1", clock: "M8 14A6 6 0 1 0 8 2a6 6 0 0 0 0 12zM8 4.8V8l2.2 1.5", stop: "M4.5 4.5h7v7h-7z", expand: "M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5 9 7M2.5 13.5 7 9", out: "M9.5 2.5h4v4M13.5 2.5 7.5 8.5M11.5 9.5v4h-9v-9h4",
-  same: "M3 8h10", up: "M8 13V3.5M4 7.2 8 3.3l4 3.9", down: "M8 3v9.5M4 8.8l4 3.9 4-3.9",
+  same: "M3 8h10", people: "M6 7.500a2.300 2.300 0 1 0 0-4.600 2.300 2.300 0 0 0 0 4.600zM1.800 13.200c0-2.300 1.900-4 4.200-4s4.200 1.700 4.200 4M10.500 7.400a2 2 0 1 0-.6-3.900M11.800 9.400c1.500.4 2.500 1.800 2.500 3.500", person: "M8 7.500a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5zM3.200 13.800c0-2.600 2.100-4.300 4.800-4.300s4.800 1.700 4.800 4.300", plug: "M5.500 2v3M10.500 2v3M3.800 5h8.400v2.500a4.200 4.200 0 0 1-8.400 0zM8 11.700V14",
+  file: "M4 1.800h5l3 3v9.400H4zM9 1.800v3h3", up: "M8 13V3.5M4 7.2 8 3.3l4 3.9", down: "M8 3v9.5M4 8.8l4 3.9 4-3.9",
 };
 export const Icon = ({ name }: { name: string }) => (
   <svg className="icon" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round"><path d={PATHS[name]} /></svg>);
@@ -33,6 +34,9 @@ export function due(s: string) {
   return d < 0 ? `${-d} days overdue` : d === 0 ? "Due today" : `Due in ${d} days`;
 }
 export const took = (r: Run) => r.started_at && r.finished_at ? `${((+new Date(r.finished_at) - +new Date(r.started_at)) / 1000).toFixed(1)} s` : "";
+const REVIEW = { accepted: ["good", "check", "Reviewed"], rejected: ["bad", "cross", "Rejected"] } as const;
+/** Runs started by hand are drafts until another person accepts them. */
+export const Proof = ({ r }: { r: Run }) => r.review ? <Tag tone={REVIEW[r.review][0]} icon={REVIEW[r.review][1]}>{REVIEW[r.review][2]}</Tag> : r.trigger === "Dashboard" && ["passed", "failed"].includes(r.status) ? <Tag tone="wait">Not reviewed</Tag> : null;
 export const pct = (n: number) => `${Math.round(n * 100)}%`;
 
 export function outcome(r: Run) {
@@ -41,6 +45,7 @@ export function outcome(r: Run) {
   if (r.status === "error") return "No valid result";
   if (r.status === "cancelled") return "Stopped before it finished";
   if (r.summary.hidden) return `${passed} of ${total} hidden cases passed`;
+  if (r.summary.imported) return `${total} issues imported`;
   if (r.summary.inventory) return `${total} packages listed`;
   if (r.summary.judged) return `Judge accepted ${passed} of ${total}, not validated`;
   if (r.summary.requests) return `${total - passed} issues in ${r.summary.requests} requests`;
@@ -69,8 +74,8 @@ export function RunTable({ runs, label }: { runs: Run[]; label: string }) {
   return (
     <Table label={label} heads={["Run", "Tool", "Target", "Status", "Result", "Label", "Finished", "Took"]}>
       {runs.map((r) => <tr key={r.id}>
-        <td><a href={`#/run/${r.id}`}>Run {r.id}</a></td><td><a href={`#/tool/${r.tool}`}>{r.tool}</a>{r.params.suite && <span className="dim"> {r.params.suite}</span>}</td><td>{r.target}</td>
-        <td><RunTag s={r.status} /></td><td className="cut"><a href={`#/run/${r.id}`}>{outcome(r)}</a></td><td>{r.trigger}</td><td>{when(r.finished_at)}</td><td className="num">{took(r)}</td></tr>)}
+        <td><a href={`#/run/${r.id}`}>Run {r.id}</a></td><td>{r.tool === "sarif-import" ? "Imported SARIF" : <a href={`#/tool/${r.tool}`}>{r.tool}</a>}{r.params.suite && <span className="dim"> {r.params.suite}</span>}</td><td>{r.target}</td>
+        <td><RunTag s={r.status} /></td><td className="cut"><a href={`#/run/${r.id}`}>{outcome(r)}</a></td><td>{r.trigger} <Proof r={r} /></td><td>{when(r.finished_at)}</td><td className="num">{took(r)}</td></tr>)}
     </Table>);
 }
 

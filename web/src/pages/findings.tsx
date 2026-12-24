@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { message, post, useApi, useStored, type Finding, type FindingDetail, type FindingStatus, type Target } from "../api";
+import { file, may, message, post, send, useApi, useStored, type Finding, type FindingDetail, type FindingStatus, type Message, type System, type Target } from "../api";
 import { cap, day, due, Fields, Head, Icon, Modal, Out, Panel, Sev, State, Table, Tag, when } from "../ui";
 
 const VIEWS: Record<string, [string, (f: Finding) => boolean]> = {
@@ -12,9 +12,10 @@ const tone = (s: FindingStatus) => (s === "Retested" || s === "Closed" ? "good" 
 export function Findings({ query }: { query: URLSearchParams }) {
   const { data, error } = useApi<Finding[]>("/api/findings", 8000);
   const [saved, setSaved] = useStored<{ name: string; query: string }[]>("views", []);
-  const [name, setName] = useState<string | null>(null);
+  const [name, setName] = useState<string | null>(null), [load, setLoad] = useState(false), targets = useApi<Target[]>("/api/targets");
   const get = (k: string) => query.get(k) ?? "", view = VIEWS[get("view")] ? get("view") : "open";
   const set = (k: string, v: string) => { const q = new URLSearchParams(query); if (v) q.set(k, v); else q.delete(k); location.replace(`#/findings?${q}`); };
+  const aim = targets.data?.find((t) => t.name === get("target"));
   const text = get("q").toLowerCase();
   const base = (data ?? []).filter((f) => (!get("severity") || f.severity === get("severity")) && (!get("category") || f.category === get("category")) && (!get("target") || f.target === get("target"))
     && (!get("tool") || f.tools.includes(get("tool"))) && (!text || `${f.title} ${f.location} ${f.owner} ${f.refs.cve ?? ""}`.toLowerCase().includes(text)));
@@ -22,7 +23,9 @@ export function Findings({ query }: { query: URLSearchParams }) {
   const pick = (k: string, label: string, options: string[]) => <label>{label}<select value={get(k)} onChange={(e) => set(k, e.target.value)}><option value="">All</option>{options.map((o) => <option key={o} value={o}>{cap(o)}</option>)}</select></label>;
   const uniq = (f: (x: Finding) => string[]) => [...new Set((data ?? []).flatMap(f))].sort();
   return <>
-    <Head title="Findings" sub="Problems found by all tools. Duplicates are merged, and every tool that saw one is listed."><button className="btn" onClick={() => setName("")}>Save this view</button></Head>
+    <Head title="Findings" sub="Problems found by all tools. Duplicates are merged, and every tool that saw one is listed."><button className="btn" onClick={() => setName("")}>Save this view</button>{may("tester") && <button className="btn" onClick={() => setLoad(true)}>Import SARIF</button>}
+      {(["csv", "pdf", "sarif"] as const).map((x) => <a key={x} className="btn" download href={file(`/api/reports/findings.${x}`, { ...(aim && { target_id: String(aim.id) }), ...(x !== "pdf" && view === "open" && { open_only: "true" }) })}><Icon name="down" />{x.toUpperCase()}</a>)}</Head>
+    {load && <Import targets={targets.data ?? []} close={() => setLoad(false)} />}
     <div className="tabs" role="group" aria-label="Views">{Object.entries(VIEWS).map(([k, [label, f]]) => <button key={k} aria-pressed={view === k} onClick={() => set("view", k)}>{label} <span className="count">{data ? base.filter(f).length : ""}</span></button>)}</div>
     {saved.length > 0 && <div className="chips" aria-label="Saved views">{saved.map((v) => <span key={v.name} className="chip"><a href={`#/findings?${v.query}`}>{v.name}</a><button aria-label={`Delete view ${v.name}`} onClick={() => setSaved(saved.filter((x) => x !== v))}><Icon name="cross" /></button></span>)}</div>}
     <div className="filters"><label className="grow">Search<input type="search" value={get("q")} placeholder="Title, file, CVE or owner" onChange={(e) => set("q", e.target.value)} /></label>
@@ -34,6 +37,25 @@ export function Findings({ query }: { query: URLSearchParams }) {
     {name !== null && <Modal title="Save this view" onClose={() => setName(null)}><form method="dialog" onSubmit={() => { if (name.trim()) setSaved([...saved.filter((v) => v.name !== name.trim()), { name: name.trim(), query: query.toString() }]); }}>
       <label>Name<input required maxLength={40} value={name} onChange={(e) => setName(e.target.value)} /></label><div className="buttons"><button className="btn primary">Save view</button></div></form></Modal>}
   </>;
+}
+
+function Import({ targets, close }: { targets: Target[]; close: () => void }) {
+  const [to, setTo] = useState(""), [pick, setPick] = useState<File | null>(null), [note, setNote] = useState(""), [busy, setBusy] = useState(false);
+  const go = async () => { if (!pick) return; setBusy(true); setNote(""); try { const r = await send(`/api/import/sarif?target_id=${to || targets[0].id}`, pick); close(); location.hash = `/run/${r.id}`; } catch (e) { setNote(message(e)); } setBusy(false); };
+  return <Modal title="Import SARIF" onClose={close}><form onSubmit={(e) => { e.preventDefault(); void go(); }}><p>Reads findings from any tool that writes SARIF 2.1.0. The file is kept as evidence.</p>
+    <label>Target<select value={to || String(targets[0]?.id ?? "")} onChange={(e) => setTo(e.target.value)}>{targets.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select></label>
+    <label>File, up to 10 MB<input type="file" required accept=".sarif,.json" onChange={(e) => setPick(e.target.files?.[0] ?? null)} /></label>
+    {note && <p role="alert" className="late">{note}</p>}<div className="buttons"><button type="button" className="btn" onClick={close}>Cancel</button><button className="btn primary" disabled={busy || !targets.length}>Import file</button></div></form></Modal>;
+}
+
+const SENT = { waiting: "Waiting to be sent", sending: "Being sent", sent: "Sent", failed: "Not delivered", unknown: "It may have arrived" } as const;
+function Tickets({ id }: { id: string }) {
+  const sys = useApi<System>("/api/system"), box = useApi<Message[]>(`/api/outbox?finding_id=${id}`, 5000), [note, setNote] = useState("");
+  const on = (["jira", "github"] as const).filter((c) => sys.data?.channels[c]), title = (c: string) => (c === "jira" ? "Jira" : "GitHub");
+  const act = async (path: string, body: unknown = {}) => { try { await post(path, body); setNote(""); await box.reload(); } catch (e) { setNote(message(e)); } };
+  if (!sys.data || (!on.length && !box.data?.length)) return null;
+  return <Panel title="Tickets">{box.data?.map((m) => <p key={m.id}>{m.link ? <Out href={m.link}>{title(m.channel)} ticket</Out> : title(m.channel)}: {SENT[m.state]}. {m.error} {(m.state === "failed" || m.state === "unknown") && may("tester") && <button className="link" onClick={() => void act(`/api/outbox/${m.id}/retry`)}>Send again</button>}</p>)}
+    {may("tester") && <div className="btns">{on.filter((c) => !box.data?.some((m) => m.channel === c && m.state !== "failed")).map((c) => <button key={c} className="btn small" onClick={() => void act(`/api/findings/${id}/ticket`, { channel: c })}>Create {title(c)} ticket</button>)}</div>}{note && <p role="alert" className="late">{note}</p>}</Panel>;
 }
 
 const VERB: Partial<Record<FindingStatus, string>> = { Confirmed: "Confirm", Assigned: "Assign", Fixed: "Mark as fixed", Closed: "Close", "Risk accepted": "Accept the risk" };
@@ -53,12 +75,12 @@ export function FindingPage({ id }: { id: string }) {
   const field = (k: keyof typeof form, label: string, type = "text") => <label>{label}<input type={type} required={open === "Risk accepted"} value={form[k]} onChange={(e) => setForm({ ...form, [k]: e.target.value })} /></label>;
   const steps: FindingStatus[] = ["New", "Confirmed", "Assigned", "Fixed", "Retested", "Closed"], at = steps.indexOf(f.status);
   return <>
-    <Head title={f.title} sub={<><Sev s={f.severity} /> <span>{f.target}</span> <span className="mono">{f.location}</span></>}>{f.moves.map((m) => <button key={m} disabled={busy} className={m === "Risk accepted" || m === "Closed" ? "btn" : "btn primary"} onClick={() => (f.status === "Retested" && m === "Closed") || m === "Confirmed" || m === "Fixed" ? void move(m) : (setNote(""), setOpen(m))}>{f.status === "Closed" ? "Reopen" : VERB[m]}</button>)}</Head>
+    <Head title={f.title} sub={<><Sev s={f.severity} /> <span>{f.target}</span> <span className="mono">{f.location}</span></>}>{f.moves.filter((m) => may(m === "Closed" || m === "Risk accepted" ? "reviewer" : "tester")).map((m) => <button key={m} disabled={busy} className={m === "Risk accepted" || m === "Closed" ? "btn" : "btn primary"} onClick={() => (f.status === "Retested" && m === "Closed") || m === "Confirmed" || m === "Fixed" ? void move(m) : (setNote(""), setOpen(m))}>{f.status === "Closed" ? "Reopen" : VERB[m]}</button>)}</Head>
     <ol className="steps" aria-label="Workflow">{steps.map((s, i) => <li key={s} className={i < at ? "done" : i === at ? "now" : ""} aria-current={i === at ? "step" : undefined}>{s}</li>)}</ol>
     {note && <div className="note" role="status">{note}</div>}
     {f.status === "Closed" && <div className="note">Closed as {f.resolution}.</div>}
     {f.status === "Risk accepted" && <div className="note warn"><Icon name="warn" /><span>{f.risk_owner} accepted this risk until {f.risk_expires && day(f.risk_expires)}: {f.risk_reason}</span></div>}
-    {f.status === "Fixed" && <Panel title="Prove the repair"><p>A finding counts as fixed only after the check that found it runs again and passes.</p>
+    {f.status === "Fixed" && may("tester") && <Panel title="Prove the repair"><p>A finding counts as fixed only after the check that found it runs again and passes.</p>
       <form className="filters" onSubmit={(e) => { e.preventDefault(); void act(async () => { const x = await post<{ id: number }>(`/api/findings/${id}/retest`, { target_id: Number(where || f.target_id) }); return `Retest queued as run ${x.id}.`; }); }}>
         <label>Test this version<select value={where || f.target_id} onChange={(e) => setWhere(e.target.value)}>{targets.data?.filter((t) => t.approved && (t.id === f.target_id || (!!home?.product && t.product === home.product))).map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select></label><button className="btn primary" disabled={busy}>Run retest</button></form></Panel>}
     <div className="cols"><div>
@@ -69,6 +91,7 @@ export function FindingPage({ id }: { id: string }) {
         {f.retest_run_id && <><dt>Proof of repair</dt><dd><a href={`#/run/${f.retest_run_id}`}>Run {f.retest_run_id}</a></dd></>}
         {r.cve && <><dt>CVE</dt><dd>{r.cve}</dd><dt>CVSS</dt><dd>{r.cvss != null ? `${r.cvss} (${r.cvss_source})` : "Not published"}</dd><dt>EPSS</dt><dd>{r.epss != null ? `${(r.epss * 100).toFixed(1)}% on ${r.epss_date}` : "Not published"}</dd><dt>CISA KEV</dt><dd>{r.kev ? `Listed ${r.kev_added}` : "Not listed"}</dd><dt>Fixed in</dt><dd>{r.fixed_in || "No fix published"}</dd></>}
         {!!r.cwe?.length && <><dt>CWE</dt><dd>{r.cwe.join(", ")}</dd></>}{r.owasp && <><dt>OWASP LLM</dt><dd>{r.owasp}</dd></>}{r.atlas && <><dt>MITRE ATLAS</dt><dd>{r.atlas}</dd></>}</dl></Panel>
+        <Tickets id={id} />
         <Panel title="History"><ol className="history">{f.events.map((e) => <li key={e.id}><strong>{e.from_status === e.to_status ? e.note || e.to_status : `${e.from_status} to ${e.to_status}`}</strong>{e.from_status !== e.to_status && e.note && <p>{e.note}</p>}<small>{e.actor}, {when(e.at)}{e.run_id && <>, <a href={`#/run/${e.run_id}`}>run {e.run_id}</a></>}</small></li>)}</ol></Panel></aside></div>
     {open && <Modal title={VERB[open] ?? open} onClose={() => setOpen(null)}><form onSubmit={(e) => { e.preventDefault(); void move(open); }}>
       {open === "Assigned" && field("owner", "Owner")}{open === "Risk accepted" && <>{field("risk_owner", "Who accepts this risk")}{field("expires", "Expires on", "date")}</>}

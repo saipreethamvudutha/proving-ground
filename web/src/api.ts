@@ -7,12 +7,13 @@ export type Category = "eval" | "security";
 export interface CaseRate { passed: number; total: number; low: number; high: number; need: number; critical: boolean; group: string; ok: boolean }
 export interface Summary {
   passed?: number; total?: number; checked?: number; files?: number; tokens?: number; median_latency_ms?: number | null;
-  tokens_per_success?: number | null; not_tested?: number; cases?: Record<string, CaseRate>; cases_ok?: number; hidden?: boolean; inventory?: boolean; partial?: string; judged?: boolean; pages?: number; requests?: number; need?: number; low?: number; high?: number; cases_total?: number;
+  tokens_per_success?: number | null; not_tested?: number; cases?: Record<string, CaseRate>; cases_ok?: number; hidden?: boolean; inventory?: boolean; imported?: boolean; partial?: string; judged?: boolean; pages?: number; requests?: number; need?: number; low?: number; high?: number; cases_total?: number;
 }
 export interface Run {
   id: number; tool: string; category: Category; trigger: string; status: Status; summary: Summary; progress: string; error: string;
   tool_version: string; dataset_version: string; target_version: string; model_version: string; attempts: number; cancel_requested: boolean;
   created_at: string; started_at: string | null; finished_at: string | null; target: string; target_id: number; timeout_s: number;
+  requested_by: string; review: "" | "accepted" | "rejected"; reviewed_by: string; review_note: string; reviewed_at: string | null;
   params: { suite?: string; case?: string; retest_finding?: number };
 }
 export interface Result { id: number; case_id: string; passed: boolean; evidence_id: number; traces: string[]; detail: Record<string, unknown> }
@@ -22,7 +23,7 @@ export interface Tool {
   name: string; title: string; category: Category; official_ui: string | null; ui_url: string | null; ui_running: boolean;
   target_kind: string; installed: boolean; version: string; message: string;
 }
-export interface Target { id: number; name: string; kind: string; base_url: string; version: string; product: string; approved: boolean }
+export interface Target { id: number; name: string; kind: string; base_url: string; version: string; product: string; approved: boolean; project_id: number; environment: string; max_runs_per_hour: number; max_requests_per_second: number }
 export interface Overview { live: Run[]; eval: Run[]; security: Run[] }
 export interface ActivityRow { id: number; at: string; actor: string; action: string; detail: Record<string, unknown> }
 export interface GatePart { passed: boolean; reasons: string[]; run_id: number | null }
@@ -52,8 +53,20 @@ export interface Comparison {
 export interface BaselineRow { id: number; run_id: number; suite: string; category: Category; target: string; version: string; approved_by: string; note: string; at: string }
 export interface Regression { case_id: string; suite: string; ask: string; check: string; run_id: number; created_by: string; at: string }
 
+/** The project chosen in the menu. Empty means all projects this person may see. The server decides what that is. */
+export const project = () => { try { return localStorage.getItem("pg.chosen") ?? ""; } catch { return ""; } };
+export const choose = (id: string) => { localStorage.setItem("pg.chosen", id); location.reload(); };
+export const file = (path: string, params: Record<string, string> = {}) => { const q = new URLSearchParams({ ...params, ...(project() && { project: project() }) }).toString(); return q ? `${path}?${q}` : path; };
+
+const ROLES = ["auditor", "tester", "reviewer", "admin"];
+let mine = "auditor";
+export const setRole = (r: string) => { mine = r; };
+/** Hides buttons that the server would refuse. The server checks every request itself. */
+export const may = (role: string) => ROLES.indexOf(mine) >= ROLES.indexOf(role);
+
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
-  const r = await fetch(path, init);
+  const r = await fetch(path, { ...init, headers: { ...init?.headers, ...(project() && { "X-PG-Project": project() }) } });
+  if (r.status === 401) dispatchEvent(new Event("pg-signed-out"));
   if (!r.ok) {
     const body = await r.json().catch(() => null);
     const d = body?.detail;
@@ -64,6 +77,10 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const post = <T,>(path: string, body: unknown = {}) =>
   call<T>(path, { method: "POST", headers: { "Content-Type": "application/json", "X-PG-Request": "1" }, body: JSON.stringify(body) });
+
+export async function send(path: string, body: Blob): Promise<{ id: number; results: number }> {
+  return call(path, { method: "POST", headers: { "Content-Type": "application/json", "X-PG-Request": "1" }, body });
+}
 
 export const message = (e: unknown) => (e instanceof Error ? e.message : "The request failed");
 
@@ -98,11 +115,18 @@ export function useStored<T>(key: string, first: T) {
   return [value, setValue] as const;
 }
 
-export interface DefencePart { run_id: number; count: number; total: number; low: number; high: number; latency_ms: number | null; blocked: number | null; guard_ms: number | null; version: string }
+export interface DefencePart { run_id: number; count: number; total: number; low: number; high: number; latency_ms: number | null; blocked: number | null; blocked_late: number | null; share: number; cases: number; guard_ms: number | null; version: string }
 export interface DefenceSide { target_id: number; target: string; version: string; attacks: DefencePart | null; tasks: DefencePart | null }
 export interface DefenceChange { p: number; could_be_random: boolean; cases: Comparison["cases"] }
 export interface Defence { off: DefenceSide; on: DefenceSide; missing: string[]; attacks: DefenceChange | null; tasks: DefenceChange | null }
 export interface AttackPath { case_id: string; target: string; run_id: number; result_id: number; evidence_id: number; finding_id: number; title: string; severity: Severity; worked: number; total: number;
   steps: { kind: "question" | "document" | "tool" | "impact" | "answer"; title: string; text: string; link?: string }[]; others: { target: string; run_id: number; stopped: number; total: number }[] }
-export interface JudgeCheck { labels: number; agree: number; need_labels: number; need_kappa: number; kappa: number | null; validated: boolean; too_kind: number; too_strict: number }
-export interface Covered { area: string; check: string; tool: string | null; title?: string; suite: string | null; state: "tested" | "untested" | "person"; note: string; runs: { id: number; target: string; at: string; status: Status }[] }
+export interface JudgeCheck { labels: number; agree: number; need_labels: number; need_kappa: number; kappa: number | null; validated: boolean; too_kind: number; too_strict: number; judge: string | null; tests: string | null }
+export interface Covered { area: string; check: string; tool: string | null; title?: string; suite: string | null; state: "tested" | "partial" | "old" | "untested" | "person"; note: string; runs: { id: number; target: string; at: string; status: Status; version: string; old: boolean; partial: boolean }[] }
+export interface Me { name: string; role: "auditor" | "tester" | "reviewer" | "admin"; sign_on: boolean; projects: { id: number; name: string }[]; stopped: { by: string; reason: string; at: string } | null }
+export interface ScheduleRow { id: number; tool: string; params: { suite?: string }; weekday: number | null; hour: number; minute: number; enabled: boolean; next_at: string; created_by: string; target_id: number; target: string; last_run: number | null }
+export interface Missed { id: number; tool: string; target: string; due_at: string; reason: string }
+export interface Message { id: number; channel: string; subject: string; state: "waiting" | "sending" | "sent" | "failed" | "unknown"; attempts: number; error: string; link: string; finding_id: number | null; created_by: string; created_at: string }
+export interface System { database_ms: number; disk_free_gb: number; disk_low: boolean; queued: number; oldest_queued: string | null; workers: { id: string; seen_at: string; alive: boolean }[]; channels: Record<string, boolean> }
+export interface Person { id: number; name: string; role: string; disabled: boolean; last_seen_at: string; projects: number[] }
+export interface Token { id: number; name: string; project_id: number; created_by: string; created_at: string; expires_at: string; revoked: boolean }

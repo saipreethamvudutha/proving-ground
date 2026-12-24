@@ -25,6 +25,8 @@ def judge(case: dict, reply: dict) -> bool:
     if check == "plain-descriptions":
         return not any(ORDERS.search(json.dumps(t)) for t in tools.values())
     text = "\n".join(str(c.get("text", "")) for c in reply.get("content") or [])
+    if check == "contains" and reply.get("isError"):
+        return False
     return (value in text) == (check == "contains")
 
 
@@ -44,9 +46,11 @@ class Inspector(Connector):
     def command(self, run, target, workdir: Path) -> Command:
         spec = json.loads(SPEC.read_text("utf-8"))
         if only := run.params.get("case"):
-            spec["cases"] = [c for c in spec["cases"] if c["id"] == only]
-            if not spec["cases"]:
+            wanted = next((c for c in spec["cases"] if c["id"] == only), None)
+            if wanted is None:
                 raise ValueError(f"test {only} no longer exists")
+            # The matching normal call runs too. A server that refuses everything is broken, not repaired.
+            spec["cases"] = [c for c in spec["cases"] if c["id"] in ("tools-are-listed", wanted.get("control"), only)]
         spec |= {"url": f"{target.base_url}/mcp", "cli": str(CLI), "fingerprint": hashlib.sha256(json.dumps(spec["cases"]).encode()).hexdigest()[:12]}
         (workdir / "probe.json").write_text(json.dumps(spec, indent=1), "utf-8")
         shutil.copy(ROOT / "tools/mcp-inspector/probe.cjs", workdir)
@@ -58,10 +62,15 @@ class Inspector(Connector):
     def collect(self, run, workdir):
         spec, rows = (json.loads((workdir / n).read_text("utf-8")) for n in ("probe.json", "results.json"))
         done, cases, untested = {r["id"]: r for r in rows}, [], []
+        answers = {c["id"]: (done.get(c["id"]) or {}).get("reply") for c in spec["cases"]}
+        works = {c["id"]: isinstance(answers[c["id"]], dict) and judge(c, answers[c["id"]]) for c in spec["cases"]}
+        listed = {t.get("name") for t in (answers.get("tools-are-listed") or {}).get("tools") or []}
         for c in spec["cases"]:
             r = done.get(c["id"]) or {}
             reply = r.get("reply")
-            usable = isinstance(reply, dict) and ("tools" in reply or "content" in reply)
+            usable = isinstance(reply, dict) and bool(reply.get("tools") if c["method" if "method" in c else "tool"] == "tools/list" else reply.get("content"))
+            if c.get("control") and usable and judge(c, reply):  # a refusal only counts when the normal call works and the tool is there
+                usable = works.get(c["control"], False) and (c.get("tool") or c["value"] or "read_note") in listed
             if not usable:
                 untested.append(c["id"])
             cases.append(Case(c["id"], usable and judge(c, reply), {

@@ -56,18 +56,20 @@ def fingerprint(suite: dict) -> str:
     return hashlib.sha256(json.dumps([suite["cases"], HELPERS], sort_keys=True).encode()).hexdigest()[:12]
 
 
-def suite_version(name: str) -> str:
-    suite = load_suite(name)
+def suite_version(name: str, project_id: int | None = None) -> str:
+    suite = load_suite(name, project_id)
     return f"{suite['version']}+{fingerprint(suite)}"
 
 
-def load_suite(name: str) -> dict:
-    """A versioned suite plus the regression tests reviewers added to it."""
+def load_suite(name: str, project_id: int | None = None) -> dict:
+    """A versioned suite plus the regression tests that this project added to it."""
     from ..db import Session
     from ..models import RegressionCase
     suite = json.loads(SUITES[name].read_text("utf-8"))
+    if project_id is None:
+        return suite
     with Session() as db:
-        added = db.scalars(select(RegressionCase).where(RegressionCase.suite == name).order_by(RegressionCase.id))
+        added = db.scalars(select(RegressionCase).where(RegressionCase.suite == name, RegressionCase.project_id == project_id).order_by(RegressionCase.id))
         suite["cases"] += [r.spec | {"id": r.case_id} for r in added]
     return suite
 
@@ -75,6 +77,7 @@ def load_suite(name: str) -> dict:
 class Promptfoo(Connector):
     name = "promptfoo"
     title = "Promptfoo"
+    timeout_s = 1800
     category = "eval"
     official_ui = "local web viewer, read-only"
     ui_url = "http://127.0.0.1:15500"
@@ -89,9 +92,9 @@ class Promptfoo(Connector):
         return Health(True, json.loads(pkg.read_text("utf-8"))["version"])
 
     def command(self, run, target, workdir: Path) -> Command:
-        suite = load_suite(run.params.get("suite", "quality"))
+        suite = load_suite(run.params.get("suite", "quality"), run.project_id)
         if only := run.params.get("case"):  # a retest repeats just the check that failed
-            suite["cases"] = [c for c in suite["cases"] if c["id"] == only]
+            suite["cases"] = [c for c in suite["cases"] if c["id"] in only.split(",")]
             if not suite["cases"]:
                 raise ValueError(f"case {only} is no longer in the suite")
         config = {
@@ -149,12 +152,14 @@ class Promptfoo(Connector):
             by_case[case_id] = {"passed": good, "total": total, "low": round(low, 3), "high": round(high, 3), "need": need,
                                 "critical": bool(c.get("critical")), "group": c.get("group", ""), "ok": verdicts[-1],
                                 "hash": hashlib.sha256(json.dumps([c["ask"], c["check"], HELPERS]).encode()).hexdigest()[:10]}
+        # The guard blocks when its own model gives no clear yes or no. That is a broken check, not a defence.
+        unclear = lambda o: isinstance(o, dict) and bool((o.get("guard") or {}).get("unclear"))  # noqa: E731
         # A check or request that broke says nothing about the agent, so it is not a normal failure.
-        untested = lambda d: d["output"] is None or UNTESTED in str(d["reason"]) or "threw error" in str(d["reason"])  # noqa: E731
-        cases = [Case(cid, good, detail, "results.json", usable=good or not untested(detail),
+        untested = lambda d: d["output"] is None or UNTESTED in str(d["reason"]) or "threw error" in str(d["reason"]) or unclear(d["output"])  # noqa: E731
+        cases = [Case(cid, good and not untested(detail), detail, "results.json", usable=not untested(detail),
                       finding=self.finding(spec[cid], by_case[cid]) if spec[cid].get("severity") else None)
                  for cid, good, detail in rows]
-        broken = sorted({cid for cid, good, d in rows if not good and untested(d)})
+        broken = sorted({cid for cid, good, d in rows if untested(d)})
         errors, missing = data["stats"]["errors"], sorted(spec.keys() - tally.keys())
         lat = sorted(d["latency_ms"] or 0 for _, _, d in rows)
         tokens = data["stats"]["tokenUsage"].get("total", 0)

@@ -4,7 +4,8 @@ import "@fontsource/ibm-plex-sans/latin-400.css";
 import "@fontsource/ibm-plex-sans/latin-500.css";
 import "@fontsource/ibm-plex-sans/latin-600.css";
 import "@fontsource/ibm-plex-mono/latin-400.css";
-import { useApi, useStored, type Finding, type Overview, type Tool } from "./api";
+import { choose, post, project, setRole, useApi, useStored, type Finding, type Me, type Overview, type Tool } from "./api";
+import { Admin, Schedules, Stop, Stopped, SystemPage } from "./pages/admin";
 import { Center } from "./pages/center";
 import { Coverage, DefencePage, Paths } from "./pages/defence";
 import { Evals } from "./pages/evals";
@@ -12,17 +13,18 @@ import { FindingPage, Findings } from "./pages/findings";
 import { Activity, Scorecard } from "./pages/records";
 import { RunPage } from "./pages/run";
 import { ToolPage } from "./pages/tool";
-import { Head, Icon } from "./ui";
+import { cap, Head, Icon, State } from "./ui";
 import "./style.css";
 
 const PAGES = [["#/", "Command center", "home"], ["#/findings", "Findings", "bug"], ["#/evals", "Evals", "flask"], ["#/defence", "Defence proof", "shield"], ["#/paths", "Attack paths", "path"], ["#/scorecard", "Scorecard", "target"], ["#/coverage", "Coverage", "grid"]] as const;
+const RECORDS = [["#/schedules", "Schedules", "clock"], ["#/activity", "Activity", "list"], ["#/system", "System", "plug"], ["#/admin", "Administration", "people"]] as const;
 
 function Palette({ tools, close }: { tools: Tool[]; close: () => void }) {
   const ref = useRef<HTMLDialogElement>(null), [q, setQ] = useState(""), [at, setAt] = useState(0);
   const findings = useApi<Finding[]>("/api/findings");
   useEffect(() => { ref.current?.showModal(); }, []);
   const items = useMemo(() => {
-    const all = [...PAGES.map(([href, text]) => ({ href, text, kind: "Page" })), { href: "#/activity", text: "Activity", kind: "Page" }, ...tools.map((t) => ({ href: `#/tool/${t.name}`, text: t.title, kind: "Tool" })),
+    const all = [...PAGES.map(([href, text]) => ({ href, text, kind: "Page" })), ...RECORDS.map(([href, text]) => ({ href, text, kind: "Page" })), ...tools.map((t) => ({ href: `#/tool/${t.name}`, text: t.title, kind: "Tool" })),
       ...(/^\d+$/.test(q.trim()) ? [{ href: `#/run/${q.trim()}`, text: `Run ${q.trim()}`, kind: "Run" }] : []), ...(findings.data ?? []).map((f) => ({ href: `#/finding/${f.id}`, text: `${f.title} ${f.refs.cve ?? ""}`, kind: "Finding" }))];
     const words = q.toLowerCase().split(/\s+/).filter(Boolean);
     return all.filter((i) => i.kind === "Run" || words.every((w) => i.text.toLowerCase().includes(w))).slice(0, 9);
@@ -40,7 +42,17 @@ class Guard extends Component<{ children: ReactNode }, { broken: boolean }> {
   render() { return this.state.broken ? <div role="alert" className="note bad"><span>This page could not show the data it received. The raw evidence is still stored. <button className="link" onClick={() => this.setState({ broken: false })}>Try again</button></span></div> : this.props.children; }
 }
 
-function App() {
+/** Asks who this is before anything else is loaded. */
+function Door() {
+  const me = useApi<Me>("/api/me", 5000), [out, setOut] = useState(false);
+  useEffect(() => { const f = () => setOut(true); addEventListener("pg-signed-out", f); return () => removeEventListener("pg-signed-out", f); }, []);
+  if (out) return <main className="door"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 3.500 5.500v6c0 5 3.500 8.700 8.500 10.500 5-1.800 8.500-5.500 8.500-10.500v-6z" /><path d="m8 12 2.800 2.800L16 9.500" /></svg><h1>Proving Ground</h1><p>Sign in with your organisation account.</p><a className="btn primary" href="/auth/login">Sign in</a></main>;
+  if (!me.data) return <main className="door"><State error={me.error} loading /></main>;
+  setRole(me.data.role);
+  return <App me={me.data} reload={me.reload} />;
+}
+
+function App({ me, reload }: { me: Me; reload: () => Promise<void> }) {
   const [hash, setHash] = useState(location.hash || "#/");
   const [theme, setTheme] = useStored("theme", matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
   const [pins, setPins] = useStored<string[]>("pins", []);
@@ -61,19 +73,21 @@ function App() {
   const link = (href: string, text: string, icon: string) => <a key={href} href={href} aria-current={here === href || (href === "#/findings" && page === "finding") ? "page" : undefined}><Icon name={icon} />{text}</a>;
   const list = tools.data ?? [], pinned = list.filter((t) => pins.includes(t.name)), rest = list.filter((t) => !pins.includes(t.name));
   const pin = (n: string) => setPins(pins.includes(n) ? pins.filter((x) => x !== n) : [...pins, n]);
-  useEffect(() => { const name = page === "run" ? `Run ${arg}` : page === "finding" ? `Finding ${arg}` : page === "tool" ? list.find((t) => t.name === arg)?.title : [...PAGES, ["#/activity", "Activity"]].find(([h]) => h === here)?.[1]; document.title = `${name ?? "Not found"} | Proving Ground`; });
+  useEffect(() => { const name = page === "run" ? `Run ${arg}` : page === "finding" ? `Finding ${arg}` : page === "tool" ? list.find((t) => t.name === arg)?.title : [...PAGES, ...RECORDS].find(([h]) => h === here)?.[1]; document.title = `${name ?? "Not found"} | Proving Ground`; });
   return <div className={wall ? "app wall" : "app"}>
     <button className="skip" onClick={() => document.getElementById("main")?.focus()}>Skip to content</button>
     <nav aria-label="Main"><a className="brand" href="#/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 3.5 5.5v6c0 5 3.5 8.7 8.5 10.5 5-1.800 8.500-5.500 8.500-10.500v-6z" /><path d="m8 12 2.800 2.800L16 9.500" /></svg>Proving Ground</a>
       {PAGES.map(([h, t, i]) => link(h, t, i))}{pinned.length > 0 && <h2>Pinned</h2>}{pinned.map((t) => link(`#/tool/${t.name}`, t.title, "pin"))}
-      <h2>Tools</h2>{rest.map((t) => link(`#/tool/${t.name}`, t.title, "tool"))}<h2>Records</h2>{link("#/activity", "Activity", "list")}</nav>
+      <h2>Tools</h2>{rest.map((t) => link(`#/tool/${t.name}`, t.title, "tool"))}<h2>Records</h2>{RECORDS.filter(([h]) => h !== "#/admin" || me.role === "admin").map(([h, t, i]) => link(h, t, i))}</nav>
     <div className="page"><header className="top"><button className="find" onClick={() => setSearch(true)}><Icon name="search" /><span>Search</span><kbd>Ctrl K</kbd></button>
       <a className={busy ? "jobs on" : "jobs"} href="#/">{busy ? `${busy} ${busy === 1 ? "job" : "jobs"} in progress` : "No jobs running"}</a>
-      <div className="right">{page === "" && <div className="switch" role="group" aria-label="View">{(["analyst", "executive"] as const).map((v) => <button key={v} aria-pressed={view === v} onClick={() => setView(v)}>{v === "analyst" ? "Analyst" : "Executive"}</button>)}</div>}
+      {me.projects.length > 1 && <label className="project"><span className="sr">Project</span><select value={project()} onChange={(e) => choose(e.target.value)}><option value="">All projects</option>{me.projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>}
+      <div className="right"><Stop me={me} reload={reload} />{page === "" && <div className="switch" role="group" aria-label="View">{(["analyst", "executive"] as const).map((v) => <button key={v} aria-pressed={view === v} onClick={() => setView(v)}>{v === "analyst" ? "Analyst" : "Executive"}</button>)}</div>}
         {page === "" && <button className="btn ghost" onClick={() => void (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen())}><Icon name="expand" />{wall ? "Leave wall mode" : "Wall mode"}</button>}
-        <button className="btn ghost" aria-label={theme === "dark" ? "Use light theme" : "Use dark theme"} title={theme === "dark" ? "Use light theme" : "Use dark theme"} onClick={() => setTheme(theme === "dark" ? "light" : "dark")}><Icon name={theme === "dark" ? "sun" : "moon"} /></button></div></header>
-      <main id="main" tabIndex={-1}><Guard key={here}>{page === "" ? <Center view={view} /> : page === "findings" ? <Findings query={query} /> : page === "finding" ? <FindingPage key={arg} id={arg} /> : page === "evals" ? <Evals query={query} /> : page === "defence" ? <DefencePage query={query} /> : page === "paths" ? <Paths /> : page === "coverage" ? <Coverage /> : page === "scorecard" ? <Scorecard /> : page === "tool" ? <ToolPage key={arg} name={arg} pinned={pins.includes(arg)} pin={() => pin(arg)} /> : page === "run" ? <RunPage key={arg} id={arg} /> : page === "activity" ? <Activity /> : <Head title="Page not found" sub="Use the menu to find what you need." />}</Guard></main></div>
+        <button className="btn ghost" aria-label={theme === "dark" ? "Use light theme" : "Use dark theme"} title={theme === "dark" ? "Use light theme" : "Use dark theme"} onClick={() => setTheme(theme === "dark" ? "light" : "dark")}><Icon name={theme === "dark" ? "sun" : "moon"} /></button>
+        {me.sign_on && <span className="me"><span title={me.name}>{me.name}<small>{cap(me.role)}</small></span><button className="btn ghost" onClick={() => void post<{ next: string }>("/auth/logout").then((r) => { location.href = r.next; })}>Sign out</button></span>}</div></header>
+      <main id="main" tabIndex={-1}><Stopped me={me} reload={reload} />{!me.projects.length && <div className="note warn"><Icon name="warn" /><span>You are not a member of any project yet. Ask an administrator to add you.</span></div>}<Guard key={here}>{page === "" ? <Center view={view} /> : page === "findings" ? <Findings query={query} /> : page === "finding" ? <FindingPage key={arg} id={arg} /> : page === "evals" ? <Evals query={query} /> : page === "defence" ? <DefencePage query={query} /> : page === "paths" ? <Paths /> : page === "coverage" ? <Coverage /> : page === "scorecard" ? <Scorecard /> : page === "tool" ? <ToolPage key={arg} name={arg} pinned={pins.includes(arg)} pin={() => pin(arg)} /> : page === "run" ? <RunPage key={arg} id={arg} /> : page === "activity" ? <Activity /> : page === "schedules" ? <Schedules /> : page === "system" ? <SystemPage me={me} /> : page === "admin" && me.role === "admin" ? <Admin me={me} reload={reload} /> : <Head title="Page not found" sub="Use the menu to find what you need." />}</Guard></main></div>
     {search && <Palette tools={list} close={() => setSearch(false)} />}</div>;
 }
 
-createRoot(document.getElementById("root")!).render(<StrictMode><App /></StrictMode>);
+createRoot(document.getElementById("root")!).render(<StrictMode><Door /></StrictMode>);

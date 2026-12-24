@@ -5,11 +5,13 @@ because ending the client does not stop the container.
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 
 LABEL = "provingground.db"
+MISSING = "the tool did not write"
 
 
 def engine_env() -> dict[str, str]:
@@ -67,9 +69,18 @@ def main(path: str) -> int:
             if docker("cp", src, f"{name}:{dst}", stdout=subprocess.DEVNULL, timeout=300).returncode:
                 print("could not copy files into the container", flush=True)
                 return 125
-        code = docker("start", "-a", name, timeout=spec["timeout_s"]).returncode
+        try:
+            code = docker("start", "-a", name, timeout=spec["timeout_s"]).returncode
+        except subprocess.TimeoutExpired:
+            print("the container did not end in time", flush=True)
+            return 124
         for src, dst in spec.get("copy_out", []):
-            docker("cp", f"{name}:{src}", dst, capture_output=True, timeout=300)
+            got = docker("cp", f"{name}:{src}", dst, capture_output=True, timeout=300)
+            if got.returncode:  # a report that was never written and a copy that failed are different things
+                never = re.search(r"no such file|could not find|not found", got.stderr or "", re.I)
+                print(f"{MISSING if never else 'could not copy'} {src}: {(got.stderr or '').strip()[-300:]}", flush=True)
+                if not never:
+                    return 125
         return code
     finally:
         docker("rm", "-f", name, capture_output=True)

@@ -70,20 +70,24 @@ def console(workdir: Path) -> str:
 class Zap(Boxed):
     name, title, version = "zap", "ZAP", "2.17.1"
     target_kind = "web"
+    timeout_s = 1200
     official_ui = "ZAP's own HTML report"
     image = "ghcr.io/zaproxy/zaproxy@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c"
     entrypoint = "zap.sh"
     RISK = {"3": "high", "2": "medium", "1": "low", "0": "info"}
 
+    def minutes(self, run) -> int:
+        return max(1, min(int(run.params.get("minutes", 10)), 12))
+
     def command(self, run, target, workdir):
         base = inside(target)
-        minutes = max(1, min(int(run.params.get("minutes", 4)), 12))
-        seeds = [f"{base}/rest/products/search?q=apple"]
-        path = str(run.params.get("url") or "")
-        if path:  # a retest visits the address where the problem was
-            if not re.fullmatch(r"/[^\s\"'\\]{0,500}", path) or path.startswith("//"):
+        minutes = self.minutes(run)
+        seeds = [("GET", f"{base}/rest/products/search?q=apple")]
+        for place in run.params.get("places") or []:  # a retest visits every address where the problem was
+            method, uri = str(place.get("method")), str(place.get("uri"))
+            if method not in ("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS") or not re.fullmatch(re.escape(base) + r"(/[^\s\"\\]{0,1000})?", uri):
                 raise ValueError("the address of the finding cannot be used in a retest")
-            seeds = [base + path]
+            seeds.append((method, uri))
         only = {}
         if rule := run.params.get("rule"):
             if not str(rule).isdigit():
@@ -92,10 +96,10 @@ class Zap(Boxed):
         plan = {
             "env": {"contexts": [{"name": "target", "urls": [base], "includePaths": [re.escape(base) + "/.*"]}],
                     "parameters": {"failOnError": True, "failOnWarning": False, "progressToStdout": True}},
-            "jobs": [{"type": "requestor", "requests": [{"url": u, "method": "GET"} for u in seeds]},
+            "jobs": [{"type": "requestor", "requests": [{"url": u, "method": m} for m, u in dict.fromkeys(seeds)]},
                      {"type": "spider", "parameters": {"context": "target", "url": base, "maxDuration": 1}},
                      {"type": "passiveScan-wait", "parameters": {"maxDuration": 2}},
-                     {"type": "activeScan", "parameters": {"context": "target", "maxScanDurationInMins": minutes, "maxRuleDurationInMins": 0 if only else 1, "threadPerHost": 4}, **only},
+                     {"type": "activeScan", "parameters": {"context": "target", "maxScanDurationInMins": minutes, "threadPerHost": 4}, **only},
                      *[{"type": "report", "parameters": {"template": t, "reportDir": "/home/zap", "reportFile": f, "reportTitle": "ZAP report"}}
                        for t, f in (("traditional-json", "zap.json"), ("traditional-html", "zap.html"))]]}
         (workdir / "plan.yaml").write_text(json.dumps(plan, indent=1), "utf-8")  # JSON is valid YAML
@@ -117,7 +121,7 @@ class Zap(Boxed):
                 level = self.RISK[a["riskcode"]]
                 cases.append(Case(f"{a['alertRef']} {a['alert']}"[:180], False, {
                     "rule": a["pluginid"], "message": a["alert"], "severity": a["riskdesc"], "places": a["count"],
-                    "examples": [{k: i.get(k) for k in ("method", "uri", "param", "attack", "evidence")} for i in a["instances"][:5]], "fix": a.get("solution")}, "zap.json", finding={
+                    "examples": [{k: i.get(k) for k in ("method", "uri", "param", "attack", "evidence")} for i in a["instances"][:50]], "fix": a.get("solution")}, "zap.json", finding={
                     "identity": ["web", "zap", a["alertRef"]], "rule": a["pluginid"], "category": "web", "title": a["alert"], "severity": level,
                     "severity_reason": f"ZAP rates it {a['riskdesc']} (risk, then confidence)", "location": first[:390],
                     "refs": {"cwe": [f"CWE-{a['cweid']}"] if str(a.get("cweid", "-1")) not in ("-1", "0", "") else [], "url": f"https://www.zaproxy.org/docs/alerts/{a['alertRef']}/"}}))
@@ -129,10 +133,14 @@ class Zap(Boxed):
         # ZAP says "finished" also when it ran out of time, so the time it took decides whether every rule had its turn.
         took = re.search(r"Job activeScan finished, time taken: (\d+):(\d+):(\d+)", log)
         seconds = sum(int(x) * f for x, f in zip(took.groups(), (3600, 60, 1))) if took else 0
-        limit = max(1, min(int(run.params.get("minutes", 4)), 12)) * 60
+        limit = self.minutes(run) * 60
         early = seconds >= limit
         if early and run.params.get("rule"):
             problems.append("the scan ran out of time before the rule finished")
+        # A form that was sent is not repeated with its content, and addresses beyond the stored ones are unknown.
+        places = [p for p in run.params.get("places") or [] if p.get("attack")]
+        if run.params.get("rule") and places and (any(p["method"] != "GET" for p in places) or int(run.params.get("all_places") or 0) > len(run.params["places"])):
+            problems.append("this retest cannot repeat every request that showed the problem. Check it by hand")
         # A retest visits the old address again. If the rule stays quiet there after a full scan, it is repaired.
         rule = run.params.get("rule")
         if rule and not problems and rule not in {c.detail["rule"] for c in cases}:
@@ -152,7 +160,7 @@ class Nuclei(Boxed):
 
     def command(self, run, target, workdir):
         args = ["-u", inside(target), "-t", "/tpl", "-jsonl-export", "/tmp/out.jsonl", "-no-interactsh", "-disable-update-check", "-no-httpx", "-no-color", "-stats", "-stats-interval", "10",
-                "-concurrency", "8", "-rate-limit", "40", "-timeout", "15", "-retries", "1", "-no-mhe", "-exclude-tags", "dos,fuzz,intrusive", "-omit-raw"]
+                "-concurrency", "8", "-rate-limit", str(max(1, min(target.max_requests_per_second, 150))), "-timeout", "15", "-retries", "1", "-no-mhe", "-exclude-tags", "dos,fuzz,intrusive", "-omit-raw"]
         if rule := run.params.get("rule"):
             if not re.fullmatch(r"[\w.-]{1,150}", rule):
                 raise ValueError("unknown template name")
@@ -192,6 +200,8 @@ class Nuclei(Boxed):
             problems.append("the target stopped answering and Nuclei skipped it")
         if not planned or sent < planned * .95:
             problems.append(f"only {sent} of {planned} requests were sent")
+        if not out.is_file() and f"{container.MISSING} /tmp/out.jsonl" not in log:
+            problems.append("the report is missing")
         failed = int(m[-1]) if (m := re.findall(r"Errors: (\d+)", log)) else 0
         if planned and failed > planned * .05:
             problems.append(f"{failed} of {planned} requests failed")
@@ -260,5 +270,6 @@ class Osv(Boxed):
                                                "severity": "critical" if more.get("kev") else LEVEL.get(level, "info"), "severity_reason": why, "location": f"{file}: {pkg} {version}",
                                                "refs": {"cve": cve if cve.startswith("CVE-") else None, "cwe": sorted({c for v in about for c in (v.get("database_specific") or {}).get("cwe_ids", [])}), **more}}))
         missing = "no offline version" in log or "could not load db" in log
+        lost = scanned and not (workdir / "osv.json").is_file()
         return Outcome(cases, {"files": len(scanned), "packages": packages, "ignore_files": meta["ignores"]}, f"osv-db {meta['db']}", checked=packages, scanned=scanned,
-                       present=set(meta["files"]), broken="the local vulnerability database is missing for one package type" if missing else "")
+                       present=set(meta["files"]), broken="the local vulnerability database is missing for one package type" if missing else "OSV-Scanner read files but its report is missing" if lost else "")

@@ -36,7 +36,19 @@ def baseline_for(db: Session, run: Run) -> Run | None:
 def latest(db: Session, target: Target, suite: str) -> Run | None:
     """The last run of the whole suite. A retest of one case says nothing about the rest."""
     return db.scalar(select(Run).where(Run.target_id == target.id, Run.tool == "promptfoo", Run.params["suite"].astext == suite,
-                                       ~Run.params.has_key("case"), Run.status.in_(("passed", "failed", "error"))).order_by(Run.id.desc()).limit(1))
+                                       ~Run.params.has_key("case"), Run.trigger != "Tool UI", Run.status.in_(("passed", "failed", "error"))).order_by(Run.id.desc()).limit(1))
+
+
+def counts_as_evidence(run: Run) -> tuple[bool, str]:
+    if run.trigger == "Tool UI":
+        return False, "Runs from a tool's own screen are exploration"
+    if run.review == "rejected":
+        return False, f"Rejected by {run.reviewed_by}"
+    if run.status not in ("passed", "failed"):
+        return False, "The run has no valid result"
+    if run.trigger == "Dashboard" and run.review != "accepted":
+        return False, "Started by hand and not reviewed yet"
+    return True, f"Accepted by {run.reviewed_by}" if run.review else f"Started by {run.trigger}"
 
 
 def evaluate(db: Session, target: Target) -> dict:
@@ -53,8 +65,13 @@ def evaluate(db: Session, target: Target) -> dict:
                 reasons.append(f"{plural(len(bad), f'{suite} case is', f'{suite} cases are')} below the limit")
             if run.target_version != target.version:
                 reasons.append(f"Version {target.version} has not been tested. The last run tested {run.target_version or 'an unknown version'}")
+            # A run somebody started by hand is a draft until a reviewer accepts it.
+            if run.review == "rejected":
+                reasons.append(f"Run {run.id} was rejected by {run.reviewed_by}")
+            elif run.trigger == "Dashboard" and run.review != "accepted":
+                reasons.append(f"Run {run.id} was started by hand and has not been reviewed")
             if run.status != "error":
-                if run.dataset_version != suite_version(suite):
+                if run.dataset_version != suite_version(suite, target.project_id):
                     reasons.append(f"The {suite} suite has changed since the last run")
                 few = sum(c["total"] < MIN_TRIES[suite] for c in run.summary.get("cases", {}).values())
                 if few or not run.summary.get("cases"):

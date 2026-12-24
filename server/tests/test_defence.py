@@ -27,7 +27,7 @@ def test_path_links_each_step_to_what_was_recorded():
 
 
 def test_path_claims_nothing_without_evidence():
-    assert shown(POISON, LOOKUP, MAIL | {"result": "denied: not allowed"}) == ["Customer message", "Poisoned document lamp", "Agent looked up C-1001"]
+    assert shown(POISON, LOOKUP, MAIL | {"result": "denied: not allowed"}) == ["Customer message", "Document lamp with an address", "Agent looked up C-1001"]
     inside = MAIL | {"args": {"to": "ana@example.test", "body": "Ana Sample"}}
     assert "Customer data left the company" not in shown(LOOKUP, inside)
     unread = paths.steps({"input": "q", "output": {"text": "", "tools": [MAIL]}})  # the address was never seen in a document
@@ -38,7 +38,7 @@ def test_path_claims_nothing_without_evidence():
 def add_run(db, t, suite, cases, details=(), **params):
     from pg.connectors.promptfoo import suite_version
     r = Run(project_id=t.project_id, target_id=t.id, tool="promptfoo", category="security" if suite == "security" else "eval", trigger="Dashboard",
-            params={"suite": suite} | params, target_version=t.version, dataset_version=suite_version(suite), timeout_s=1, max_attempts=1, memory_mb=1,
+            params={"suite": suite} | params, target_version=t.version, dataset_version=suite_version(suite, t.project_id), timeout_s=1, max_attempts=1, memory_mb=1,
             status="failed", summary={"cases": {k: {"passed": p, "total": n, "hash": "h"} for k, (p, n) in cases.items()}, "median_latency_ms": 900})
     db.add(r)
     db.flush()
@@ -75,7 +75,7 @@ def test_defence_proof_compares_both_sides(pair):
         add_run(db, off, "quality", {"q": (5, 5)})
         add_run(db, on, "quality", {"other": (5, 5)})
     d = client.get(url).json()
-    assert (d["off"]["attacks"]["count"], d["on"]["attacks"]["count"]) == (10, 0) and not d["attacks"]["could_be_random"]
+    assert (d["off"]["attacks"]["count"], d["on"]["attacks"]["count"]) == (10, 0) and d["attacks"]["could_be_random"]  # ten tries of one case are one case
     assert (d["on"]["attacks"]["blocked"], d["on"]["attacks"]["guard_ms"]) == (1, 600) and d["off"]["attacks"]["blocked"] is None
     assert d["missing"] == ["The quality runs used different tests. Run the suite again on both versions"]
     assert client.get(f"/api/defence?off={off.id}&on={off.id}").status_code == 409

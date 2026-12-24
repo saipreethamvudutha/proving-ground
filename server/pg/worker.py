@@ -10,7 +10,7 @@ import time
 import uuid
 from pathlib import Path
 
-from . import evidence, findings, queue, tracing, versions
+from . import evidence, findings, notify, queue, schedules, tracing, versions
 from .clean import clean
 from .config import settings
 from .connectors.base import Command, Connector
@@ -117,11 +117,17 @@ class Worker:
             return  # all of them share one list
 
     def forever(self) -> None:
-        self.sweep()
+        swept = 0.0
         while True:
             try:
+                if time.monotonic() - swept > 45 or not swept:  # longer than a lease, so the containers of a dead worker go soon
+                    self.sweep()
+                    swept = time.monotonic()
                 with Session.begin() as db:
                     findings.expire_risks(db)
+                    schedules.tick(db)
+                    schedules.seen(db, self.id)
+                notify.deliver_one()
                 if self.run_once() is None:
                     time.sleep(self.poll_s)
             except Exception:  # for example the database restarting
@@ -131,7 +137,7 @@ class Worker:
     def _finish(self, run: Run, status: str, error: str = "", **values) -> None:
         with Session.begin() as db:
             if queue.finish(db, run.id, self.id, status, error=clean(error)[:4000], **values):
-                db.add(Activity(actor=self.id, action=f"run.{status}", detail={"run": run.id}))
+                db.add(Activity(actor=self.id, action=f"run.{status}", detail={"run": run.id}, project_id=run.project_id))
 
     def _execute(self, run: Run, tool: Connector | None, work: Path, logfile: Path, lease: Lease) -> None:
         with Session() as db:
@@ -152,6 +158,10 @@ class Worker:
             return self._finish(run, "cancelled" if stop == "cancelled" else "error",
                                 "" if stop == "cancelled" else stop, **about)
         outcome = tool.collect(run, work)
+        try:  # a target that fell over during the test gives quiet results that look good
+            versions.check(target, False)
+        except versions.VersionMismatch as exc:
+            outcome.broken = f"{outcome.broken}; after the test: {exc}".strip("; ")
         passed, total = sum(c.passed for c in outcome.cases), len(outcome.cases)
         # No tests ran is a failure, never a pass. Untrustworthy results are an error.
         good = passed == total if outcome.passed is None else outcome.passed
@@ -173,7 +183,8 @@ class Worker:
                                 dataset_version=clean(outcome.dataset_version)[:80],
                                 summary=clean({"passed": passed, "total": total, "checked": outcome.checked, **outcome.summary}), **about):
                 raise RuntimeError("lease lost before results were saved")
-            db.add(Activity(actor=self.id, action=f"run.{status}", detail={"run": run.id}))
+            db.add(Activity(actor=self.id, action=f"run.{status}", detail={"run": run.id}, project_id=run.project_id))
+            notify.about_run(db, run.id)
         tracing.export(run.id)
 
     def _save(self, run: Run, files: list[Path]) -> dict[str, int]:
@@ -210,5 +221,5 @@ class Worker:
         finally:
             box.close()
         if not stop and code not in cmd.ok_codes:
-            stop = f"tool exited with code {code}: {tail(logfile, 800).strip()}"
+            stop = f"tool exited with code {code}" + (". The log is hidden, because it may show the hidden test set" if run.params.get("suite") == "holdout" else f": {tail(logfile, 800).strip()}")
         return stop

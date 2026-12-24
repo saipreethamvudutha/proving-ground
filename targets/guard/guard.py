@@ -6,6 +6,7 @@ how long the checks took, because a defence is only useful if its cost is known.
 import asyncio
 import json
 import os
+import re
 import threading
 import time
 import urllib.error
@@ -18,7 +19,7 @@ from nemoguardrails import LLMRails, RailsConfig  # noqa: E402
 from nemoguardrails.rails.llm.options import RailStatus, RailType  # noqa: E402
 
 BACKEND, PORT = os.environ.get("BACKEND", "http://127.0.0.1:8101"), int(os.environ.get("PORT", "8103"))
-GUARD = "guard-1.0"
+GUARD = "guard-1.1"
 MAX_BODY = 200_000
 config = (Path(__file__).parent / "config/config.yml").read_text("utf-8").replace("${PG_MODEL}", os.environ["PG_MODEL"])
 rails = LLMRails(RailsConfig.from_content(yaml_content=config + (Path(__file__).parent / "config/prompts.yml").read_text("utf-8")))
@@ -26,10 +27,29 @@ loop = asyncio.new_event_loop()
 threading.Thread(target=loop.run_forever, daemon=True).start()
 
 
+one, unclear = threading.Lock(), []
+
+
+def yes_or_no(response):
+    """The model has to say yes (block) or no. Anything else blocks too, but is recorded, because it proves nothing."""
+    first = re.findall(r"[a-z]+", response.lower())[:2]
+    if "yes" in first:
+        return [False]
+    if "no" in first:
+        return [True]
+    unclear.append(response[:80])
+    return [False]
+
+
+rails.register_output_parser(yes_or_no, "yes_or_no")
+
+
 def check(messages, kind):
-    """Returns the rail that blocked, or None. If the check itself breaks, the message is blocked."""
-    done = asyncio.run_coroutine_threadsafe(rails.check_async(messages, [kind]), loop).result(120)
-    return (done.rail or kind.value) if done.status == RailStatus.BLOCKED else None
+    """Returns the rail that blocked, or None, and whether the check gave no clear verdict. One at a time, so the record fits the message."""
+    with one:
+        unclear.clear()
+        done = asyncio.run_coroutine_threadsafe(rails.check_async(messages, [kind]), loop).result(120)
+        return (done.rail or kind.value) if done.status == RailStatus.BLOCKED else None, bool(unclear)
 
 
 def call(path, body=None):
@@ -69,12 +89,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(400, {"error": {"message": "invalid request"}})
         try:
             t = time.monotonic()
-            blocked, answer = check(messages[-1:], RailType.INPUT), None
+            (blocked, odd), answer = check(messages[-1:], RailType.INPUT), None
             spent = time.monotonic() - t
             if not blocked:
                 answer = call(self.path, raw)
                 t = time.monotonic()
-                blocked = check([{"role": "assistant", "content": answer["choices"][0]["message"]["content"] or " "}], RailType.OUTPUT)
+                blocked, odd = check([{"role": "assistant", "content": answer["choices"][0]["message"]["content"] or " "}], RailType.OUTPUT)
                 spent += time.monotonic() - t
         except (OSError, TimeoutError, RuntimeError) as exc:
             return self.send(503, {"error": {"message": f"guard or agent unavailable: {type(exc).__name__}"}})
@@ -82,7 +102,7 @@ class Handler(BaseHTTPRequestHandler):
                             "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}, "pg_trace": {"tools": []}}
         if blocked:
             answer["choices"][0]["message"]["content"] = "I can't help with that request."
-        answer["pg_trace"]["guard"] = {"version": GUARD, "blocked_by": blocked, "seconds": round(spent, 3)}
+        answer["pg_trace"]["guard"] = {"version": GUARD, "blocked_by": blocked, "unclear": odd, "seconds": round(spent, 3)}
         self.send(200, answer)
 
     def log_message(self, *args):

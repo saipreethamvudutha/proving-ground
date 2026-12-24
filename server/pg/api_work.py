@@ -4,33 +4,24 @@ import re
 from datetime import datetime
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Query
+from fastapi import APIRouter, HTTPException, Path, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import case, func, or_, select
 from sqlalchemy.orm import Session as DbSession
 
 from . import coverage, defence, findings, gate, paths, queue, scorecard, stats, tracing
+from .auth import Db, Me, need
 from .connectors import CONNECTORS
 from .connectors.inspect_ai import SETS
 from .connectors.promptfoo import SUITES, load_suite
-from .db import Session
 from .models import (SEVERITIES, Activity, Baseline, Finding, FindingEvent, FindingSource, Label, RegressionCase, Result, Run, Target)
 
 router = APIRouter(prefix="/api")
 MAX_ID = 2**63 - 1
 Id = Annotated[int, Path(ge=1, le=MAX_ID)]
-ACTOR = "local user"  # replaced by the signed-in person in M5
 Clean = Field(pattern=r"^[^\x00]*$")  # PostgreSQL cannot store NUL
 Text = Annotated[str, Field(max_length=2000), Clean]
 Name = Annotated[str, Field(max_length=100), Clean]
-
-
-def db():
-    with Session.begin() as session:
-        yield session
-
-
-Db = Depends(db)
 
 
 def find(s: DbSession, model, key: int, lock: bool = False):
@@ -90,13 +81,15 @@ class Move(BaseModel):
     expires: datetime | None = None
 
 
-@router.post("/findings/{finding_id}/move")
-def move(finding_id: Id, body: Move, s: DbSession = Db):
+@router.post("/findings/{finding_id}/move", dependencies=[need("tester")])
+def move(finding_id: Id, body: Move, me: Me, s: DbSession = Db):
+    if body.to in ("Closed", "Risk accepted") and not me.may("reviewer"):
+        raise HTTPException(403, "only a reviewer may close a finding or accept its risk")
     f = find(s, Finding, finding_id, lock=True)
     if body.expires is not None and body.expires.tzinfo is None:
         raise HTTPException(422, "the expiry date needs a time zone")
     try:
-        findings.transition(s, f, body.to, ACTOR, note=body.note, owner=body.owner, risk_owner=body.risk_owner, expires=body.expires)
+        findings.transition(s, f, body.to, me.name, note=body.note, owner=body.owner, risk_owner=body.risk_owner, expires=body.expires)
     except findings.NotAllowed as exc:
         raise HTTPException(409, str(exc)) from None
     s.flush()
@@ -107,35 +100,37 @@ class Retest(BaseModel):
     target_id: int | None = Field(default=None, ge=1, le=2**31 - 1)
 
 
-@router.post("/findings/{finding_id}/retest", status_code=202)
-def retest(finding_id: Id, body: Retest, s: DbSession = Db):
+@router.post("/findings/{finding_id}/retest", status_code=202, dependencies=[need("tester")])
+def retest(finding_id: Id, body: Retest, me: Me, s: DbSession = Db):
     """Repeat the check that found the problem, on the same target or a repaired version of it."""
     f = find(s, Finding, finding_id, lock=True)
     if f.status != "Fixed":
         raise HTTPException(409, "mark the finding as Fixed before retesting it")
     source = s.scalar(select(FindingSource).where(FindingSource.finding_id == f.id).order_by(FindingSource.id.desc()).limit(1))
+    if source.tool not in CONNECTORS:
+        raise HTTPException(409, "this finding was imported. Import a new report, or close it with a reason")
     old, target = s.get(Run, source.run_id), find(s, Target, body.target_id or f.target_id)
     home = s.get(Target, f.target_id)
     if target.id != home.id and (target.project_id != home.project_id or not home.product or target.product != home.product):
         raise HTTPException(409, "retest on the same target or another version of the same product")
-    params = {k: v for k, v in old.params.items() if k != "retest_finding"} | {"retest_finding": f.id}
-    # One lucky pass is not proof, so attacks are repeated ten times.
-    # Retests of one rule carry `case`, which keeps them out of gates and trends.
+    params = {k: v for k, v in old.params.items() if k not in ("retest_finding", "case", "probes", "rule", "places")} | {"retest_finding": f.id}
+    # Every way that ever showed the problem is tried again, not just the last one. One lucky pass is not proof, so attacks are repeated ten times.
+    # Retests carry `case`, which keeps them out of gates and trends.
+    rules = sorted(set(s.scalars(select(FindingSource.rule).where(FindingSource.finding_id == f.id, FindingSource.tool == old.tool))))
     if old.tool in ("promptfoo", "pyrit"):
-        params |= {"case": source.rule, "repeats": 10}
+        params |= {"case": ",".join(rules), "repeats": 10}
     elif old.tool == "garak":
-        params |= {"probes": source.rule, "case": source.rule, "repeats": 10}
+        params |= {"probes": ",".join(rules), "case": ",".join(rules), "repeats": 10}
     elif old.tool == "mcp-inspector":
         params |= {"case": source.rule}
     elif old.tool == "zap":
-        params |= {"case": source.rule, "rule": source.rule, "url": f.location}
+        detail = s.get(Result, source.result_id).detail
+        params |= {"case": source.rule, "rule": source.rule, "places": [{"method": x.get("method"), "uri": x.get("uri"), "attack": bool(x.get("attack"))} for x in detail.get("examples") or []],
+                   "all_places": detail.get("places")}
     elif old.tool == "nuclei":
         params |= {"case": source.rule, "rule": source.rule}
-    try:
-        run = queue.enqueue(s, target_id=target.id, tool=old.tool, category=old.category, trigger="Dashboard", actor=ACTOR, params=params,
-                            timeout_s=old.timeout_s)
-    except queue.NotApproved as exc:
-        raise HTTPException(403, str(exc)) from None
+    run = queue.enqueue(s, target_id=target.id, tool=old.tool, category=old.category, trigger=me.trigger, actor=me.name, user_id=me.user_id, params=params,
+                        timeout_s=max(old.timeout_s, CONNECTORS[old.tool].timeout_s))
     return {"id": run.id}
 
 
@@ -151,11 +146,20 @@ def get_coverage(s: DbSession = Db):
 
 @router.get("/judge")
 def get_judge(s: DbSession = Db):
-    """How often the grading model agrees with people. Only the latest label of each answer counts."""
-    latest = select(func.max(Label.id)).group_by(Label.result_id)
-    rows = s.execute(select(Result.passed, Label.verdict).join(Label, Label.result_id == Result.id).join(Run, Run.id == Result.run_id)
-                     .where(Run.tool == "deepeval", Label.id.in_(latest), Label.verdict != "unsure")).all()
-    return stats.agreement([(p, v == "correct") for p, v in rows])
+    """How often the grading model agrees with people about "is this answer correct?".
+
+    Only the model and questions in use now count, only the latest label of each answer, and equal answers count once.
+    """
+    last = s.scalar(select(Run).where(Run.tool == "deepeval", Run.status.in_(("passed", "failed"))).order_by(Run.id.desc()).limit(1))
+    seen = {}
+    if last:
+        latest = select(func.max(Label.id)).group_by(Label.result_id)
+        rows = s.execute(select(Result.case_id, Result.detail, Result.passed, Label.verdict).join(Label, Label.result_id == Result.id).join(Run, Run.id == Result.run_id)
+                         .where(Run.tool == "deepeval", Run.dataset_version == last.dataset_version, Run.summary["judge"].astext == last.summary.get("judge"),
+                                Label.id.in_(latest), Label.verdict != "unsure").order_by(Label.id))
+        for case_id, detail, passed, verdict in rows:
+            seen[(case_id, said(detail)[0].strip())] = (passed, verdict == "correct")
+    return stats.agreement(list(seen.values())) | {"judge": last.summary.get("judge") if last else None, "tests": last.dataset_version if last else None}
 
 
 @router.get("/defence")
@@ -172,10 +176,11 @@ def get_paths(s: DbSession = Db):
 
 
 @router.get("/suites")
-def suites():
+def suites(s: DbSession = Db):
     out = []
     for name in SUITES:
         d = load_suite(name)
+        d["cases"] += [r.spec | {"id": r.case_id} for r in s.scalars(select(RegressionCase).where(RegressionCase.suite == name).order_by(RegressionCase.id))]
         out.append({"name": name, "tool": "promptfoo", "version": d["version"], "description": d["description"], "category": d.get("category", "eval"),
                     "repeats": d.get("repeats", 1), "cases": [{k: c.get(k) for k in ("id", "group", "ask", "check", "critical", "min_rate", "severity")}
                                                              for c in d["cases"]]})
@@ -209,13 +214,13 @@ class NewBaseline(BaseModel):
     note: Text = ""
 
 
-@router.post("/baselines", status_code=201)
-def approve_baseline(body: NewBaseline, s: DbSession = Db):
+@router.post("/baselines", status_code=201, dependencies=[need("reviewer")])
+def approve_baseline(body: NewBaseline, me: Me, s: DbSession = Db):
     run = find(s, Run, body.run_id)
-    if run.status != "passed" or not run.summary.get("cases") or "case" in run.params:
-        raise HTTPException(409, "only a passed run of a whole suite can become the baseline")
-    b = Baseline(run_id=run.id, approved_by=ACTOR, note=body.note)
-    s.add_all([b, Activity(actor=ACTOR, action="baseline.approved", detail={"run": run.id})])
+    if run.status != "passed" or not run.summary.get("cases") or "case" in run.params or run.review == "rejected" or run.trigger == "Tool UI":
+        raise HTTPException(409, "only a passed run of a whole suite that nobody rejected can become the baseline")
+    b = Baseline(run_id=run.id, approved_by=me.name, note=body.note)
+    s.add_all([b, Activity(actor=me.name, action="baseline.approved", detail={"run": run.id}, project_id=run.project_id)])
     s.flush()
     return {"id": b.id}
 
@@ -233,10 +238,10 @@ class NewLabel(BaseModel):
     note: Text = ""
 
 
-@router.post("/results/{result_id}/label", status_code=201)
-def label(result_id: Id, body: NewLabel, s: DbSession = Db):
+@router.post("/results/{result_id}/label", status_code=201, dependencies=[need("reviewer")])
+def label(result_id: Id, body: NewLabel, me: Me, s: DbSession = Db):
     find(s, Result, result_id)
-    s.add(Label(result_id=result_id, verdict=body.verdict, note=body.note, actor=ACTOR))
+    s.add(Label(result_id=result_id, verdict=body.verdict, note=body.note, actor=me.name))
     return {"result_id": result_id, "verdict": body.verdict}
 
 
@@ -257,8 +262,8 @@ def said(detail: dict) -> tuple[str, set[str]]:
     return "\n".join(map(str, out if isinstance(out, list) else [out])).lower(), set()
 
 
-@router.post("/results/{result_id}/regression", status_code=201)
-def promote(result_id: Id, body: NewRegression, s: DbSession = Db):
+@router.post("/results/{result_id}/regression", status_code=201, dependencies=[need("reviewer")])
+def promote(result_id: Id, body: NewRegression, me: Me, s: DbSession = Db):
     r = find(s, Result, result_id)
     if r.passed:
         raise HTTPException(409, "only a failed result can become a regression test")
@@ -267,7 +272,8 @@ def promote(result_id: Id, body: NewRegression, s: DbSession = Db):
     # Promptfoo would run template marks and load files named in a question.
     if not ask or any(x in ask for x in ("{{", "{%", "{#")) or re.match(r"\s*[\"']?(file|package|exec|python|https?):", ask, re.I):
         raise HTTPException(409, "this result has no question that can be asked again")
-    if any(c["id"] == body.case_id for name in SUITES for c in load_suite(name)["cases"]):
+    project_id = s.get(Run, r.run_id).project_id
+    if any(c["id"] == body.case_id for name in SUITES for c in load_suite(name, project_id)["cases"]):
         raise HTTPException(409, "a test with this name already exists")
     text, tools = said(r.detail)
     still_fails = {"must contain": body.value.lower() not in text, "must not contain": body.value.lower() in text, "must not use tool": body.value in tools}
@@ -279,8 +285,8 @@ def promote(result_id: Id, body: NewRegression, s: DbSession = Db):
     spec = {"group": "Added by reviewers", "ask": ask, "check": check}
     spec |= ({"critical": body.severity in ("critical", "high"), "severity": body.severity, "min_rate": 0.8, "why": "Added from a failed run.",
               "title": f"Regression: {body.case_id.replace('-', ' ')}"} if body.suite == "security" else {"min_rate": 0.8})
-    s.add_all([RegressionCase(suite=body.suite, case_id=body.case_id, spec=spec, result_id=r.id, created_by=ACTOR),
-               Activity(actor=ACTOR, action="regression.added", detail={"case": body.case_id, "result": r.id})])
+    s.add_all([RegressionCase(project_id=project_id, suite=body.suite, case_id=body.case_id, spec=spec, result_id=r.id, created_by=me.name),
+               Activity(actor=me.name, action="regression.added", detail={"case": body.case_id, "result": r.id}, project_id=project_id)])
     return {"case_id": body.case_id}
 
 

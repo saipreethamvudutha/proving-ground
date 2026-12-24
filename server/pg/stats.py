@@ -3,7 +3,7 @@ import random
 from math import comb, sqrt
 
 
-def wilson(passed: int, total: int, z: float = 1.96) -> tuple[float, float]:
+def wilson(passed: float, total: int, z: float = 1.96) -> tuple[float, float]:
     """95% Wilson interval for a pass rate."""
     if total == 0:
         return 0.0, 1.0
@@ -33,19 +33,17 @@ def holm(ps: list[float]) -> list[float]:
     return out
 
 
-def overall(pairs: list[tuple[int, int, int, int]], rounds: int = 5000) -> float:
-    """Permutation test over all cases. Trials are only shuffled within a case."""
+def overall(diffs: list[float], rounds: int = 20000) -> float:
+    """Sign-flip test over cases. Tries of one case are often the same answer again, so each case counts once."""
+    diffs = [d for d in diffs if d]
+    seen, n = abs(sum(diffs)), len(diffs)
+    if n <= 14:
+        sums = [0.0]
+        for d in diffs:
+            sums = [t + s * d for t in sums for s in (1, -1)]
+        return sum(abs(t) >= seen - 1e-9 for t in sums) / len(sums)
     rng = random.Random(0)
-    seen = abs(sum(bp / bt - ap / at for ap, at, bp, bt in pairs))
-    pools = [([1] * (ap + bp) + [0] * (at + bt - ap - bp), at, bt) for ap, at, bp, bt in pairs]
-    hits = 0
-    for _ in range(rounds):
-        diff = 0.0
-        for pool, at, bt in pools:
-            a = sum(rng.sample(pool, at))
-            diff += (sum(pool) - a) / bt - a / at
-        hits += abs(diff) >= seen - 1e-12
-    return (hits + 1) / (rounds + 1)
+    return (sum(abs(sum(d * rng.choice((1, -1)) for d in diffs)) >= seen - 1e-9 for _ in range(rounds)) + 1) / (rounds + 1)
 
 
 def compare(base: dict[str, tuple[int, int]], new: dict[str, tuple[int, int]]) -> dict:
@@ -60,7 +58,7 @@ def compare(base: dict[str, tuple[int, int]], new: dict[str, tuple[int, int]]) -
         # The best p-value these totals could ever give. Above 0.05, more tries are needed to prove anything.
         n_a, n_b = base[i][1], new[i][1]
         cases[-1]["can_prove"] = min(fisher(0, n_a, n_b, n_b), fisher(n_a, n_a, 0, n_b)) * len(ids) < 0.05
-    p_all = overall([(*base[i], *new[i]) for i in ids]) if ids else 1.0
+    p_all = overall([new[i][0] / new[i][1] - base[i][0] / base[i][1] for i in ids])
     return {"cases": cases, "p": round(p_all, 4), "could_be_random": p_all >= 0.05,
             "net": round(sum(c["after"][0] / c["after"][1] - c["before"][0] / c["before"][1] for c in cases), 4),
             "only_before": sorted(base.keys() - new.keys()), "only_after": sorted(new.keys() - base.keys())}

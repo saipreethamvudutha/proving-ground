@@ -2,56 +2,72 @@
 import socket
 import threading
 from contextlib import asynccontextmanager
-from typing import Annotated, Literal
+from typing import Annotated
 from urllib.parse import urlsplit
 
-from fastapi import Depends, FastAPI, HTTPException, Path, Query, Request
+from fastapi import FastAPI, HTTPException, Path, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session as DbSession
+from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import evidence, queue, tracing
+from . import api_admin, auth, evidence, queue, reports, tracing
 from .config import ROOT, settings
 from .connectors import CONNECTORS
-from .api_work import router
 from .db import Session
+from .api_work import find, router
+from .api_admin import Params, checked
+from .auth import Db, Me, need
 from .models import Activity, Evidence, Result, Run, Target
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    auth.check_settings()
     # Version checks start each tool once. Do it early, so the first page load is not slow.
     threading.Thread(target=lambda: [c.health() for c in CONNECTORS.values()], daemon=True).start()
     yield
 
 
 app = FastAPI(title="Proving Ground API", version="0.1.0", lifespan=lifespan)
-# Sign-on arrives in M5. Until then the API is local only, and these two checks
-# stop other websites in the user's browser from driving it.
-app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"])
+# These checks stop other websites in the user's browser from driving the API.
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver", urlsplit(settings.public_url).hostname])
 
-app.include_router(router)
+for part in (router, api_admin.router, reports.router, auth.router):
+    app.include_router(part)
 
 
 @app.middleware("http")
 async def guard(request: Request, call_next):
     if request.method not in ("GET", "HEAD") and request.headers.get("x-pg-request") != "1":
         return JSONResponse({"detail": "missing X-PG-Request header"}, 403)
+    path, size = request.url.path, request.headers.get("content-length", "0")
+    if "transfer-encoding" in request.headers or not size.isdigit() or int(size) > (10 * 1048576 if path == "/api/import/sarif" else 1048576):
+        return JSONResponse({"detail": "the request is too large"}, 413)
+    # Everything that is not a page, a sign-in step or the health check needs a known person.
+    if path.startswith("/api/") and path != "/api/health" or path in ("/docs", "/redoc", "/openapi.json", "/docs/oauth2-redirect"):
+        me = await run_in_threadpool(auth.identify, request)
+        if me is None:
+            return JSONResponse({"detail": "please sign in"}, 401)
+        request.state.who = auth.chosen(request, me)
     response = await call_next(request)
     response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Referrer-Policy"] = "same-origin"
+    if path.startswith(("/api/", "/auth/")):
+        response.headers["Cache-Control"] = "no-store"
     response.headers.setdefault("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; "
                                                            "frame-ancestors 'none'; base-uri 'none'")
     return response
 
 
-def db():
-    with Session.begin() as session:
-        yield session
+@app.exception_handler(queue.Refused)
+@app.exception_handler(queue.NotApproved)
+async def refused(_: Request, exc: Exception):
+    return JSONResponse({"detail": str(exc)}, 403 if isinstance(exc, queue.NotApproved) else 409)
 
 
-Db = Depends(db)
 MAX_ID = 2**63 - 1
 Id = Annotated[int, Path(ge=1, le=MAX_ID)]
 
@@ -59,8 +75,8 @@ Id = Annotated[int, Path(ge=1, le=MAX_ID)]
 class NewRun(BaseModel):
     target_id: int = Field(ge=1, le=2**31 - 1)
     tool: str
-    params: dict[Literal["suite", "repeats", "prompts"], int | Literal["quality", "security", "basic", "conversations", "holdout"]] = Field(default_factory=dict)
-    timeout_s: int = Field(default=900, ge=10, le=7200)
+    params: Params = Field(default_factory=Params)
+    timeout_s: int | None = Field(default=None, ge=10, le=7200)
 
 
 def reachable(url: str) -> bool:
@@ -75,26 +91,20 @@ def reachable(url: str) -> bool:
 def run_json(r: Run, target: Target) -> dict:
     keys = ("id", "tool", "category", "trigger", "status", "summary", "progress", "error", "tool_version",
             "dataset_version", "target_version", "model_version", "attempts", "cancel_requested", "created_at", "started_at",
-            "finished_at", "params", "timeout_s")
+            "finished_at", "params", "timeout_s", "requested_by", "review", "reviewed_by", "review_note", "reviewed_at")
     return {k: getattr(r, k) for k in keys} | {"target": target.name, "target_id": target.id}
 
 
-def find(session: DbSession, model, key: int):
-    row = session.get(model, key)
-    if row is None:
-        raise HTTPException(404, "not found")
-    return row
-
-
 @app.get("/api/health")
-def health(s: DbSession = Db):
-    s.scalar(select(1))
+def health():
+    with Session() as s:
+        s.scalar(select(1))
     return {"ok": True}
 
 
 @app.get("/api/targets")
 def targets(s: DbSession = Db):
-    return [{k: getattr(t, k) for k in ("id", "name", "kind", "base_url", "version", "product", "approved")}
+    return [{k: getattr(t, k) for k in ("id", "name", "kind", "base_url", "version", "product", "approved", "project_id", "environment", "max_runs_per_hour", "max_requests_per_second")}
             for t in s.scalars(select(Target).order_by(Target.id))]
 
 
@@ -131,34 +141,23 @@ def runs(tool: str | None = None, before: Annotated[int | None, Query(ge=1, le=M
     return [run_json(r, t) for r, t in s.execute(q)]
 
 
-@app.post("/api/runs", status_code=202)
-def start(body: NewRun, s: DbSession = Db):
+@app.post("/api/runs", status_code=202, dependencies=[need("tester")])
+def start(body: NewRun, me: Me, s: DbSession = Db):
     tool = CONNECTORS.get(body.tool)
     if tool is None:
         raise HTTPException(404, "unknown tool")
     if not (h := tool.health()).installed:
         raise HTTPException(409, f"{tool.title} is not installed. {h.message}")
-    target = s.get(Target, body.target_id)
-    if target is not None and target.kind != tool.target_kind:
-        raise HTTPException(409, f"{tool.title} tests targets of type {tool.target_kind}, not {target.kind}")
-    params, allowed = dict(body.params), {"promptfoo": ("quality", "security", "basic"), "inspect": ("conversations", "holdout")}.get(tool.name)
-    if allowed:
-        if params.setdefault("suite", allowed[0]) not in allowed:
-            raise HTTPException(422, f"{tool.title} has no suite called {params['suite']}")
-    elif "suite" in params:
-        raise HTTPException(422, f"{tool.title} has no suites")
-    try:
-        run = queue.enqueue(s, target_id=body.target_id, tool=tool.name, category=tool.category_of(params), trigger="Dashboard",
-                            actor="local user", params=params, timeout_s=body.timeout_s)
-    except queue.NotApproved as exc:
-        raise HTTPException(403, str(exc)) from None
+    params = checked(tool, s.get(Target, body.target_id), body.params)
+    run = queue.enqueue(s, target_id=body.target_id, tool=tool.name, category=tool.category_of(params), trigger=me.trigger,
+                        actor=me.name, user_id=me.user_id, params=params, timeout_s=body.timeout_s or tool.timeout_s)
     return {"id": run.id}
 
 
-@app.post("/api/runs/{run_id}/cancel", status_code=202)
-def cancel(run_id: Id, s: DbSession = Db):
+@app.post("/api/runs/{run_id}/cancel", status_code=202, dependencies=[need("tester")])
+def cancel(run_id: Id, me: Me, s: DbSession = Db):
     find(s, Run, run_id)
-    if not queue.cancel(s, run_id, "local user"):
+    if not queue.cancel(s, run_id, me.name):
         raise HTTPException(409, "run already finished")
     return {"id": run_id}
 

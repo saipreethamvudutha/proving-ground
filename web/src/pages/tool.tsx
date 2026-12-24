@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { message, post, useApi, type JudgeCheck, type Run, type Suite, type Target, type Tool } from "../api";
+import { may, message, post, useApi, type JudgeCheck, type Run, type Suite, type Target, type Tool } from "../api";
 import { Head, Icon, Out, outcome, Panel, RunTable, State, Tag } from "../ui";
 
 const ABOUT: Record<string, { what: string; lesson: string; amount?: [string, number, string] }> = {
@@ -24,7 +24,7 @@ function Agreement() {
   const { data: j, error } = useApi<JudgeCheck>("/api/judge", 10000);
   return <Panel title="Can this judge be trusted?" side={j && <Tag tone={j.validated ? "good" : "wait"} icon={j.validated ? "check" : "warn"}>{j.validated ? "Validated" : "Not validated"}</Tag>}><State error={error} loading={!j}>{j && <p className="read">
     {j.labels === 0 ? "Nobody has checked its grades yet. " : `People checked ${j.labels} answers and the judge agreed on ${j.agree}. It was too kind ${j.too_kind} times and too strict ${j.too_strict} times. `}
-    {j.kappa != null && `Agreement beyond luck (kappa) is ${j.kappa}. `}{!j.validated && `It needs ${j.need_labels} checked answers and a kappa of ${j.need_kappa}. `}These grades never decide a release.</p>}</State></Panel>;
+    {j.kappa != null && `Agreement beyond luck (kappa) is ${j.kappa}. `}{!j.validated && `It needs ${j.need_labels} checked answers and a kappa of ${j.need_kappa}. `}{j.judge && `The judge is ${j.judge}, the same local model that the practice agent uses, so it may share its blind spots. `}Equal answers count once. These grades never decide a release.</p>}</State></Panel>;
 }
 
 const SUITED = ["promptfoo", "inspect"];
@@ -50,11 +50,11 @@ export function ToolPage({ name, pinned, pin }: { name: string; pinned: boolean;
     <Head title={tool.title} sub={about?.what}><button className="btn" aria-pressed={pinned} onClick={pin}><Icon name="pin" />{pinned ? "Unpin" : "Pin"}</button>{tool.ui_url && tool.ui_running && <Out button href={tool.ui_url}>Official {tool.title} viewer</Out>}</Head>
     <div className="facts"><span><b>Health</b>{tool.installed ? <Tag tone="good" icon="check">Installed</Tag> : <Tag tone="bad" icon="cross">Not installed</Tag>}</span><span><b>Version</b>{tool.version || "None"}</span><span><b>Type</b>{tool.category === "eval" ? "Evals and security suites" : "Security testing"}</span><span><b>Official view</b>{tool.official_ui ?? "None. Full results are shown here"}</span><span><b>Last result</b>{last ? <a href={`#/run/${last.id}`}>{outcome(last)}</a> : "No runs yet"}</span></div>
     {!tool.installed && <div className="note bad"><Icon name="warn" /><span>{tool.message}</span></div>}{tool.ui_url && !tool.ui_running && <div className="note"><span>The official viewer is stopped. It starts with <code>python -m pg up</code>.</span></div>}
-    <Panel title="Start a run"><form className="filters" onSubmit={(e) => { e.preventDefault(); void start(); }}>
+    {may("tester") && <Panel title="Start a run"><form className="filters" onSubmit={(e) => { e.preventDefault(); void start(); }}>
       <label>Approved target<select value={chosen} onChange={(e) => setTarget(e.target.value)}>{usable.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select></label>
       {SUITED.includes(name) && <label>Suite<select value={suite} onChange={(e) => setSuite(e.target.value)}>{suites.data?.filter((s) => s.tool === name).map((s) => <option key={s.name} value={s.name}>{s.name} ({s.size ?? s.cases.length} cases)</option>)}</select></label>}
       {about?.amount && <label>{about.amount[0]}<input type="number" min={1} max={about.amount[1]} value={amount} placeholder="Default" onChange={(e) => setAmount(e.target.value)} /></label>}
-      <button className="btn primary" disabled={busy || !tool.installed || !chosen}>Start run</button><span role="status">{note}</span></form>{targets.data && !usable.length && <p>No approved target of type {tool.target_kind} exists.</p>}</Panel>
+      <button className="btn primary" disabled={busy || !tool.installed || !chosen}>Start run</button><span role="status">{note}</span></form>{targets.data && !usable.length && <p>No approved target of type {tool.target_kind} exists.</p>}</Panel>}
     {live && <Panel title="Live log" side={<a href={`#/run/${live.id}`}>Run {live.id}</a>}><pre aria-live="polite">{live.progress || "Starting"}</pre></Panel>}
     <Panel title="Runs" flush><State error={runs.error} loading={!runs.data} empty={runs.data?.length === 0 && "No runs yet. Start one above."}><RunTable runs={runs.data ?? []} label={`${tool.title} runs`} /></State></Panel>
     {name === "deepeval" && <Agreement />}

@@ -1,5 +1,5 @@
-import { useApi, type Finding, type Gate, type Overview, type PlatformStatus, type Severity } from "../api";
-import { cap, due, Head, Icon, Panel, RunTable, Sev, State, Table, TrendChart, Verdict } from "../ui";
+import { file, useApi, type Finding, type Gate, type Missed, type Overview, type PlatformStatus, type Severity } from "../api";
+import { cap, due, when, Head, Icon, Panel, RunTable, Sev, State, Table, TrendChart, Verdict } from "../ui";
 
 const LEVELS: Severity[] = ["critical", "high", "medium", "low", "info"];
 
@@ -34,10 +34,12 @@ function Urgent({ rows }: { rows: Finding[] }) {
 
 export function Center({ view }: { view: "analyst" | "executive" }) {
   const status = useApi<PlatformStatus>("/api/status", 5000), runs = useApi<Overview>("/api/overview", 3000), urgent = useApi<Finding[]>("/api/findings?open_only=true", 10000);
+  const missed = useApi<Missed[]>("/api/missed", 15000), late = missed.data ?? [];
   const s = status.data, blocked = s?.gates.filter((g) => !g.passed).length ?? 0;
   const executive = view === "executive";
   return <>
-    <Head title="Command center" sub={!s ? "Loading the latest results" : !s.gates.length ? "No agents are registered yet" : blocked ? `${blocked} of ${s.gates.length} agents are blocked from release` : `All ${s.gates.length} agents are ready to release`} />
+    <Head title="Command center" sub={!s ? "Loading the latest results" : !s.gates.length ? "No agents are registered yet" : blocked ? `${blocked} of ${s.gates.length} agents are blocked from release` : `All ${s.gates.length} agents are ready to release`}><a className="btn" download href={file("/api/reports/findings.pdf")}><Icon name="down" />PDF report</a><a className="btn" download href={file("/api/reports/evidence.zip", { days: "30" })}><Icon name="down" />Evidence of 30 days</a></Head>
+    {late.length > 0 && <Panel title="Missed runs" side={<a href="#/schedules">Schedules</a>} flush><Table label="Missed runs" heads={["Planned for", "Tool", "Target", "Why it did not run"]}>{late.slice(0, 5).map((m) => <tr key={m.id}><td>{when(m.due_at)}</td><td>{m.tool}</td><td>{m.target}</td><td className="wraps">{m.reason}</td></tr>)}</Table></Panel>}
     <Panel title="Release gate" side="Evals and security must pass separately"><State error={status.error} loading={!s} empty={s?.gates.length === 0 && "Approve an agent target to see its gate."}>{s && <Gates gates={s.gates} />}</State></Panel>
     <Panel title="Open exposure"><State error={status.error} loading={!s}>{s && <Exposure s={s} />}</State></Panel>
     {!executive && <Panel title="Live jobs" flush><State error={runs.error} loading={!runs.data} empty={runs.data?.live.length === 0 && "Nothing is running. Open a tool to start a run."}><RunTable runs={runs.data?.live ?? []} label="Live jobs" /></State></Panel>}

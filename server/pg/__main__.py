@@ -13,7 +13,7 @@ logging.basicConfig(level="INFO", format="%(asctime)s %(levelname)s %(name)s %(m
 what = sys.argv[1] if len(sys.argv) > 1 else ""
 if what == "api":
     import uvicorn
-    uvicorn.run("pg.api:app", host="127.0.0.1", port=settings.port)
+    uvicorn.run("pg.api:app", host=settings.host, port=settings.port, server_header=False)
 elif what == "worker":
     from .connectors import CONNECTORS
     from .worker import Worker
@@ -65,7 +65,7 @@ elif what == "phoenix":
         "PHOENIX_ALLOW_EXTERNAL_RESOURCES": "false", "PHOENIX_DISABLE_MODEL_COST_AUTO_UPDATE": "true", "PHOENIX_DISABLE_AGENT_ASSISTANT": "true",
         "PHOENIX_ENABLE_MCP_SERVER": "false", "PHOENIX_AGENTS_DISABLE_WEB_ACCESS": "true", "PHOENIX_AGENTS_DISABLE_BASH": "true",
         "PHOENIX_AGENTS_DISABLE_GITHUB": "true", "PHOENIX_CSRF_TRUSTED_ORIGINS": "http://127.0.0.1:15606", "PYTHONUTF8": "1"}
-    sys.exit(subprocess.call([str(venv_python("phoenix")), "-m", "phoenix.server.main", "serve"], env=env))
+    sys.exit(subprocess.call([str(venv_python("phoenix")), str(ROOT / "tools/phoenix/serve.py")], env=env))
 elif what == "up":
     # Everything in one window. A service that stops is started again; Ctrl+C stops all.
     names = ["api", "worker", "relay", "promptfoo-ui"]

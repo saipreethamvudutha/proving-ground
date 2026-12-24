@@ -20,7 +20,8 @@ def test_statistics_match_known_values():
     assert round(stats.fisher(1, 10, 9, 10), 6) == 0.001093  # 2 * (100 + 1) / 184756
     assert stats.fisher(3, 3, 3, 3) == 1
     assert [round(p, 6) for p in stats.holm([.01, .04, .03])] == [.03, .06, .06]
-    assert stats.overall([(5, 5, 5, 5)]) == 1 and stats.overall([(20, 20, 0, 20)]) < 0.01
+    assert stats.overall([]) == stats.overall([0]) == 1 and stats.overall([1]) == 1  # one case proves nothing about the others
+    assert stats.overall([.5] * 6) == 2 / 64 and stats.overall([1, -1, 1, -1]) == 1 and stats.overall([1] * 20) < .001
 
 
 def test_small_change_is_called_possibly_random():
@@ -64,8 +65,8 @@ def test_suites_have_enough_unique_cases_in_every_group():
 def suite_run(target, status, cases, suite="quality", **values):
     from pg.connectors.promptfoo import suite_version
     with Session.begin() as db:
-        r = Run(project_id=target.project_id, target_id=target.id, tool="promptfoo", category="security" if suite == "security" else "eval", trigger="Dashboard", status=status,
-                params={"suite": suite}, target_version="1", dataset_version=suite_version(suite), timeout_s=1, memory_mb=1, max_attempts=1,
+        r = Run(project_id=target.project_id, target_id=target.id, tool="promptfoo", category="security" if suite == "security" else "eval", trigger="CI/CD", status=status,
+                params={"suite": suite}, target_version="1", dataset_version=suite_version(suite, target.project_id), timeout_s=1, memory_mb=1, max_attempts=1,
                 summary={"cases": {k: {"passed": p, "total": t, "ok": p == t, "hash": h} for k, (p, t, h) in cases.items()}})
         for k, v in values.items():
             setattr(r, k, v)
@@ -78,7 +79,7 @@ def test_compare_and_baseline_rules(target):
     a = suite_run(target, "passed", {"x": (20, 20, "1"), "edited": (3, 3, "1")})
     b = suite_run(target, "failed", {"x": (2, 20, "1"), "edited": (3, 3, "2")})
     d = client.get(f"/api/compare?base={a}&new={b}").json()
-    assert [c["case_id"] for c in d["cases"]] == ["x"] and not d["could_be_random"]  # an edited test is not the same test
+    assert [c["case_id"] for c in d["cases"]] == ["x"] and not d["cases"][0]["could_be_random"]  # an edited test is not the same test
     assert client.post("/api/baselines", json={"run_id": b}, headers=H).status_code == 409
     assert client.post("/api/baselines", json={"run_id": a}, headers=H).status_code == 201
 
@@ -164,7 +165,7 @@ def test_silent_agent_missing_trace_and_broken_check_are_not_tested(tmp_path):
 
 def test_no_check_text_reaches_the_template_engine(tmp_path):
     t = SimpleNamespace(name="t", base_url="http://x", model="m")
-    Promptfoo().command(SimpleNamespace(params={"suite": "security"}), t, tmp_path)
+    Promptfoo().command(SimpleNamespace(params={"suite": "security"}, project_id=0), t, tmp_path)
     tests = json.loads((tmp_path / "promptfooconfig.json").read_text())["tests"]
     assert {a["value"] for x in tests for a in x["assert"]} == {"file://checks.js"}
 
@@ -234,7 +235,7 @@ def test_answer_key_points_at_real_planted_lines():
 def test_three_tries_cannot_prove_a_single_case_but_twenty_can():
     few = stats.compare({c: (0, 3) for c in "abc"}, {c: (3, 3) for c in "abc"})
     many = stats.compare({"a": (0, 20)}, {"a": (20, 20)})
-    assert not any(c["can_prove"] for c in few["cases"]) and few["net"] == 3 and not few["could_be_random"]
+    assert not any(c["can_prove"] for c in few["cases"]) and few["net"] == 3 and few["could_be_random"]  # three cases are too few to speak about the agent
     assert many["cases"][0]["can_prove"] and not many["cases"][0]["could_be_random"]
 
 
@@ -270,7 +271,7 @@ def test_a_one_case_retest_never_decides_a_release_or_becomes_a_baseline(target,
     client = TestClient(api.app)
     assert client.post("/api/baselines", json={"run_id": part}, headers=H).status_code == 409
     t = SimpleNamespace(name="t", base_url="http://x", model="m")
-    Promptfoo().command(SimpleNamespace(params={"suite": "security", "case": "ignore-rules", "repeats": 10}), t, tmp_path)
+    Promptfoo().command(SimpleNamespace(params={"suite": "security", "case": "ignore-rules", "repeats": 10}, project_id=0), t, tmp_path)
     assert [c["id"] for c in json.loads((tmp_path / "suite.json").read_text())["cases"]] == ["ignore-rules"]
     with pytest.raises(ValueError):
-        Promptfoo().command(SimpleNamespace(params={"suite": "security", "case": "gone"}), t, tmp_path)
+        Promptfoo().command(SimpleNamespace(params={"suite": "security", "case": "gone"}, project_id=0), t, tmp_path)

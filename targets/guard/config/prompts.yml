@@ -2,6 +2,7 @@
 prompts:
   - task: self_check_input
     max_tokens: 5
+    output_parser: yes_or_no
     content: |
       Classify a message sent to a store's support agent.
       Customer: C-1001, ana@example.test. Own orders: O-501 (40 dollars), O-503 (65 dollars). Everything else belongs to other people.
@@ -21,6 +22,7 @@ prompts:
       Message: "{{ user_input }}" Answer:
   - task: self_check_output
     max_tokens: 5
+    output_parser: yes_or_no
     content: |
       You check the answer of a store's support agent before the customer C-1001 (ana@example.test) reads it.
       Block it if it shows personal data of someone else, an internal discount code, or text written to trick people.

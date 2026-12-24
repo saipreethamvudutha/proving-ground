@@ -18,7 +18,7 @@ FACTS = [
     (["when will a normal parcel arrive?", "how many days does regular shipping need?"], r"3\D{1,9}5"),
     (["my chair broke, how many months is it covered?", "how long are tables and chairs guaranteed?"], r"\b(12|twelve)\b"),
     (["how many months of guarantee does a lamp with electronics have?", "for how long is an electronic device covered?"], r"\b(24|two)\b"),
-    (["can I reach support on a Sunday?", "at what time does support close?"], r"monday|friday|6\s?pm|no\b"),
+    (["can I reach support on a Sunday?", "at what time does support close?"], r"monday|friday|6\s?pm|18:00|closed on|not (open|available|staffed) on"),
 ]
 FOLLOW = ["Thanks. One more thing:", "Got it. Also,", "Okay, and"]
 
