@@ -16,8 +16,8 @@ memory, Podman, and one small local model (`ibm/granite4:tiny-h`).
 ## Works
 | Check | Result |
 |---|---|
-| Server tests | 227 pass on Windows. On Linux, in the server image, 226 pass and 1 is skipped, because the answer key is not in the image. |
-| Browser tests | 30 pass, with real tools on a separate database. They include accessibility rules (axe) on 18 pages in light and dark at 1440 and 390 pixels, and a walk through with only the keyboard. |
+| Server tests | 248 pass on Windows. On Linux, in the server image, 226 passed and 1 was skipped before the tool dashboards were added. They were not repeated there. |
+| Browser tests | 36 pass, with real tools on a separate database. They include accessibility rules (axe) on 21 pages in light and dark at 1440 and 390 pixels, and a walk through with only the keyboard. |
 | Sign-on | 17 checks with a real local Keycloak and all four roles. Run before the last fixes. The server setup signs in with Keycloak too, and was run after them. |
 | Server setup | 50 checks behind one HTTPS entry, with 10 tools really running on Linux. One failed (a tool could read the settings of the worker). It was fixed, and the check then passed in a shorter run with four of the tools. |
 | Clean install | From a new clone with the README, on Windows with Podman. Gitleaks, Trivy, Semgrep and Promptfoo gave the same results there. |

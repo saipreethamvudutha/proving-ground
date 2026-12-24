@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session as DbSession
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import api_admin, auth, evidence, gate, queue, report, reports, tracing
+from . import api_admin, auth, boards, evidence, gate, queue, report, reports, tracing
 from .config import ROOT, settings
 from .connectors import CONNECTORS
 from .db import Session
@@ -116,6 +116,27 @@ def tools(s: DbSession = Db):
         out.append({"name": c.name, "title": c.title, "category": c.category, "official_ui": c.official_ui, "ui_url": public,
                     "target_kind": c.target_kind, "ui_running": bool(inside) and reachable(inside), **vars(health[c.name])})
     return out
+
+
+@app.get("/api/tools/{name}/board")
+def board(name: str, s: DbSession = Db):
+    if name not in CONNECTORS:
+        raise HTTPException(404, "unknown tool")
+    return boards.build(s, name)
+
+
+OFFICIAL = (("promptfoo", "Promptfoo", "Every question, answer and check of the Promptfoo suites, side by side."),
+            ("inspect", "Inspect View", "Whole conversations with the agent, turn by turn, with the score of each one."),
+            ("phoenix", "Phoenix", "Traces: each step, tool call and guard check of an answer, with its time."))
+
+
+@app.get("/api/dashboards")
+def dashboards(me: Me, s: DbSession = Db):
+    """The original interfaces of the tools. They open in their own tab and are never copied."""
+    places = settings.viewers | ({"phoenix": (settings.trace_url, settings.trace_public_url)} if settings.trace_url else {})
+    may = not settings.oidc_issuer or me.may("admin")  # they show every project, see viewer_access
+    return {"viewers": [{"name": n, "title": title, "about": about, "url": places[n][1] if may else None, "running": reachable(places[n][0]), "allowed": may} for n, title, about in OFFICIAL if n in places],
+            "reports": boards.reports(s)}
 
 
 @app.get("/api/viewer-access", status_code=204, dependencies=[need("admin")])

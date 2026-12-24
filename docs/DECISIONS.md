@@ -237,6 +237,13 @@ So this case shows that such an attack is possible, not how often it works.
 ## D42 An incomplete scan never looks clean
 A scan that skipped files says so beside its result, does not count as a test in the coverage list, and proves no repair.
 
+## D43 One dashboard for each tool, and all official ones on one page
+Each tool page now starts with a view built from the newest valid run of that tool for each target (`server/pg/boards.py`): a table of
+cases for Promptfoo, Inspect, garak, PyRIT and the MCP tools, grades for DeepEval, alerts for ZAP and Nuclei, packages for Trivy,
+OSV-Scanner and Syft, and places in the code for Semgrep, Gitleaks and ModelScan. Results of different tools are never mixed.
+"Official dashboards" in the menu lists Promptfoo, Inspect View, Phoenix and the reports of garak and ZAP. They open in their own tab.
+Langfuse is not in that list because it was never installed. Phoenix does the tracing instead, for the reasons in D20.
+
 ## Measurements
 Model: first load 130 s in total, later short answers 0.7 to 1.7 s. garak with
 10 prompts: 15 to 23 s. Promptfoo with 6 cases: 7 to 13 s.

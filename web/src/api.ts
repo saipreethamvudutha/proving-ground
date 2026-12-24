@@ -24,6 +24,17 @@ export interface Tool {
   target_kind: string; installed: boolean; version: string; message: string;
 }
 export interface Target { id: number; name: string; kind: string; base_url: string; version: string; product: string; approved: boolean; project_id: number; environment: string; max_runs_per_hour: number; max_requests_per_second: number }
+export interface Cell { passed: number; total: number; ok: boolean }
+export type Mark = string | { level: Severity } | { code: string };
+export interface Board {
+  runs: { id: number; target: string; version: string; suite: string; at: string; old: boolean }[];
+  matrices: { title: string; note: string; columns: { run_id: number; target: string; version: string }[]; rows: { label: string; group: string; cells: (Cell | null)[] }[] }[];
+  bars: { title: string; rows: { label: string; value: number; level: Severity | "" }[] }[];
+  tables: { title: string; note: string; heads: string[]; rows: Mark[][]; total: number }[];
+  reports: Report[];
+}
+export interface Report { tool: string; target: string; run_id: number; at: string; evidence_id: number }
+export interface Dashboards { viewers: { name: string; title: string; about: string; url: string | null; running: boolean; allowed: boolean }[]; reports: Report[] }
 export interface Overview { live: Run[]; eval: Run[]; security: Run[] }
 export interface ActivityRow { id: number; at: string; actor: string; action: string; detail: Record<string, unknown> }
 export interface GatePart { passed: boolean; reasons: string[]; run_id: number | null }

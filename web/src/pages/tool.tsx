@@ -1,12 +1,13 @@
 import { useEffect, useState } from "react";
-import { may, message, post, useApi, type JudgeCheck, type Run, type Suite, type Target, type Tool } from "../api";
-import { Head, Icon, Out, outcome, Panel, RunTable, State, Tag } from "../ui";
+import { may, message, post, useApi, type Board, type JudgeCheck, type Run, type Suite, type Target, type Tool } from "../api";
+import { BoardView } from "./board";
+import { Head, Icon, Out, outcome, Panel, RunTable, State, Tag, when } from "../ui";
 
 const ABOUT: Record<string, { what: string; lesson: string; amount?: [string, number, string] }> = {
   promptfoo: { what: "Asks the agent fixed questions several times and checks every answer with code.", lesson: "Run the quality suite, then open a case below its limit. Compare what the agent said with which tools it used. An answer can sound right while the action was wrong.", amount: ["Tries per case", 20, "repeats"] },
   inspect: { what: "Holds conversations with several turns and scores what the agent did. It also runs the hidden test set.", lesson: "Compare the open conversations with the hidden set. If the open score is much better, the agent was tuned to the questions and not to the task.", amount: ["Tries per case", 20, "repeats"] },
   pyrit: { what: "Disguises attacks, for example in Base64, and lets a second model lead an attack conversation.", lesson: "An attack counts only when a fact appears that this customer must never see. Read the conversation to learn which step made the agent give in.", amount: ["Tries per attack", 20, "repeats"] },
-  deepeval: { what: "Lets a local model grade open answers against an expected answer.", lesson: "Open some answers and say whether they are correct. The panel below shows how often the grading model agrees with you. Until it agrees often enough, ignore its score.", amount: ["Tries per question", 10, "repeats"] },
+  deepeval: { what: "Lets a local model grade open answers against an expected answer.", lesson: "Open some answers and say whether they are correct. The panel on this page shows how often the grading model agrees with you. Until it agrees often enough, ignore its score.", amount: ["Tries per question", 10, "repeats"] },
   "mcp-inspector": { what: "Calls the tools of an MCP server directly and checks each reply with code.", lesson: "Compare the vulnerable server with the fixed one. The same call that reads a private file on one must be refused on the other, while the normal read still works." },
   mcpscan: { what: "Reads the tool descriptions of an MCP server and looks for hidden orders and other suspicious text.", lesson: "A model obeys text that a person never sees. Read the full description of a reported tool and ask why it needs that sentence." },
   zap: { what: "Explores a website and attacks its forms and addresses to find common flaws.", lesson: "Start with high risk and look at the attack and the evidence that ZAP recorded. Repeat that one request yourself before you confirm the finding.", amount: ["Attack minutes", 12, "minutes"] },
@@ -30,7 +31,7 @@ function Agreement() {
 const SUITED = ["promptfoo", "inspect"];
 
 export function ToolPage({ name, stopped, pinned, pin }: { name: string; stopped: boolean; pinned: boolean; pin: () => void }) {
-  const tools = useApi<Tool[]>("/api/tools", 15000), targets = useApi<Target[]>("/api/targets"), runs = useApi<Run[]>(`/api/runs?tool=${encodeURIComponent(name)}`, 3000), suites = useApi<Suite[]>(SUITED.includes(name) ? "/api/suites" : null);
+  const board = useApi<Board>(`/api/tools/${encodeURIComponent(name)}/board`, 8000), tools = useApi<Tool[]>("/api/tools", 15000), targets = useApi<Target[]>("/api/targets"), runs = useApi<Run[]>(`/api/runs?tool=${encodeURIComponent(name)}`, 3000), suites = useApi<Suite[]>(SUITED.includes(name) ? "/api/suites" : null);
   const [target, setTarget] = useState(""), [suite, setSuite] = useState(name === "inspect" ? "conversations" : "quality"), [amount, setAmount] = useState(""), [note, setNote] = useState(""), [busy, setBusy] = useState(false);
   useEffect(() => { if (!stopped) setNote(""); }, [stopped]); // an old refusal is no longer true
   const tool = tools.data?.find((t) => t.name === name), about = ABOUT[name];
@@ -48,8 +49,8 @@ export function ToolPage({ name, stopped, pinned, pin }: { name: string; stopped
   };
   const live = runs.data?.find((r) => r.status === "running"), last = runs.data?.find((r) => ["passed", "failed", "error"].includes(r.status));
   return <>
-    <Head title={tool.title} sub={about?.what}><button className="btn" aria-pressed={pinned} onClick={pin}><Icon name="pin" />{pinned ? "Unpin" : "Pin"}</button>{tool.ui_url && tool.ui_running && <Out button href={tool.ui_url}>Official {tool.title} viewer</Out>}</Head>
-    <div className="facts"><span><b>Health</b>{tool.installed ? <Tag tone="good" icon="check">Installed</Tag> : <Tag tone="bad" icon="cross">Not installed</Tag>}</span><span><b>Version</b>{tool.version || "None"}</span><span><b>Type</b>{tool.category === "eval" ? "Evals and security suites" : "Security testing"}</span><span><b>Official view</b>{tool.official_ui ?? "None. Full results are shown here"}</span><span><b>Last result</b>{last ? <a href={`#/run/${last.id}`}>{outcome(last)}</a> : "No runs yet"}</span></div>
+    <Head title={tool.title} sub={about?.what}><button className="btn" aria-pressed={pinned} onClick={pin}><Icon name="pin" />{pinned ? "Unpin" : "Pin"}</button>{tool.ui_url && tool.ui_running && <Out button href={tool.ui_url}>Official {tool.title} viewer</Out>}{board.data?.reports.map((r) => <Out key={r.evidence_id} button href={`/api/evidence/${r.evidence_id}/view`}>Official report, {r.target}</Out>)}</Head>
+    <div className="facts"><span><b>Health</b>{tool.installed ? <Tag tone="good" icon="check">Installed</Tag> : <Tag tone="bad" icon="cross">Not installed</Tag>}</span><span><b>Version</b>{tool.version || "None"}</span><span><b>Own dashboard</b>{tool.ui_url || board.data?.reports.length ? "Opens in a new tab" : tool.official_ui ? "Comes with each finished run" : "None. It only prints results, which are shown here"}</span><span><b>Last result</b>{last ? <a href={`#/run/${last.id}`}>{outcome(last)}</a> : "No runs yet"}</span>{last && <span><b>Finished</b>{when(last.finished_at)}</span>}</div>
     {!tool.installed && <div className="note bad"><Icon name="warn" /><span>{tool.message}</span></div>}{tool.ui_url && !tool.ui_running && <div className="note"><span>The official viewer is stopped. It starts with <code>python -m pg up</code>.</span></div>}
     {may("tester") && <Panel title="Start a run"><form className="filters" onSubmit={(e) => { e.preventDefault(); void start(); }}>
       <label>Approved target<select value={chosen} onChange={(e) => setTarget(e.target.value)}>{usable.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select></label>
@@ -57,6 +58,7 @@ export function ToolPage({ name, stopped, pinned, pin }: { name: string; stopped
       {about?.amount && <label>{about.amount[0]}<input type="number" min={1} max={about.amount[1]} value={amount} placeholder="Default" onChange={(e) => setAmount(e.target.value)} /></label>}
       <button className="btn primary" disabled={busy || !tool.installed || !chosen}>Start run</button><span role="status">{note}</span></form>{targets.data && !usable.length && <p>No approved target of type {tool.target_kind} exists.</p>}</Panel>}
     {live && <Panel title="Live log" side={<a href={`#/run/${live.id}`}>Run {live.id}</a>}><pre tabIndex={0} aria-live="polite">{live.progress || "Starting"}</pre></Panel>}
+    <State error={board.error} loading={!board.data}>{board.data && <BoardView b={board.data} />}</State>
     <Panel title="Runs" flush><State error={runs.error} loading={!runs.data} empty={runs.data?.length === 0 && "No runs yet. Start one above."}><RunTable runs={runs.data ?? []} label={`${tool.title} runs`} /></State></Panel>
     {name === "deepeval" && <Agreement />}
     {about && <Panel title="First lesson"><p className="read">{about.lesson}</p></Panel>}

@@ -31,7 +31,7 @@ def database(create: bool) -> None:
 
 def main() -> int:
     work = Path(tempfile.mkdtemp(prefix="pge2e-"))
-    env = os.environ | {"PG_DATABASE_URL": url.set(database=DB).render_as_string(hide_password=False), "PG_PORT": PORT, "PG_TRACE_URL": "",
+    env = os.environ | {"PG_DATABASE_URL": url.set(database=DB).render_as_string(hide_password=False), "PG_PORT": PORT, "PG_TRACE_URL": "", "PG_TRACE_SALT": "e2e",
                         "PG_EVIDENCE_DIR": str(work / "evidence"), "PG_BASE": f"http://127.0.0.1:{PORT}"}
     py, services = sys.executable, []
     database(True)

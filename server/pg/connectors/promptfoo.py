@@ -101,7 +101,8 @@ class Promptfoo(Connector):
             if not suite["cases"]:
                 raise ValueError(f"case {only} is no longer in the suite")
         config = {
-            "description": suite["version"],
+            # the list in the official viewer shows this line
+            "description": f"{'' if settings.trace_salt == 'main' else 'Test database, '}Run {run.id}: {suite['version']}, {target.name}",
             "prompts": ["{{ask}}"],
             "providers": [{"id": "http", "label": target.name, "config": {
                 "url": f"{target.base_url}/v1/chat/completions", "method": "POST",

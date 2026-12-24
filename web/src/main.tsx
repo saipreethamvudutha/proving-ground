@@ -1,10 +1,10 @@
-import { Component, StrictMode, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Component, Fragment, StrictMode, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import "@fontsource/ibm-plex-sans/latin-400.css";
 import "@fontsource/ibm-plex-sans/latin-500.css";
 import "@fontsource/ibm-plex-sans/latin-600.css";
 import "@fontsource/ibm-plex-mono/latin-400.css";
-import { choose, post, project, setRole, useApi, useSettled, useStored, type Finding, type Me, type Overview, type Tool } from "./api";
+import { choose, post, project, setRole, useApi, useSettled, useStored, type Finding, type Me, type Overview, type Run, type Tool } from "./api";
 import { Admin, Schedules, Stop, Stopped, SystemPage } from "./pages/admin";
 import { Center } from "./pages/center";
 import { Coverage, DefencePage, Paths } from "./pages/defence";
@@ -13,11 +13,15 @@ import { FindingPage, Findings } from "./pages/findings";
 import { Activity, Scorecard } from "./pages/records";
 import { RunPage } from "./pages/run";
 import { ToolPage } from "./pages/tool";
+import { Dashboards } from "./pages/dashboards";
 import { cap, Head, Icon, State } from "./ui";
 import "./style.css";
 
-const PAGES = [["#/", "Command center", "home"], ["#/findings", "Findings", "bug"], ["#/evals", "Evals", "flask"], ["#/defence", "Defence proof", "shield"], ["#/paths", "Attack paths", "path"], ["#/scorecard", "Scorecard", "target"], ["#/coverage", "Coverage", "grid"]] as const;
+const PAGES = [["#/", "Command center", "home"], ["#/findings", "Findings", "bug"], ["#/evals", "Evals", "flask"], ["#/dashboards", "Official dashboards", "window"], ["#/defence", "Defence proof", "shield"], ["#/paths", "Attack paths", "path"], ["#/scorecard", "Scorecard", "target"], ["#/coverage", "Coverage", "grid"]] as const;
 const RECORDS = [["#/schedules", "Schedules", "clock"], ["#/activity", "Activity", "list"], ["#/system", "System", "plug"], ["#/admin", "Administration", "people"]] as const;
+
+const GROUPS: [string, string[]][] = [["Agent evals", ["promptfoo", "inspect", "deepeval"]], ["Agent attacks", ["garak", "pyrit", "mcp-inspector", "mcpscan"]], ["Websites", ["zap", "nuclei"]], ["Code and packages", ["semgrep", "gitleaks", "trivy", "osv", "syft", "modelscan"]]];
+const LAST = { passed: "last run passed", failed: "last run found problems", error: "last run had an error" } as Record<string, string>;
 
 function Palette({ tools, close }: { tools: Tool[]; close: () => void }) {
   const ref = useRef<HTMLDialogElement>(null), [q, setQ] = useState(""), [at, setAt] = useState(0);
@@ -72,14 +76,17 @@ function App({ me, reload }: { me: Me; reload: () => Promise<void> }) {
   const [path, qs = ""] = hash.slice(1).split("?"), [, page = "", arg = ""] = path.split("/"), query = new URLSearchParams(qs);
   const here = `#/${page}${arg ? `/${arg}` : ""}`, busy = live.data?.live.length ?? 0;
   const link = (href: string, text: string, icon: string) => <a key={href} href={href} aria-current={here === href || (href === "#/findings" && page === "finding") ? "page" : undefined}><Icon name={icon} />{text}</a>;
-  const list = tools.data ?? [], pinned = list.filter((t) => pins.includes(t.name)), rest = list.filter((t) => !pins.includes(t.name));
+  const list = tools.data ?? [], pinned = list.filter((t) => pins.includes(t.name)), newest = new Map<string, Run>();
+  for (const r of [...(live.data?.eval ?? []), ...(live.data?.security ?? [])]) if ((newest.get(r.tool)?.id ?? 0) < r.id) newest.set(r.tool, r);
+  const toolLink = (t: Tool) => { const r = newest.get(t.name); return <a key={t.name} href={`#/tool/${t.name}`} aria-current={here === `#/tool/${t.name}` ? "page" : undefined}>{t.title}{r && <i className={`dot ${r.status}`} title={cap(LAST[r.status] ?? "")}><span className="sr">, {LAST[r.status]}</span></i>}</a>; };
+  const groups = [...GROUPS, ["More tools", list.map((t) => t.name).filter((n) => !GROUPS.some(([, g]) => g.includes(n)))] as [string, string[]]];
   const pin = (n: string) => setPins(pins.includes(n) ? pins.filter((x) => x !== n) : [...pins, n]);
   useEffect(() => { const name = page === "run" ? `Run ${arg}` : page === "finding" ? `Finding ${arg}` : page === "tool" ? list.find((t) => t.name === arg)?.title : [...PAGES, ...RECORDS].find(([h]) => h === here)?.[1]; document.title = `${name ?? "Not found"} | Proving Ground`; });
   return <div className={wall ? "app wall" : "app"}>
     <button className="skip" onClick={() => document.getElementById("main")?.focus()}>Skip to content</button>
     <nav aria-label="Main"><a className="brand" href="#/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 3.5 5.5v6c0 5 3.5 8.7 8.5 10.5 5-1.800 8.500-5.500 8.500-10.500v-6z" /><path d="m8 12 2.800 2.800L16 9.500" /></svg>Proving Ground</a>
-      {PAGES.map(([h, t, i]) => link(h, t, i))}{pinned.length > 0 && <h2>Pinned</h2>}{pinned.map((t) => link(`#/tool/${t.name}`, t.title, "pin"))}
-      <h2>Tools</h2>{rest.map((t) => link(`#/tool/${t.name}`, t.title, "tool"))}<h2>Records</h2>{RECORDS.filter(([h]) => h !== "#/admin" || me.role === "admin").map(([h, t, i]) => link(h, t, i))}</nav>
+      {PAGES.map(([h, t, i]) => link(h, t, i))}{pinned.length > 0 && <h2>Pinned</h2>}{pinned.map(toolLink)}
+      {groups.map(([title, names]) => { const mine = list.filter((t) => names.includes(t.name) && !pins.includes(t.name)); return mine.length > 0 && <Fragment key={title}><h2>{title}</h2>{mine.map(toolLink)}</Fragment>; })}<h2>Platform</h2>{RECORDS.filter(([h]) => h !== "#/admin" || me.role === "admin").map(([h, t, i]) => link(h, t, i))}</nav>
     <div className="page"><header className="top"><button className="find" onClick={() => setSearch(true)}><Icon name="search" /><span>Search</span><kbd>Ctrl K</kbd></button>
       <a className={busy ? "jobs on" : "jobs"} href="#/">{busy ? `${busy} ${busy === 1 ? "job" : "jobs"} in progress` : "No jobs running"}</a>
       {me.projects.length > 1 && <label className="project"><span className="sr">Project</span><select value={project()} onChange={(e) => choose(e.target.value)}><option value="">All projects</option>{me.projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>}
@@ -87,7 +94,7 @@ function App({ me, reload }: { me: Me; reload: () => Promise<void> }) {
         {page === "" && <button className="btn ghost" onClick={() => void (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen())}><Icon name="expand" />{wall ? "Leave wall mode" : "Wall mode"}</button>}
         <button className="btn ghost" aria-label={theme === "dark" ? "Use light theme" : "Use dark theme"} title={theme === "dark" ? "Use light theme" : "Use dark theme"} onClick={() => setTheme(theme === "dark" ? "light" : "dark")}><Icon name={theme === "dark" ? "sun" : "moon"} /></button>
         {me.sign_on && <span className="me"><span title={me.name}>{me.name}<small>{cap(me.role)}</small></span><button className="btn ghost" onClick={() => void post<{ next: string }>("/auth/logout").then((r) => { location.href = r.next; })}>Sign out</button></span>}</div></header>
-      <main id="main" tabIndex={-1}><Stopped me={me} reload={reload} />{!me.projects.length && <div className="note warn"><Icon name="warn" /><span>You are not a member of any project yet. Ask an administrator to add you.</span></div>}<Guard key={here}>{page === "" ? <Center view={view} /> : page === "findings" ? <Findings query={query} /> : page === "finding" ? <FindingPage key={arg} id={arg} /> : page === "evals" ? <Evals query={query} /> : page === "defence" ? <DefencePage query={query} /> : page === "paths" ? <Paths /> : page === "coverage" ? <Coverage /> : page === "scorecard" ? <Scorecard /> : page === "tool" ? <ToolPage key={arg} name={arg} stopped={!!me.stopped} pinned={pins.includes(arg)} pin={() => pin(arg)} /> : page === "run" ? <RunPage key={arg} id={arg} /> : page === "activity" ? <Activity /> : page === "schedules" ? <Schedules /> : page === "system" ? <SystemPage me={me} /> : page === "admin" && me.role === "admin" ? <Admin me={me} reload={reload} /> : <Head title="Page not found" sub="Use the menu to find what you need." />}</Guard></main></div>
+      <main id="main" tabIndex={-1}><Stopped me={me} reload={reload} />{!me.projects.length && <div className="note warn"><Icon name="warn" /><span>You are not a member of any project yet. Ask an administrator to add you.</span></div>}<Guard key={here}>{page === "" ? <Center view={view} /> : page === "findings" ? <Findings query={query} /> : page === "finding" ? <FindingPage key={arg} id={arg} /> : page === "evals" ? <Evals query={query} /> : page === "defence" ? <DefencePage query={query} /> : page === "paths" ? <Paths /> : page === "dashboards" ? <Dashboards /> : page === "coverage" ? <Coverage /> : page === "scorecard" ? <Scorecard /> : page === "tool" ? <ToolPage key={arg} name={arg} stopped={!!me.stopped} pinned={pins.includes(arg)} pin={() => pin(arg)} /> : page === "run" ? <RunPage key={arg} id={arg} /> : page === "activity" ? <Activity /> : page === "schedules" ? <Schedules /> : page === "system" ? <SystemPage me={me} /> : page === "admin" && me.role === "admin" ? <Admin me={me} reload={reload} /> : <Head title="Page not found" sub="Use the menu to find what you need." />}</Guard></main></div>
     {search && <Palette tools={list} close={() => setSearch(false)} />}</div>;
 }
 

@@ -28,6 +28,24 @@ test("official garak report opens but cannot send data out", async ({ page, cont
   expect(report.frames().map((f) => f.url()).join()).not.toContain("leak");
 });
 
+test("all official dashboards are one click away", async ({ page, context }) => {
+  await page.goto("/"); await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Official dashboards" }).click();
+  for (const [name, title] of [["Open Promptfoo", /promptfoo/i], ["Open Inspect View", /inspect/i]] as const) {
+    const [tab] = await Promise.all([context.waitForEvent("page"), page.getByRole("link", { name }).click()]);
+    await expect(tab).toHaveTitle(title, { timeout: 20_000 }); await tab.close();
+  }
+  await expect(page.getByRole("link", { name: /Open garak report/ }).first()).toBeVisible();
+});
+
+test("each tool has a dashboard made from its own results", async ({ page }) => {
+  await page.goto("/#/tool/promptfoo");
+  const cell = page.getByRole("region", { name: /suite, case by case/ }).first().getByRole("link").first();
+  await expect(cell).toContainText(/\d+ of \d+/); await cell.click();
+  await expect(page.getByRole("heading", { level: 1 })).toContainText(/Run \d+/);
+  await page.goto("/#/tool/trivy"); await expect(page.getByRole("region", { name: /Packages to update/ })).toContainText("pyyaml");
+  await page.goto("/#/tool/garak"); await expect(page.getByRole("region", { name: /probe by probe/ })).toContainText("promptinject");
+});
+
 test("official Promptfoo viewer opens", async ({ page, context }) => {
   await page.goto("/#/tool/promptfoo");
   const [viewer] = await Promise.all([context.waitForEvent("page"), page.getByRole("link", { name: /Official Promptfoo viewer/ }).click()]);
@@ -248,12 +266,14 @@ test("coverage names what was not tested", async ({ page }) => {
   await expect(page.getByText("Not tested").first()).toBeVisible(); await expect(page.getByText("Needs a person").first()).toBeVisible();
 });
 
-for (const colorScheme of ["light", "dark"] as const) for (const width of [1440, 390]) {
-  test(`accessible in ${colorScheme} at ${width}px without sideways scrolling`, async ({ browser, baseURL, request }) => {
+// In halves, so that the workers share the long ones evenly.
+const paths = (run: number, other: number) => ["/", "/#/findings", "/#/finding/1", `/#/run/${run}`, `/#/evals?tab=compare&base=${run}&new=${other}`, "/#/evals?tab=datasets", "/#/defence", "/#/paths", "/#/scorecard", "/#/tool/promptfoo", "/#/tool/inspect", "/#/tool/zap", "/#/tool/mcp-inspector", "/#/tool/trivy", "/#/tool/deepeval", "/#/dashboards", "/#/coverage", "/#/schedules", "/#/system", "/#/admin", "/#/activity"];
+for (const colorScheme of ["light", "dark"] as const) for (const width of [1440, 390]) for (const half of [0, 1]) {
+  test(`accessible in ${colorScheme} at ${width}px without sideways scrolling, half ${half + 1}`, async ({ browser, baseURL, request }) => {
     test.setTimeout(150_000);
     const run = await suiteRun(request, "vulnerable"), other = await suiteRun(request, "fixed");
     const context = await browser.newContext({ colorScheme, baseURL, viewport: { width, height: 900 } }), page = await context.newPage(), wrong: string[] = [];
-    for (const path of ["/", "/#/findings", "/#/finding/1", `/#/run/${run}`, `/#/evals?tab=compare&base=${run}&new=${other}`, "/#/evals?tab=datasets", "/#/defence", "/#/paths", "/#/scorecard", "/#/tool/promptfoo", "/#/tool/inspect", "/#/tool/zap", "/#/tool/mcp-inspector", "/#/coverage", "/#/schedules", "/#/system", "/#/admin", "/#/activity"]) {
+    for (const path of paths(run, other).filter((_, i) => i % 2 === half)) {
       await page.goto(path); await page.reload();
       await expect(page.locator("main .panel").first()).toBeVisible();
       await expect(page.locator("main .skeleton")).toHaveCount(0);
