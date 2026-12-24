@@ -3,12 +3,13 @@
 #   backup.sh create FOLDER                 writes FOLDER/pg-<time>.tar.gpg and its checksum
 #   backup.sh restore FILE CONTAINER DIR    into an EMPTY database in CONTAINER and an empty folder DIR
 # The passphrase is PG_BACKUP_PASSPHRASE in .env. Keep a copy somewhere else: without it a backup is worthless.
+# On a server set PG_DB_CONTAINER, PG_EVIDENCE_VOLUME and PG_ENV_FILE=deploy/server/server.env, see docs/DEPLOY.md.
 # Copy the file to another machine. It is safe to store there because it is encrypted.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 umask 077
 case "$(uname -s)" in MINGW*|MSYS*) export DOCKER_HOST=${DOCKER_HOST:-npipe:////./pipe/docker_engine} MSYS_NO_PATHCONV=1 ;; esac
-setting() { sed -n "s/^$1=//p" .env | tail -1; }
+setting() { sed -n "s/^$1=//p" "${PG_ENV_FILE:-.env}" | tail -1; }
 PASS=${PG_BACKUP_PASSPHRASE:-$(setting PG_BACKUP_PASSPHRASE)}
 [ -n "$PASS" ] || { echo "PG_BACKUP_PASSPHRASE is missing. Run scripts/init_env.py" >&2; exit 1; }
 EVIDENCE=${PG_EVIDENCE_DIR:-$(setting PG_EVIDENCE_DIR)}; EVIDENCE=${EVIDENCE:-evidence}
@@ -22,7 +23,10 @@ create)
   # The database comes first. Evidence is only ever added, so every file it names is still there a moment later.
   docker exec "$DB" pg_dump -U pg -Fc pg > "$work/in/database.dump"
   docker exec "$DB" psql -U pg -d pg -Atc "SELECT version_num FROM alembic_version" > "$work/in/schema"
-  tar -C "$EVIDENCE" -cf "$work/in/evidence.tar" .
+  if [ -n "${PG_EVIDENCE_VOLUME:-}" ]; then
+    image=$(docker inspect -f '{{.Config.Image}}' "$DB")
+    docker run --rm --network none -v "$PG_EVIDENCE_VOLUME:/evidence:ro" --entrypoint tar "$image" -C /evidence -cf - . > "$work/in/evidence.tar"
+  else tar -C "$EVIDENCE" -cf "$work/in/evidence.tar" .; fi
   (cd "$work/in" && sha256sum database.dump schema evidence.tar > SHA256SUMS)
   file=$out/pg-$(date -u +%Y%m%dT%H%M%SZ).tar.gpg
   tar -C "$work/in" -cf - . | crypt --symmetric --cipher-algo AES256 --s2k-digest-algo SHA512 --s2k-count 65011712 -o "$file.part"
@@ -43,5 +47,5 @@ restore)
   docker exec -i "$box" pg_restore -U pg -d pg --exit-on-error --single-transaction < "$work/in/database.dump"
   mkdir -p "$dir"; tar -C "$dir" -xf "$work/in/evidence.tar"
   echo "Restored schema $(cat "$work/in/schema"). Now run: python -m pg.verify" ;;
-*) sed -n 2,6p "$0"; exit 1 ;;
+*) sed -n 2,7p "$0"; exit 1 ;;
 esac

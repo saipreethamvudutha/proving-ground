@@ -66,7 +66,7 @@ class Connector(ABC):
     target_kind: str = "agent"
     timeout_s: int = 900  # used when nobody asks for another limit
     boxed: bool = False  # runs in a container that has to be removed after the job
-    ui_url: str | None = None  # local address of the official UI, when it runs as a service
+    viewer: str = ""  # name in settings.viewers, when the official UI runs as a service
 
     @abstractmethod
     def health(self) -> Health: ...

@@ -11,6 +11,12 @@ from .config import ROOT, settings
 
 logging.basicConfig(level="INFO", format="%(asctime)s %(levelname)s %(name)s %(message)s")
 what = sys.argv[1] if len(sys.argv) > 1 else ""
+if needs := {"guard": "nemo", "inspect-ui": "inspect", "phoenix": "phoenix"}.get(what):
+    from .connectors.base import venv_python
+    if not venv_python(needs).is_file():
+        logging.warning("%s is not installed. Run scripts/install_tools.sh %s, then start this service again", needs, needs)
+        time.sleep(3600)  # so that it is not restarted again and again
+        sys.exit(1)
 if what == "api":
     import uvicorn
     uvicorn.run("pg.api:app", host=settings.host, port=settings.port, server_header=False)
@@ -24,7 +30,7 @@ elif what == "promptfoo-ui":
     from .worker import tool_env
     env = tool_env() | {
         "PROMPTFOO_CONFIG_DIR": str(settings.tools_dir / "promptfoo-home"), "PROMPTFOO_DISABLE_TELEMETRY": "1",
-        "PROMPTFOO_DISABLE_UPDATE": "1", "PROMPTFOO_DISABLE_REMOTE_GENERATION": "true", "PROMPTFOO_DISABLE_SHARING": "1"}
+        "PROMPTFOO_DISABLE_UPDATE": "1", "PROMPTFOO_DISABLE_REMOTE_GENERATION": "true", "PROMPTFOO_DISABLE_SHARING": "1", "PG_SERVICE_HOST": settings.service_host}
     sys.exit(subprocess.call([shutil.which("node"), "--require", str(ROOT / "tools/promptfoo/local_only.cjs"),
                               str(ENTRY / "dist/src/entrypoint.js"), "view", "--no", "--port", "15500"], env=env))
 elif what == "gateway":
@@ -55,7 +61,7 @@ elif what == "inspect-ui":
     home = str(settings.tools_dir / "inspect-home")
     os.makedirs(home, exist_ok=True)
     env = tool_env() | {k: home for k in ("USERPROFILE", "HOME", "LOCALAPPDATA", "APPDATA")} | {"PYTHONUTF8": "1"}
-    sys.exit(subprocess.call([str(venv_python("inspect")), "-m", "inspect_ai", "view", "start", "--host", "127.0.0.1", "--port", "15575",
+    sys.exit(subprocess.call([str(venv_python("inspect")), "-m", "inspect_ai", "view", "start", "--host", settings.service_host, "--port", "15575",
                               "--log-dir", str(log_folder())], env=env))
 elif what == "phoenix":
     # Trace viewer. Only this machine can reach it. Its assistant, web access and outside resources are off.
@@ -64,7 +70,7 @@ elif what == "phoenix":
     home = settings.tools_dir / "phoenix-home"
     home.mkdir(parents=True, exist_ok=True)
     env = tool_env() | {k: str(home) for k in ("USERPROFILE", "HOME", "PHOENIX_WORKING_DIR")} | {
-        "PHOENIX_HOST": "127.0.0.1", "PHOENIX_PORT": "15606", "PHOENIX_GRPC_PORT": "15607", "PHOENIX_TELEMETRY_ENABLED": "false",
+        "PHOENIX_HOST": settings.service_host, "PHOENIX_PORT": "15606", "PHOENIX_GRPC_PORT": "15607", "PHOENIX_TELEMETRY_ENABLED": "false",
         "PHOENIX_ALLOW_EXTERNAL_RESOURCES": "false", "PHOENIX_DISABLE_MODEL_COST_AUTO_UPDATE": "true", "PHOENIX_DISABLE_AGENT_ASSISTANT": "true",
         "PHOENIX_ENABLE_MCP_SERVER": "false", "PHOENIX_AGENTS_DISABLE_WEB_ACCESS": "true", "PHOENIX_AGENTS_DISABLE_BASH": "true",
         "PHOENIX_AGENTS_DISABLE_GITHUB": "true", "PHOENIX_CSRF_TRUSTED_ORIGINS": "http://127.0.0.1:15606", "PYTHONUTF8": "1"}

@@ -15,7 +15,7 @@ case "$(uname -s)-$(uname -m)" in
   Linux-x86_64) OS=linux ;;
   *) echo "Only 64-bit x86 Windows and Linux are supported" >&2; exit 1 ;;
 esac
-mkdir -p "$TOOLS"
+mkdir -p "$TOOLS" "${TMPDIR:-/tmp}"
 [ $OS = windows ] && export DOCKER_HOST=${DOCKER_HOST:-npipe:////./pipe/docker_engine}  # see D2
 
 fetch() { # url sha256 file
@@ -34,8 +34,9 @@ binary() { # name url sha256
 python_env() { # name
   [ -d "$TOOLS/$1" ] || "$PY" -m venv "$TOOLS/$1"
   local py=$TOOLS/$1/bin/python; [ $OS = windows ] && py=$TOOLS/$1/Scripts/python.exe
-  "$py" -m pip install -q --disable-pip-version-check --no-deps -r "tools/requirements/$1.txt"
-  "$py" -m pip check >/dev/null || echo "note: pip reports a version conflict in $1" >&2
+  local more=(); [ $OS = linux ] && [ -f "tools/requirements/$1.linux" ] && more=(-r "tools/requirements/$1.linux")
+  "$py" -m pip install -q --disable-pip-version-check --require-hashes --no-deps -r "tools/requirements/$1.txt" ${more[@]+"${more[@]}"}
+  "$py" -m pip check || echo "note: pip reports a conflict in $1, see the lines above" >&2
 }
 
 install_garak() { python_env garak; }

@@ -258,4 +258,4 @@ async def call(source: str, run_id: int, path: str, request: Request):
 def serve() -> None:
     import uvicorn
     port = httpx.URL(settings.gateway_url).port
-    uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning", access_log=False)
+    uvicorn.run(app, host=settings.service_host, port=port, log_level="warning", access_log=False)

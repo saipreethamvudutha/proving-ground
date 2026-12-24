@@ -75,8 +75,8 @@ Check this again on each Promptfoo update.
 ## D10 Every tool process lives in a container that dies with the run
 Killing a process tree misses children whose parent has already exited. On
 Windows we use a Job Object with kill-on-close, which also covers a killed
-worker. On Linux the worker adopts orphans and kills them. The Linux path has
-not been run yet.
+worker. On Linux a small guard process adopts orphans and kills them, also when
+the worker itself is killed. Both paths are covered by the same tests.
 
 ## D11 An untested attack is not a pass
 garak marks an attempt as finished even when the target gave no answer. Those

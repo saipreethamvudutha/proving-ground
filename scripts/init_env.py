@@ -1,6 +1,23 @@
-"""Add missing settings to .env. Existing values are never changed."""
+"""Add missing settings to .env. Existing values are never changed.
+
+With --server it fills the empty random values of deploy/server/server.env instead, and creates that file when needed."""
+import os
+import re
 import secrets
+import sys
 from pathlib import Path
+
+if sys.argv[1:] == ["--server"]:
+    folder = Path(__file__).resolve().parents[1] / "deploy/server"
+    file, made = folder / "server.env", []
+    text = (file if file.exists() else folder / "server.env.example").read_text("utf-8")
+    for name in ("PG_DB_PASSWORD", "PG_BACKUP_PASSPHRASE"):
+        text, n = re.subn(rf"^{name}=$", lambda _: f"{name}={secrets.token_urlsafe(32)}", text, flags=re.M)
+        made += [name] * n
+    with os.fdopen(os.open(file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8", newline="\n") as f:
+        f.write(text)
+    print("filled in:", ", ".join(made) or "nothing")
+    sys.exit()
 
 path = Path(__file__).resolve().parents[1] / ".env"
 have = dict(line.split("=", 1) for line in path.read_text().splitlines() if "=" in line) if path.exists() else {}

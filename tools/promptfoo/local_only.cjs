@@ -1,14 +1,15 @@
-// Keep Promptfoo's viewer local and read-only: it listens on 127.0.0.1, answers
+// Keep Promptfoo's viewer local and read-only: it listens on 127.0.0.1 (or on a closed container network), answers
 // only its own address, never allows other origins, and accepts no writes.
 const http = require("node:http");
 const net = require("node:net");
+const bind = process.env.PG_SERVICE_HOST || "127.0.0.1";
 const listen = net.Server.prototype.listen;
 net.Server.prototype.listen = function (...args) {
   if (typeof args[0] === "number" || /^\d+$/.test(String(args[0]))) {
     const callback = args.find((a) => typeof a === "function");
-    return listen.call(this, { port: Number(args[0]), host: "127.0.0.1" }, callback);
+    return listen.call(this, { port: Number(args[0]), host: bind }, callback);
   }
-  if (args[0] && typeof args[0] === "object" && "port" in args[0]) args[0] = { ...args[0], host: "127.0.0.1" };
+  if (args[0] && typeof args[0] === "object" && "port" in args[0]) args[0] = { ...args[0], host: bind };
   return listen.apply(this, args);
 };
 const hosts = new Set(["127.0.0.1:15500", "localhost:15500"]);

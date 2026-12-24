@@ -1,0 +1,4 @@
+https://{$PG_DOMAIN}:{$PG_KEYCLOAK_PORT} {
+	tls internal
+	reverse_proxy keycloak:8080
+}

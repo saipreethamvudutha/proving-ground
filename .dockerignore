@@ -1,0 +1,18 @@
+# Everything is left out unless it is named here, so secrets and evidence can not end up in the image.
+*
+!LICENSE
+!server
+!web
+!evals
+!samples
+!scripts
+!targets/guard
+!targets/agent
+!tools
+!docs
+**/node_modules
+**/__pycache__
+**/.pytest_cache
+web/dist
+web/test-results
+**/.env*

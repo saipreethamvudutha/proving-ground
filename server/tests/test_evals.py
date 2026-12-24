@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -220,6 +221,7 @@ def test_source_lines_are_removed_from_reports(tmp_path):
     assert "hunter2" not in p.read_text() and '"StartLine": 1' in p.read_text()
 
 
+@pytest.mark.skipif(not (Path(__file__).parents[2] / "answer-key").is_dir(), reason="the answer key is never part of the server image")
 def test_answer_key_points_at_real_planted_lines():
     key = json.loads((scanners.ROOT / "answer-key/shop.json").read_text("utf-8"))
     files = {p: (scanners.ROOT / "samples/shop" / p).read_text().splitlines() for p in ("app/orders.py", "app/config.py", "app/deploy_key.pem")}

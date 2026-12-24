@@ -1,0 +1,37 @@
+# Only for trying the server setup on your own machine: a practice sign-on server behind the same entry, and access to the
+# practice agents. Never use it on a real server.
+services:
+  entry:
+    environment: { PG_KEYCLOAK_PORT: "${PG_KEYCLOAK_PORT:-8451}" }
+    volumes: ["./practice.caddy:/etc/caddy/extra/practice.caddy:ro"]
+    ports: ["127.0.0.1:${PG_KEYCLOAK_PORT:-8451}:${PG_KEYCLOAK_PORT:-8451}"]
+    networks: { front: {}, viewers: {}, app: { aliases: ["${PG_DOMAIN}"] } }
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.4@sha256:d6fa62cdbf02f731d58ecc23d26dc90d3696a7bd839d6452189ad19b454bb165
+    command: ["start-dev", "--import-realm", "--proxy-headers=xforwarded", "--hostname=https://${PG_DOMAIN}:${PG_KEYCLOAK_PORT:-8451}"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${PG_KEYCLOAK_ADMIN_PASSWORD}
+      PG_OIDC_CLIENT_SECRET: ${PG_OIDC_CLIENT_SECRET}
+      PG_PRACTICE_PASSWORD: ${PG_PRACTICE_PASSWORD}
+      JAVA_OPTS_KC_HEAP: "-Xms128m -Xmx512m"
+    volumes: ["${PG_PRACTICE_REALM:-../keycloak/realm.json}:/opt/keycloak/data/import/realm.json:ro"]
+    networks: [app]
+    mem_limit: 1g
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+  api:
+    # The entry server signs its own certificate here, so the API has to know it.
+    environment: { SSL_CERT_FILE: /trust/root.crt }
+    volumes: ["trust:/trust:ro"]
+  trust:
+    image: docker.io/library/caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    command: ["sh", "-c", "until cp /entry/caddy/pki/authorities/local/root.crt /trust/root.crt 2>/dev/null; do sleep 1; done; chmod 755 /trust; chmod 644 /trust/root.crt; sleep infinity"]
+    init: true
+    network_mode: none
+    volumes: ["entry:/entry:ro", "trust:/trust"]
+  worker:
+    networks: { data: {}, app: {}, viewers: {}, out: {}, practice: {} }
+volumes: { trust: {} }
+networks:
+  practice: { external: true, name: pg-targets_isolated }

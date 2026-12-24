@@ -214,5 +214,17 @@
   "place": "semgrep.txt wcmatch",
   "reason": "Semgrep 1.190.0 requires version 8. It can only slow a scan down, and every scan has a time limit.",
   "until": "2027-03-24"
+ },
+ {
+  "rule": "arbitrary-sleep",
+  "place": "scripts/ci.py",
+  "reason": "Waits between questions to the server.",
+  "until": "2027-03-24"
+ },
+ {
+  "rule": "dynamic-urllib-use-detected",
+  "place": "scripts/ci.py",
+  "reason": "The address is a setting of the pipeline, and only https or this machine is accepted.",
+  "until": "2027-03-24"
  }
 ]

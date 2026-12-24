@@ -632,8 +632,10 @@ def live(monkeypatch):
     """The API behind a real web server, because a test client hides what happens after the answer."""
     import uvicorn
     server = uvicorn.Server(uvicorn.Config(api.app, host="127.0.0.1", port=0, log_level="error"))
-    threading.Thread(target=server.run, daemon=True).start()
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
     while not server.started:
+        assert thread.is_alive(), "the API refused to start"
         time.sleep(0.02)
     yield f"http://127.0.0.1:{server.servers[0].sockets[0].getsockname()[1]}"
     server.should_exit = True

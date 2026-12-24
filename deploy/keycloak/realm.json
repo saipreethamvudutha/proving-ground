@@ -37,12 +37,13 @@
       "serviceAccountsEnabled": false,
       "redirectUris": [
         "http://127.0.0.1:8100/auth/callback",
-        "http://127.0.0.1:8111/auth/callback"
+        "http://127.0.0.1:8111/auth/callback",
+        "https://pg.localhost:9443/auth/callback"
       ],
       "webOrigins": [],
       "attributes": {
         "pkce.code.challenge.method": "S256",
-        "post.logout.redirect.uris": "http://127.0.0.1:8100/##http://127.0.0.1:8111/"
+        "post.logout.redirect.uris": "http://127.0.0.1:8100/##http://127.0.0.1:8111/##https://pg.localhost:9443/"
       },
       "protocolMappers": [
         {

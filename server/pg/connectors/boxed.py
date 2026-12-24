@@ -1,6 +1,6 @@
 """ZAP, Nuclei and OSV-Scanner. They run in throwaway containers.
 
-ZAP and Nuclei sit on the practice network, which has no way out, so a wrong address or a redirect cannot reach anything else.
+ZAP and Nuclei sit on the network named in PG_WEB_TARGETS, which should have no way out, so a wrong address or a redirect cannot reach anything else.
 OSV-Scanner has no network at all.
 """
 import json
@@ -16,20 +16,17 @@ from ..config import ROOT, settings
 from .base import Case, Command, Connector, Health, Outcome
 from .scanners import LEVEL, list_files, source_folder, vuln_title
 
-NETWORK = "pg-targets_isolated"
-# Where an approved web target is found inside the practice network. Any other address is refused.
-INSIDE = {"http://127.0.0.1:8104": "http://juice-shop:3000"}
-
 
 def scope() -> str:
     """Keeps the containers of two databases apart."""
     return re.sub(r"[^a-z0-9]", "", urlsplit(settings.database_url).path.lower())
 
 
-def inside(target) -> str:
-    if target.base_url not in INSIDE:
-        raise ValueError(f"{target.base_url} is not a web target on the practice network")
-    return INSIDE[target.base_url]
+def scan_place(target) -> tuple[str, str]:
+    """Network and inside address of an approved web target. Any other address is refused."""
+    if target.base_url not in settings.web_targets:
+        raise ValueError(f"{target.base_url} has no scan network. Add it to PG_WEB_TARGETS, see docs/DEPLOY.md")
+    return settings.web_targets[target.base_url]
 
 
 class Boxed(Connector):
@@ -80,7 +77,7 @@ class Zap(Boxed):
         return max(1, min(int(run.params.get("minutes", 10)), 12))
 
     def command(self, run, target, workdir):
-        base = inside(target)
+        net, base = scan_place(target)
         minutes = self.minutes(run)
         seeds = [("GET", f"{base}/rest/products/search?q=apple")]
         for place in run.params.get("places") or []:  # a retest visits every address where the problem was
@@ -104,7 +101,7 @@ class Zap(Boxed):
                        for t, f in (("traditional-json", "zap.json"), ("traditional-html", "zap.html"))]]}
         (workdir / "plan.yaml").write_text(json.dumps(plan, indent=1), "utf-8")  # JSON is valid YAML
         return self.boxed_command(run, workdir, ["-Xmx900m", "-cmd", "-silent", "-autorun", "/tmp/plan.yaml"], [["plan.yaml", "/tmp/plan.yaml"]],
-                                  [["/home/zap/zap.json", "zap.json"], ["/home/zap/zap.html", "zap.html"]], NETWORK, ok_codes=(0, 1, 2))
+                                  [["/home/zap/zap.json", "zap.json"], ["/home/zap/zap.html", "zap.html"]], net, ok_codes=(0, 1, 2))
 
     def files(self, workdir):
         return [workdir / "zap.json", workdir / "zap.html", workdir / "plan.yaml"]
@@ -159,13 +156,14 @@ class Nuclei(Boxed):
         return super().health()
 
     def command(self, run, target, workdir):
-        args = ["-u", inside(target), "-t", "/tpl", "-jsonl-export", "/tmp/out.jsonl", "-no-interactsh", "-disable-update-check", "-no-httpx", "-no-color", "-stats", "-stats-interval", "10",
+        net, base = scan_place(target)
+        args = ["-u", base, "-t", "/tpl", "-jsonl-export", "/tmp/out.jsonl", "-no-interactsh", "-disable-update-check", "-no-httpx", "-no-color", "-stats", "-stats-interval", "10",
                 "-concurrency", "8", "-rate-limit", str(max(1, min(target.max_requests_per_second, 150))), "-timeout", "15", "-retries", "1", "-no-mhe", "-exclude-tags", "dos,fuzz,intrusive", "-omit-raw"]
         if rule := run.params.get("rule"):
             if not re.fullmatch(r"[\w.-]{1,150}", rule):
                 raise ValueError("unknown template name")
             args += ["-template-id", rule]
-        return self.boxed_command(run, workdir, args, [[str(settings.tools_dir / "nuclei-templates/http"), "/tpl"]], [["/tmp/out.jsonl", "nuclei.jsonl"]], NETWORK)
+        return self.boxed_command(run, workdir, args, [[str(settings.tools_dir / "nuclei-templates/http"), "/tpl"]], [["/tmp/out.jsonl", "nuclei.jsonl"]], net)
 
     def files(self, workdir):
         return [workdir / "nuclei.jsonl"]

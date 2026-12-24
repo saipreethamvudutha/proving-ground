@@ -235,3 +235,36 @@ for (const colorScheme of ["light", "dark"] as const) for (const width of [1440,
     await context.close();
   });
 }
+
+test("a whole working day without a mouse", async ({ page }) => {
+  test.setTimeout(120_000);
+  const at = () => page.evaluate(() => { const e = document.activeElement as HTMLElement; return (e.getAttribute("aria-label") || (e as HTMLInputElement).labels?.[0]?.textContent || e.textContent || "").trim(); });
+  const tab = async (name: RegExp, most = 90) => {
+    for (let n = 0; n < most; n++) { await page.keyboard.press("Tab"); if (name.test(await at())) return; }
+    throw new Error(`${name} can not be reached with the Tab key`);
+  };
+  await page.goto("/"); await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  // Every stop on the way shows where the focus is.
+  for (let n = 0; n < 40; n++) {
+    await page.keyboard.press("Tab");
+    const seen = await page.evaluate(() => { const e = document.activeElement!; const c = getComputedStyle(e), b = e.getBoundingClientRect(); return e === document.body || ((c.outlineStyle !== "none" && parseFloat(c.outlineWidth) > 0 || c.boxShadow !== "none") && b.width > 0 && b.height > 0) || e.outerHTML.slice(0, 200); });
+    expect(seen).toBe(true);
+  }
+  await page.goto("/#/tool/gitleaks"); await page.reload(); await expect(page.getByRole("button", { name: "Start run" })).toBeVisible();
+  await page.keyboard.press("Tab"); expect(await at()).toBe("Skip to content"); await page.keyboard.press("Enter");
+  await tab(/^Start run$/); await page.keyboard.press("Enter");
+  const id = (await page.getByText(/Run \d+ is queued/).innerText()).match(/\d+/)![0];
+  await expect(page.getByRole("link", { name: `Run ${id}` }).first()).toBeVisible();
+  await tab(new RegExp(`Run ${id}`)); await page.keyboard.press("Enter");
+  await expect(page.getByRole("button", { name: "Reject" })).toBeVisible({ timeout: 90_000 });
+  await tab(/^Reject$/); await page.keyboard.press("Enter");
+  await expect(page.getByRole("dialog")).toBeVisible();
+  for (let n = 0; n < 8; n++) { await page.keyboard.press("Tab"); expect(await page.evaluate(() => document.activeElement === document.body || !!document.activeElement!.closest("dialog"))).toBe(true); }
+  await page.keyboard.press("Escape"); await expect(page.getByRole("dialog")).toHaveCount(0);
+  expect(await at()).toBe("Reject"); // the focus returns to where it was
+  await page.keyboard.press("Shift+Tab"); await page.keyboard.press("Enter");
+  await expect(page.getByText(/Accepted by/)).toBeVisible();
+  await page.goto("/#/findings"); await expect(page.getByRole("heading", { level: 1 })).toHaveText(/Findings/);
+  await tab(/Agent|secret|key|Hardcoded/i, 60); await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/finding\/\d+/);
+});

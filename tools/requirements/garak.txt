@@ -300,13 +300,13 @@ pyparsing==3.3.4 \
     --hash=sha256:908d480b884e4c8418067f47abf4c4a90ac920b2b4e9436d6ca18080337b2dac
 pyperclip==1.11.0 \
     --hash=sha256:299403e9ff44581cb9ba2ffeed69c7aa96a008622ad0c46cb575ca75b5b84273
-pyreadline3==3.6.1 \
+pyreadline3==3.6.1 ; sys_platform == "win32" \
     --hash=sha256:8645c2a14ea57a933c741fd26f0d8cc08bb5dc69b48c08b07b0d62fd66757375
 python-dateutil==4.0.0 \
     --hash=sha256:a5e246f79eb80475e691bf93862cead98decd8a498cf53ba0516fcdc0f50dc1c
 python-dotenv==1.2.4 \
     --hash=sha256:42269a8a5b3fd54ffa6f3d84b18abed50064717576b4ecf03dc4a55d8aa04fdc
-python-magic-bin==0.4.14 \
+python-magic-bin==0.4.14 ; sys_platform == "win32" \
     --hash=sha256:90be6206ad31071a36065a2fc169c5afb5e0355cbe6030e87641c6c62edc2b69
 python-ulid==4.2.0 \
     --hash=sha256:3411984a53c5f80d75784153b9ea0f116bd2b719423104ca9e948d08c3abcaaf
@@ -369,7 +369,7 @@ tomli==2.5.0 \
     --hash=sha256:32a7b79ac57a2e83670ce329ccf675798bc5a2094783a63676866b70503f2e2b \
     --hash=sha256:6cf74416bdc94ae458b14e37286c1073081850ac8459a00d0c5efef5d44294c6 \
     --hash=sha256:bd05de8c1698f8413dd7d869492693a0bf2211543b787ac78cd5e7536af1a6d7
-torch==2.16.0 \
+torch==2.16.0 ; sys_platform == "win32" \
     --hash=sha256:72066914976cd55cb3a56e4f82674f01683fcfb1e53d3403565ee5720b93d893 \
     --hash=sha256:a65d916fa7979bbd29200201754b53eeda68d6028b3ba93cff1efb6aea5ac56d
 tqdm==4.70.2 \

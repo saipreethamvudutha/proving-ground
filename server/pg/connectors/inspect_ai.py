@@ -22,7 +22,7 @@ class Inspect(Connector):
     title = "Inspect AI"
     category = "eval"
     official_ui = "Inspect View, a local web viewer"
-    ui_url = "http://127.0.0.1:15575"
+    viewer = "inspect"
 
     def health(self) -> Health:
         v = dist_version("inspect", "inspect-ai")

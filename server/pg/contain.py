@@ -1,12 +1,14 @@
 """Keep every process a tool starts in one container that always dies with the run.
 
 Windows: a Job Object that kills its members when the last handle closes, so it
-also works when the worker itself is killed. Linux: the worker adopts orphans
-(child subreaper); the worker's own container covers the worker being killed.
+also works when the worker itself is killed. Linux: a small guard process, which is
+this file, starts the tool, adopts its orphans and ends all of them when the worker dies.
 """
 import ctypes
 import os
+import signal
 import subprocess
+import sys
 
 import psutil
 
@@ -56,7 +58,7 @@ class Contained:
             ntdll.NtResumeProcess(int(self.proc._handle))
         else:
             ctypes.CDLL(None).prctl(36, 1, 0, 0, 0)  # PR_SET_CHILD_SUBREAPER
-            self.proc = subprocess.Popen(argv, start_new_session=True, **popen)
+            self.proc = subprocess.Popen([sys.executable, "-I", __file__, str(os.getpid()), *argv], start_new_session=True, **popen)
 
     def pids(self) -> list[int]:
         if WINDOWS:
@@ -96,3 +98,35 @@ class Contained:
                         pass
                 psutil.wait_procs([p for p in psutil.Process().children(recursive=True)], timeout=0.5)
         self.proc.wait(timeout=10)
+
+
+def guard(worker: int, argv: list[str]) -> int:
+    """Linux only. Runs as its own process between the worker and the tool."""
+    def end(*_) -> None:
+        for _ in range(50):
+            left = psutil.Process().children(recursive=True)
+            if not left:
+                break
+            for p in left:
+                try:
+                    p.kill()
+                except psutil.Error:
+                    pass
+            psutil.wait_procs(left, timeout=0.2)
+        os._exit(143)
+    signal.signal(signal.SIGTERM, end)
+    libc = ctypes.CDLL(None)
+    libc.prctl(36, 1, 0, 0, 0)  # orphans of the tool come to this process
+    libc.prctl(1, signal.SIGTERM, 0, 0, 0)  # PR_SET_PDEATHSIG: tell this process when the worker dies
+    if os.getppid() != worker:  # it died before the line above
+        return 143
+    try:
+        code = subprocess.Popen(argv).wait()
+    except OSError as exc:
+        print(f"could not start the tool: {exc}", flush=True)
+        return 127
+    return code if code >= 0 else 128 - code
+
+
+if __name__ == "__main__":
+    sys.exit(guard(int(sys.argv[1]), sys.argv[2:]))

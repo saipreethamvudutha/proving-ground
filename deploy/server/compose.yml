@@ -1,0 +1,127 @@
+# The platform on a Linux server. Only the entry server is reachable from outside, and only over HTTPS.
+# Read docs/DEPLOY.md first. The settings are in deploy/server/server.env, see server.env.example.
+name: ${PG_PROJECT:-pg-server}
+x-app: &app
+  image: localhost/proving-ground:${PG_VERSION:-0.1.0}
+  build: { context: ../.., dockerfile: deploy/server/Dockerfile, target: app }
+  init: true
+  read_only: true
+  tmpfs: ["/tmp:size=2g,mode=1777", "/home/pg:size=256m,mode=1777"]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  pids_limit: 512
+  restart: unless-stopped
+  logging: { driver: json-file, options: { max-size: 10m, max-file: "5" } }
+x-env: &env
+  PG_DATABASE_URL: postgresql+psycopg://pg:${PG_DB_PASSWORD:?fill in server.env}@db:5432/pg
+  PG_PUBLIC_URL: https://${PG_DOMAIN:?fill in server.env}${PG_PORT_SUFFIX:-}
+  PG_OIDC_ISSUER: ${PG_OIDC_ISSUER:?sign-on is required on a server}
+  PG_OIDC_CLIENT_ID: ${PG_OIDC_CLIENT_ID:-proving-ground}
+  PG_OIDC_CLIENT_SECRET: ${PG_OIDC_CLIENT_SECRET:?fill in server.env}
+  PG_OIDC_ROLES_CLAIM: ${PG_OIDC_ROLES_CLAIM:-roles}
+  PG_MODEL: ${PG_MODEL:-}
+  PG_GATEWAY_URL: http://gateway:8195
+  PG_TRACE_URL: http://phoenix:15606
+  PG_TRACE_PUBLIC_URL: https://${PG_DOMAIN}:${PG_PHOENIX_PORT:-8449}
+  PG_VIEWERS: '{"promptfoo":["http://promptfoo-ui:15500","https://${PG_DOMAIN}:${PG_PROMPTFOO_PORT:-8445}"],"inspect":["http://inspect-ui:15575","https://${PG_DOMAIN}:${PG_INSPECT_PORT:-8447}"]}'
+x-viewer: &viewer
+  <<: *app
+  networks: [viewers]
+  volumes: ["tools:/data/tools"]
+  mem_limit: 1g
+services:
+  entry:
+    image: docker.io/library/caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    pids_limit: 128
+    restart: unless-stopped
+    environment:
+      PG_DOMAIN: ${PG_DOMAIN}
+      PG_TLS: ${PG_TLS:-public}
+      PG_HTTPS_PORT: ${PG_HTTPS_PORT:-443}
+      PG_PROMPTFOO_PORT: ${PG_PROMPTFOO_PORT:-8445}
+      PG_INSPECT_PORT: ${PG_INSPECT_PORT:-8447}
+      PG_PHOENIX_PORT: ${PG_PHOENIX_PORT:-8449}
+    # Listens on this machine only until PG_LISTEN is changed. Podman 5.8 did not forward neighbouring numbers here, so there are gaps.
+    ports:
+      - "${PG_LISTEN:-127.0.0.1}:${PG_HTTP_PORT:-80}:80"
+      - "${PG_LISTEN:-127.0.0.1}:${PG_HTTPS_PORT:-443}:${PG_HTTPS_PORT:-443}"
+      - "${PG_LISTEN:-127.0.0.1}:${PG_PROMPTFOO_PORT:-8445}:${PG_PROMPTFOO_PORT:-8445}"
+      - "${PG_LISTEN:-127.0.0.1}:${PG_INSPECT_PORT:-8447}:${PG_INSPECT_PORT:-8447}"
+      - "${PG_LISTEN:-127.0.0.1}:${PG_PHOENIX_PORT:-8449}:${PG_PHOENIX_PORT:-8449}"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ${PG_CERTS_DIR:-./certs}:/certs:ro
+      - entry:/data
+      - entry-config:/config
+    networks: [front, app, viewers]
+    depends_on: { api: { condition: service_healthy } }
+  db:
+    image: docker.io/library/postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
+    environment: { POSTGRES_USER: pg, POSTGRES_DB: pg, POSTGRES_PASSWORD: "${PG_DB_PASSWORD}" }
+    volumes: ["db:/var/lib/postgresql/data"]
+    networks: [data]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 1g
+    shm_size: 128m
+    restart: unless-stopped
+    healthcheck: { test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "pg"], interval: 3s, retries: 30 }
+  migrate:
+    <<: *app
+    restart: "no"
+    command: ["sh", "-c", "alembic upgrade head && python -m pg.setup"]
+    environment: *env
+    networks: [data]
+    depends_on: { db: { condition: service_healthy } }
+  api:
+    <<: *app
+    environment: { <<: *env, PG_HOST: 0.0.0.0 }
+    volumes: ["evidence:/data/evidence", "tools:/data/tools:ro", "files:/app/data:ro"]
+    networks: [data, app, viewers, out]
+    mem_limit: 1g
+    depends_on: { migrate: { condition: service_completed_successfully } }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8100/api/health', timeout=5)"]
+      interval: 5s
+      retries: 30
+  worker:
+    <<: *app
+    command: ["python", "-m", "pg", "worker"]
+    env_file: [{ path: "${PG_SERVER_ENV:-server.env}", required: true }]  # also holds the connections to Slack, email, Jira and GitHub
+    environment: *env
+    volumes: ["evidence:/data/evidence", "tools:/data/tools", "files:/app/data"]
+    networks: [data, app, viewers, out]
+    mem_limit: ${PG_WORKER_MEMORY:-6g}
+    depends_on: { migrate: { condition: service_completed_successfully } }
+  gateway:
+    <<: *app
+    command: ["python", "-m", "pg", "gateway"]
+    env_file: [{ path: "${PG_SERVER_ENV:-server.env}", required: true }]  # the limits for model calls
+    environment: { <<: *env, PG_SERVICE_HOST: 0.0.0.0, PG_MODEL_URL: "${PG_MODEL_URL:?fill in server.env}" }
+    networks: [data, app, out]
+    mem_limit: 512m
+    depends_on: { migrate: { condition: service_completed_successfully } }
+  promptfoo-ui: { <<: *viewer, command: ["python", "-m", "pg", "promptfoo-ui"], environment: { PG_DATABASE_URL: "postgresql+psycopg://none@127.0.0.1/none", PG_SERVICE_HOST: 0.0.0.0 } }
+  inspect-ui: { <<: *viewer, command: ["python", "-m", "pg", "inspect-ui"], environment: { PG_DATABASE_URL: "postgresql+psycopg://none@127.0.0.1/none", PG_SERVICE_HOST: 0.0.0.0 } }
+  phoenix: { <<: *viewer, command: ["python", "-m", "pg", "phoenix"], environment: { PG_DATABASE_URL: "postgresql+psycopg://none@127.0.0.1/none", PG_SERVICE_HOST: 0.0.0.0 } }
+  # Run this by hand to install or update the testing tools: docker compose ... run --rm tools semgrep trivy ...
+  tools:
+    <<: *app
+    profiles: [setup]
+    restart: "no"
+    working_dir: /app
+    entrypoint: ["bash", "scripts/install_tools.sh"]
+    environment: { PIP_NO_CACHE_DIR: "1", TMPDIR: /data/tools/tmp }  # large packages do not fit into memory
+    volumes: ["tools:/data/tools"]
+    networks: [out]
+networks:
+  front: {}
+  out: {}
+  app: { internal: true }
+  data: { internal: true }
+  viewers: { internal: true }
+volumes: { db: {}, evidence: {}, tools: {}, files: {}, entry: {}, entry-config: {} }

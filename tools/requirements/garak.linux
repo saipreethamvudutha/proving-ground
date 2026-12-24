@@ -1,0 +1,5 @@
+# Added on Linux only. PyTorch without CUDA from its own index, because the version on PyPI also needs many GB of NVIDIA files.
+https://download.pytorch.org/whl/cpu/torch-2.16.0%2Bcpu-cp312-cp312-manylinux_2_28_x86_64.whl \
+    --hash=sha256:3fbb45061f100b1ecc181ae0f4cae84f485569b51b59d069dff1127e2afb199e
+python-magic==0.4.27 \
+    --hash=sha256:c212960ad306f700aa0d01e5d7a325d20548ff97eb9920dcd29513174f0294d3

@@ -10,7 +10,7 @@ services:
     volumes: ["db:/var/lib/postgresql/data"]
     mem_limit: 512m
     healthcheck:
-      test: ["CMD", "pg_isready", "-U", "pg"]
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "pg"]
       interval: 2s
       retries: 30
 volumes:

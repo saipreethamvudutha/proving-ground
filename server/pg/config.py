@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -58,12 +59,21 @@ class Settings(BaseSettings):
     model_spend_per_day: float = 5
     project_spend_per_day: float = 5
     trace_url: str = "http://127.0.0.1:15606"  # empty switches tracing off
+    service_host: str = "127.0.0.1"  # where the gateway and the viewers listen. They have no sign-in, so another value is only for a closed container network
+    # Official viewers: the address the server uses and the address people open.
+    viewers: dict[str, tuple[str, str]] = {"promptfoo": ("http://127.0.0.1:15500", "http://127.0.0.1:15500"), "inspect": ("http://127.0.0.1:15575", "http://127.0.0.1:15575")}
+    trace_public_url: str = "http://127.0.0.1:15606"
+    # Web targets that ZAP and Nuclei may reach: address -> container network and the address inside that network.
+    # Give the network no way out except to the target, so that a redirect can not lead the scanner elsewhere.
+    web_targets: dict[str, tuple[str, str]] = {"http://127.0.0.1:8104": ("pg-targets_isolated", "http://juice-shop:3000")}
     trace_salt: str = "main"  # keeps trace ids of two databases apart
 
 
 def read_env() -> dict[str, str]:
-    lines = (ROOT / ".env").read_text("utf-8").splitlines()
-    return dict(line.split("=", 1) for line in lines if "=" in line)
+    """The settings file, if there is one. The environment wins, as it does for `settings`."""
+    file = ROOT / ".env"
+    lines = file.read_text("utf-8").splitlines() if file.is_file() else []
+    return dict(line.split("=", 1) for line in lines if "=" in line) | {k: v for k, v in os.environ.items() if k.startswith("PG_")}
 
 
 settings = Settings()

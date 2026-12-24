@@ -110,9 +110,17 @@ def targets(s: DbSession = Db):
 
 @app.get("/api/tools")
 def tools():
-    return [{"name": c.name, "title": c.title, "category": c.category, "official_ui": c.official_ui,
-             "ui_url": c.ui_url, "target_kind": c.target_kind, "ui_running": bool(c.ui_url) and reachable(c.ui_url), **vars(c.health())}
-            for c in CONNECTORS.values()]
+    out = []
+    for c in CONNECTORS.values():
+        inside, public = settings.viewers.get(c.viewer, ("", None))
+        out.append({"name": c.name, "title": c.title, "category": c.category, "official_ui": c.official_ui, "ui_url": public,
+                    "target_kind": c.target_kind, "ui_running": bool(inside) and reachable(inside), **vars(c.health())})
+    return out
+
+
+@app.get("/api/viewer-access", status_code=204, dependencies=[need("admin")])
+def viewer_access():
+    """Asked by the entry server before it opens an official viewer. Those viewers show the runs of every project, so only administrators may."""
 
 
 @app.get("/api/overview")
@@ -170,7 +178,7 @@ def run_detail(run_id: Id, me: Me, s: DbSession = Db):
     counted, why = gate.counts_as_evidence(run)
     return run_json(run, s.get(Target, run.target_id)) | {"counts_as_evidence": counted, "why": why, "mine": me.user_id is not None and run.requested_by_id == me.user_id,
         "results": [{k: getattr(r, k) for k in ("id", "case_id", "passed", "detail", "evidence_id")} | {"traces": [
-            f"{settings.trace_url}/redirects/traces/{tracing.trace_id(r.id, n)}" for n in range(len(tracing.answers(r.detail)))] if settings.trace_url else []}
+            f"{settings.trace_public_url}/redirects/traces/{tracing.trace_id(r.id, n)}" for n in range(len(tracing.answers(r.detail)))] if settings.trace_url else []}
             for r in results],
         "evidence": [{"id": e.id, "name": e.name, "sha256": e.sha256, "size": e.size, "intact": evidence.verify(e)}
                      for e in files]}

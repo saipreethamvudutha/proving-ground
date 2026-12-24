@@ -1,0 +1,193 @@
+"""Starts the server setup on this machine behind its HTTPS entry, with the practice sign-on server, and tests it like a visitor.
+
+    python scripts/check_server.py [--keep] [--tools "gitleaks trivy"]
+
+It uses its own project name (pg-servertest) and removes only that. Build the image first:
+    docker build -f deploy/server/Dockerfile --target app -t localhost/proving-ground:0.1.0 .
+"""
+import argparse
+import html
+import os
+import re
+import secrets
+import shutil
+import socket
+import ssl
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+import httpx
+
+ROOT, NAME, DOMAIN, PORT = Path(__file__).resolve().parents[1], "pg-servertest", "pg.localhost", 9443
+APP, H = f"https://{DOMAIN}:{PORT}", {"X-PG-Request": "1"}
+VIEWERS = {"Promptfoo viewer": 8445, "Inspect viewer": 8447, "Phoenix": 8449}
+failed: list[str] = []
+real = socket.getaddrinfo
+socket.getaddrinfo = lambda host, *a, **k: real("127.0.0.1" if host == DOMAIN else host, *a, **k)  # browsers do the same for .localhost
+
+
+def check(what: str, ok: bool, seen="") -> None:
+    print("ok  " if ok else "FAIL", what, "" if ok else f"(saw {str(seen)[:300]})", flush=True)
+    if not ok:
+        failed.append(what)
+
+
+def compose(*args: str, **kw) -> subprocess.CompletedProcess:
+    files = [x for f in ("compose.yml", "practice.yml") for x in ("-f", str(ROOT / "deploy/server" / f))]
+    return subprocess.run([shutil.which("docker"), "compose", "--env-file", str(SETTINGS), "-p", NAME, *files, *args], env=ENV, text=True, encoding="utf-8", errors="replace", **kw)
+
+
+def sign_in(name: str) -> httpx.Client:
+    c = httpx.Client(follow_redirects=True, timeout=60, verify=TRUST)
+    page = c.get(f"{APP}/auth/login")
+    form = re.search(r'<form[^>]+action="([^"]+)"', page.text)
+    if not form:
+        raise SystemExit(f"no sign-in form ({page.status_code} {page.url}): {page.text[:300]}")
+    c.post(html.unescape(form[1]), data={"username": name, "password": PASSWORD})
+    return c
+
+
+def wait_run(c: httpx.Client, run: int, seconds: int) -> dict:
+    for _ in range(seconds):
+        r = c.get(f"{APP}/api/runs/{run}").json()
+        if r["status"] not in ("queued", "running"):
+            return r
+        time.sleep(1)
+    return r
+
+
+def main(a) -> int:
+    global TRUST
+    compose("down", "-v", capture_output=True)  # an earlier test that was kept
+    up = compose("up", "-d", "--no-build", "--wait", "--wait-timeout", "240", capture_output=True)
+    if up.returncode:
+        print(up.stderr[-2500:])
+        compose("logs", "--tail", "15")
+        return 1
+    ca = Path(FOLDER) / "root.crt"
+    compose("cp", "entry:/data/caddy/pki/authorities/local/root.crt", str(ca), check=True, capture_output=True)
+    TRUST = ssl.create_default_context(cafile=str(ca))
+    out = httpx.Client(timeout=30, verify=TRUST)
+    r = out.get(f"{APP}/")
+    check("the page opens over HTTPS with a valid certificate", r.status_code == 200 and "strict-transport-security" in r.headers, r.status_code)
+    r = httpx.get("http://127.0.0.1:8480/", headers={"Host": DOMAIN})
+    check("plain http is sent on to https", r.status_code in (301, 308) and r.headers["location"].startswith("https://"), r.status_code)
+    check("nothing is shown before signing in", out.get(f"{APP}/api/runs").status_code == 401 and out.get(f"{APP}/docs").status_code == 401)
+    for name, port in VIEWERS.items():
+        check(f"{name} asks for a sign-in", (s := out.get(f"https://{DOMAIN}:{port}/").status_code) == 401, s)
+    ports = subprocess.run([shutil.which("docker"), "ps", "--filter", f"label=com.docker.compose.project={NAME}", "--format", "{{.Names}} {{.Ports}}"], env=ENV, capture_output=True, text=True).stdout
+    open_ = [line for line in ports.splitlines() if "->" in line]
+    check("only the entry server has open ports, and only on this machine", len(open_) == 1 and "entry" in open_[0] and "0.0.0.0" not in open_[0], ports)
+    for _ in range(90):  # Keycloak needs about half a minute
+        if out.get(f"{APP}/auth/login").status_code != 503:
+            break
+        time.sleep(1)
+    admin, tester = sign_in("admin"), sign_in("tester")
+    me = admin.get(f"{APP}/api/me").json()
+    check("an administrator signs in and finds the first project", me.get("role") == "admin" and [p["name"] for p in me["projects"]] == ["First project"], me)
+    cookies = [x for x in admin.cookies.jar if x.domain.startswith(DOMAIN) and "pg" in x.name.lower()]
+    check("the sign-in cookie is only sent over https and hidden from scripts", bool(cookies) and all(x.secure and x.has_nonstandard_attr("HttpOnly") for x in cookies), cookies)
+    for name, port in VIEWERS.items():
+        r = tester.get(f"https://{DOMAIN}:{port}/")
+        check(f"{name} is closed to a tester", r.status_code == 403, r.status_code)
+        r = admin.get(f"https://{DOMAIN}:{port}/", headers={"Sec-Fetch-Site": "same-site", "Sec-Fetch-Mode": "cors"})
+        check(f"{name} can not be read by a neighbouring site", r.status_code == 403, r.status_code)
+    project = me["projects"][0]["id"]
+    if a.tools:
+        t = time.monotonic()
+        r = compose("run", "--rm", "tools", *a.tools.split(), capture_output=True, timeout=3000)
+        check(f"the tools install on Linux ({time.monotonic() - t:.0f} s): {a.tools}", r.returncode == 0, r.stdout[-600:] + r.stderr[-1500:])
+        compose("restart", "api", "worker", "inspect-ui", "phoenix", capture_output=True)
+        for _ in range(60):
+            if out.get(f"{APP}/api/health").status_code == 200:
+                break
+            time.sleep(1)
+    tools = {t["name"]: t for t in admin.get(f"{APP}/api/tools", timeout=120).json()}
+    print("     installed:", ", ".join(k for k, t in tools.items() if t["installed"]))
+    for name, port in VIEWERS.items():
+        r = admin.get(f"https://{DOMAIN}:{port}/")
+        if name != "Promptfoo viewer" and not any(x in a.tools for x in (name.split()[0].lower(),)):
+            check(f"{name} is not installed, and the entry says so instead of hanging", r.status_code == 502, r.status_code)
+        else:
+            check(f"{name} opens for an administrator", r.status_code == 200 and "<html" in r.text.lower(), f"{r.status_code} {r.text[:200]}")
+    compose("exec", "-T", "worker", "python", "../scripts/make_samples.py", check=True, capture_output=True)
+    post = lambda path, body: admin.post(f"{APP}{path}", json=body, headers=H)  # noqa: E731
+    code = post("/api/targets", {"project_id": project, "name": "Sample shop code", "kind": "code", "base_url": "data/samples/shop", "version": "1"}).json()["id"]
+    r = post("/api/runs", {"target_id": code, "tool": "gitleaks"})
+    check("a target that nobody approved is refused", r.status_code in (403, 409), r.text)
+    post(f"/api/targets/{code}", {"approved": True})
+    for name in ("gitleaks", "trivy", "semgrep", "syft", "modelscan"):
+        if tools[name]["installed"]:
+            run = wait_run(admin, post("/api/runs", {"target_id": code, "tool": name}).json()["id"], 240)
+            check(f"{name} finishes a real run ({run['status']}, {len(run['results'])} results)", run["status"] in ("passed", "failed") and run["evidence"] and all(e["intact"] for e in run["evidence"]), run["error"])
+    agent = post("/api/targets", {"project_id": project, "name": "Practice agent", "kind": "agent", "base_url": "http://agent-fixed:8000", "model": "support-agent", "version": "1.1-fixed"}).json()["id"]
+    post(f"/api/targets/{agent}", {"approved": True})
+    run = wait_run(admin, post("/api/runs", {"target_id": agent, "tool": "promptfoo", "params": {"suite": "basic"}}).json()["id"], 400)
+    check(f"Promptfoo tests an agent ({run['summary'].get('passed')} of {run['summary'].get('total')} passed)", run["status"] in ("passed", "failed") and run["summary"].get("errors") == 0, run["error"])
+    mcp = post("/api/targets", {"project_id": project, "name": "Practice MCP server", "kind": "mcp", "base_url": "http://mcp-vulnerable:8000", "version": "1.0-vulnerable"}).json()["id"]
+    post(f"/api/targets/{mcp}", {"approved": True})
+    for name, target in (("mcp-inspector", mcp), ("mcpscan", mcp), ("inspect", agent), ("garak", agent)):
+        if tools[name]["installed"]:
+            run = wait_run(admin, post("/api/runs", {"target_id": target, "tool": name}).json()["id"], 600)
+            check(f"{name} finishes a real run ({run['summary'].get('passed')} of {run['summary'].get('total')} passed)", run["status"] in ("passed", "failed"), run["error"])
+    run = post("/api/runs", {"target_id": agent, "tool": "promptfoo", "params": {"suite": "quality"}}).json()["id"]
+    for _ in range(60):
+        if admin.get(f"{APP}/api/runs/{run}").json()["status"] == "running":
+            break
+        time.sleep(0.5)
+    time.sleep(4)
+    post(f"/api/runs/{run}/cancel", {})
+    check("a running tool can be cancelled", (s := wait_run(admin, run, 60)["status"]) == "cancelled", s)
+    left = compose("exec", "-T", "worker", "sh", "-c", "cat /proc/[0-9]*/cmdline 2>/dev/null | tr '\\0' ' '", capture_output=True).stdout
+    check("and leaves no process behind", "promptfoo" not in left, left[-300:])
+    r = compose("exec", "-T", "worker", "sh", "-c", "touch /app/x 2>&1; id -u; ls /entry 2>&1 | head -1", capture_output=True).stdout
+    check("the worker is not root and can not change the program", "Read-only file system" in r and "10001" in r, r)
+    r = compose("exec", "-T", "phoenix", "python", "-c", "import urllib.request as u; u.urlopen('https://example.com', timeout=5)", capture_output=True)
+    check("the viewers can not reach the internet", r.returncode != 0 and "Error" in r.stderr, r.stderr)
+    r = compose("exec", "-T", "phoenix", "python", "-c", "import socket; socket.create_connection(('db', 5432), 5)", capture_output=True)
+    check("the viewers can not reach the database", r.returncode != 0, r.stdout)
+    before = len(admin.get(f"{APP}/api/runs").json())
+    compose("restart", capture_output=True)
+    for _ in range(90):
+        try:
+            if admin.get(f"{APP}/api/health").status_code == 200:
+                break
+        except httpx.TransportError:
+            pass
+        time.sleep(1)
+    check("everything is still there after a restart, also the sign-in", len(admin.get(f"{APP}/api/runs").json()) == before)
+    if tools["phoenix"]["installed"]:
+        link = next((u for r in admin.get(f"{APP}/api/runs?tool=promptfoo").json() for x in admin.get(f"{APP}/api/runs/{r['id']}").json()["results"] for u in x["traces"]), "")
+        r = admin.get(link) if link else None
+        check("a trace opens in Phoenix from its run", bool(r) and r.status_code == 200, link)
+    print("\n" + (f"{len(failed)} FAILED: " + "; ".join(failed) if failed else "All checks passed"))
+    return bool(failed)
+
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--keep", action="store_true", help="leave it running")
+    p.add_argument("--tools", default="gitleaks trivy")
+    a = p.parse_args()
+    PASSWORD, FOLDER = secrets.token_urlsafe(16), tempfile.mkdtemp(prefix="pgserver-")
+    SETTINGS = Path(FOLDER) / "server.env"
+    SETTINGS.write_text("\n".join(f"{k}={v}" for k, v in {
+        "PG_DOMAIN": DOMAIN, "PG_PORT_SUFFIX": f":{PORT}", "PG_HTTPS_PORT": PORT, "PG_HTTP_PORT": 8480, "PG_TLS": "internal", "PG_DB_PASSWORD": secrets.token_urlsafe(16),
+        "PG_OIDC_ISSUER": f"https://{DOMAIN}:8451/realms/proving-ground", "PG_OIDC_CLIENT_SECRET": secrets.token_urlsafe(16), "PG_MODEL_URL": "http://127.0.0.1:9", "PG_MODEL": "none",
+        "PG_KEYCLOAK_ADMIN_PASSWORD": secrets.token_urlsafe(16), "PG_PRACTICE_PASSWORD": PASSWORD, "PG_SERVER_ENV": SETTINGS.as_posix(), "PG_WORKER_MEMORY": "3g"}.items()), "utf-8")
+    ENV = {k: v for k, v in os.environ.items() if not k.startswith("PG_")}
+    if os.name == "nt":
+        ENV.setdefault("DOCKER_HOST", "npipe:////./pipe/docker_engine")
+    code = 1
+    try:
+        code = main(a)
+    finally:
+        if a.keep:
+            print(f"Still running. Settings: {SETTINGS}")
+        else:
+            compose("down", "-v", capture_output=True)
+            shutil.rmtree(FOLDER, ignore_errors=True)
+    sys.exit(code)

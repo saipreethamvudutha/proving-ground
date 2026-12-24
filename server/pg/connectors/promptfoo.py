@@ -83,7 +83,7 @@ class Promptfoo(Connector):
     timeout_s = 1800
     category = "eval"
     official_ui = "local web viewer, read-only"
-    ui_url = "http://127.0.0.1:15500"
+    viewer = "promptfoo"
 
     def category_of(self, params: dict) -> str:
         return "security" if params.get("suite") == "security" else "eval"
