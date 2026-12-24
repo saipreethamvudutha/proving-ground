@@ -32,11 +32,11 @@ browser ──HTTPS──> entry (Caddy) ──> API ──> PostgreSQL <── 
 | Hostile text in tool output runs as code | Text is always shown as text. Raw files are sent as plain text. Tool reports open in a sandboxed frame that can not load or send anything | Browser test with a report that tries |
 | Hostile text gives orders to a person or a pipeline | Control characters are removed. Links and mentions in messages are defused. CI output is one line | Unit tests |
 | Hostile text steers a model that judges | Judge scores are marked "not validated" and never block or pass a release until people have labelled enough answers | Tests |
-| Attacking a system nobody approved | Approved list, checked at the start and again by the worker. ZAP and Nuclei run in a network without a way out. Only an administrator can start tests against a production target | Tests, `check_isolation.py` |
+| Attacking a system nobody approved | Approved list, checked at the start and again by the worker. ZAP and Nuclei run in a container network that you choose for each site. The practice network has no way out; on a server your firewall has to make sure of that. Only an administrator can start tests against a production target | Tests, `check_isolation.py` |
 | Overloading a target or spending money | Limits for runs per hour, requests per second, model calls, tokens and spending. A circuit breaker. An emergency stop | Tests, load test |
 | A tool escapes or hangs | Own process group that dies with the run, limits on time, memory and output, no secrets in its environment, throwaway containers without rights for web scanners | Tests that crash, hang and leave children behind |
 | Fake or changed evidence | Hashes, a database that refuses changes to old evidence, review by a second person, runs made in a tool's own interface never count | Tests that change files and rows |
-| One person approves their own work | A second person has to review a run, approve a schedule and set a baseline | Tests |
+| One person approves their own work | A second person has to review a run, approve a schedule and set a baseline. Runs of a CI token belong to the person who made the token | Tests |
 | Fooling the release gate | It needs a full, recent, reviewed run of the current tests on the registered version, and fails when nothing ran | Tests |
 | Harmful update of a tool or library | Versions, image digests, commits and checksums are pinned. Our own scanners run on this repository | `scan_repo.py`, installer |
 | Stolen CI token | Belongs to one project, acts as a tester, expires, is stored only as a hash, and ends when its creator is switched off | Tests |
@@ -44,15 +44,18 @@ browser ──HTTPS──> entry (Caddy) ──> API ──> PostgreSQL <── 
 | Official viewers without a login | They are only reachable through the entry, which lets administrators pass. They get no cookies and have no internet access | `check_server.py` |
 
 ## Risks that remain
-- **Tools run on the worker as the same user.** On a server they can read other runs' working files and
-  the tool folder. The worker holds the database password, and a tool that breaks out of Python or
-  Node could look for it in the memory of its parent. Give the worker its own machine if you test
+- **Tools run on the worker as the same user.** On a server a tool that turns bad can read other runs'
+  working files, and read and change the tool folder, so it could replace another tool. The API never runs anything from
+  there. The worker holds the database password and the keys for messages. The kernel does not let tools read its memory
+  or settings, but this is one lock and not a wall. Give the worker its own machine if you test
   code you do not trust.
 - **The container socket.** With `scanners.yml` the worker controls a container engine. Use a separate
   user with a rootless engine. Leave the file out if you do not need ZAP, Nuclei or OSV-Scanner.
 - **Rights last as long as a session.** A role that was taken away at the identity provider ends at the
   next sign-in, or after 8 hours (`PG_SESSION_HOURS`). Switching a person off here works at once.
 - **ZAP limits its speed only approximately,** and its first search of a website is not limited.
+- **A run from CI counts without a review,** because the pipeline and not a person started it. Whoever holds a token can
+  therefore create evidence for its project.
 - **One local user.** Without sign-on there is no second person, so self-approval is possible.
 - **Self-hosted CI runners.** Read "Before you connect a runner" in the deployment guide.
 - **The hidden test set** is hidden from the dashboard, not from somebody with access to the disk.

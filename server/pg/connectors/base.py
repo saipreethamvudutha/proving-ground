@@ -9,6 +9,15 @@ from ..config import settings
 from ..models import Run, Target
 
 
+# Only these reach a tool. The database password and other secrets never do.
+PASS_ENV = ("PATH", "SYSTEMROOT", "SYSTEMDRIVE", "COMSPEC", "PATHEXT", "WINDIR", "HOME", "LANG",
+            "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE")
+
+
+def tool_env() -> dict[str, str]:
+    return {k: v for k, v in os.environ.items() if k.upper() in PASS_ENV} | {"PYTHONUTF8": "1", "NO_COLOR": "1"}
+
+
 def venv_python(name: str) -> Path:
     return settings.tools_dir / name / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
 

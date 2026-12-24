@@ -131,8 +131,8 @@ def pause(attempt: int, retry_after: str | None) -> float:
 async def forward(client: httpx.AsyncClient, gate: Gate, path: str, body: dict | None, count) -> httpx.Response:
     """Asking a model changes nothing, so it may be repeated. A call that ran out of time is not: the server may still be working on it."""
     for attempt in range(TRIES):
+        count(attempt + 1)  # may refuse another try, so it comes before the breaker counts on an answer
         gate.breaker.check()
-        count(attempt + 1)
         try:
             r = await client.request("GET" if body is None else "POST", "/" + path, json=body)
         except httpx.ConnectError:
@@ -141,7 +141,7 @@ async def forward(client: httpx.AsyncClient, gate: Gate, path: str, body: dict |
         except httpx.TimeoutException:
             gate.breaker.note(False)
             raise Refused(504, "timeout", 5) from None
-        except httpx.TransportError:
+        except httpx.RequestError:  # also an answer that cannot be read
             gate.breaker.note(False)
             raise Refused(502, "connection lost", 5) from None
         except asyncio.CancelledError:
@@ -192,7 +192,7 @@ async def life(app: FastAPI):
 
 
 app = FastAPI(title="Proving Ground model gateway", lifespan=life, docs_url=None, redoc_url=None, openapi_url=None)
-app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", httpx.URL(settings.gateway_url).host])
 
 
 @app.get("/health")
@@ -227,6 +227,8 @@ async def call(source: str, run_id: int, path: str, request: Request):
 
     def count(n: int) -> None:
         nonlocal tries
+        if n > 1:
+            gate.admit(project)
         tries = n
     try:
         project = await run_in_threadpool(owner, run_id) if run_id else None

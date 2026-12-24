@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session as DbSession
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import api_admin, auth, evidence, gate, queue, reports, tracing
+from . import api_admin, auth, evidence, gate, queue, report, reports, tracing
 from .config import ROOT, settings
 from .connectors import CONNECTORS
 from .db import Session
@@ -109,12 +109,12 @@ def targets(s: DbSession = Db):
 
 
 @app.get("/api/tools")
-def tools():
-    out = []
+def tools(s: DbSession = Db):
+    out, health = [], report.health(s, list(CONNECTORS.values()))
     for c in CONNECTORS.values():
         inside, public = settings.viewers.get(c.viewer, ("", None))
         out.append({"name": c.name, "title": c.title, "category": c.category, "official_ui": c.official_ui, "ui_url": public,
-                    "target_kind": c.target_kind, "ui_running": bool(inside) and reachable(inside), **vars(c.health())})
+                    "target_kind": c.target_kind, "ui_running": bool(inside) and reachable(inside), **vars(health[c.name])})
     return out
 
 
@@ -154,11 +154,11 @@ def start(body: NewRun, me: Me, s: DbSession = Db):
     tool = CONNECTORS.get(body.tool)
     if tool is None:
         raise HTTPException(404, "unknown tool")
-    if not (h := tool.health()).installed:
+    if not (h := report.health(s, [tool])[tool.name]).installed:
         raise HTTPException(409, f"{tool.title} is not installed. {h.message}")
     params = checked(tool, s.get(Target, body.target_id), body.params, me)
     run = queue.enqueue(s, target_id=body.target_id, tool=tool.name, category=tool.category_of(params), trigger=me.trigger,
-                        actor=me.name, user_id=me.user_id, params=params, timeout_s=body.timeout_s or tool.timeout_s)
+                        actor=me.name, user_id=me.user_id or me.behalf_of, params=params, timeout_s=body.timeout_s or tool.timeout_s)
     return {"id": run.id}
 
 

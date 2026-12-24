@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Saves the database and all evidence into one encrypted file, and restores it.
 #   backup.sh create FOLDER                 writes FOLDER/pg-<time>.tar.gpg and its checksum
-#   backup.sh restore FILE CONTAINER DIR    into an EMPTY database in CONTAINER and an empty folder DIR
+#   backup.sh restore FILE CONTAINER DIR    into an EMPTY database in CONTAINER and an empty folder DIR,
+#                                           or into the empty volume PG_EVIDENCE_VOLUME, then without DIR
 # The passphrase is PG_BACKUP_PASSPHRASE in .env. Keep a copy somewhere else: without it a backup is worthless.
 # On a server set PG_DB_CONTAINER, PG_EVIDENCE_VOLUME and PG_ENV_FILE=deploy/server/server.env, see docs/DEPLOY.md.
 # Copy the file to another machine. It is safe to store there because it is encrypted.
@@ -34,8 +35,12 @@ create)
   (cd "$out" && sha256sum "$(basename "$file")" > "$(basename "$file").sha256")
   echo "$file" ;;
 restore)
-  file=${2:?file}; box=${3:?database container}; dir=${4:?evidence folder}
-  if [ -e "$dir" ] && [ -n "$(ls -A "$dir")" ]; then echo "$dir is not empty" >&2; exit 1; fi
+  file=${2:?file}; box=${3:?database container}; image=$(docker inspect -f '{{.Config.Image}}' "$box")
+  into() { docker run --rm -i --network none -v "$PG_EVIDENCE_VOLUME:/evidence" --entrypoint sh "$image" -c "$1"; }
+  if [ -n "${PG_EVIDENCE_VOLUME:-}" ]; then
+    [ -z "$(into 'ls -A /evidence' </dev/null)" ] || { echo "The volume $PG_EVIDENCE_VOLUME is not empty" >&2; exit 1; }
+  else dir=${4:?evidence folder}; fi
+  if [ -z "${PG_EVIDENCE_VOLUME:-}" ] && [ -e "$dir" ] && [ -n "$(ls -A "$dir")" ]; then echo "$dir is not empty" >&2; exit 1; fi
   n=$(docker exec "$box" psql -U pg -d pg -Atc "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = relnamespace WHERE nspname = 'public'")
   [ "$n" = 0 ] || { echo "The database in $box is not empty. Nothing was changed" >&2; exit 1; }
   mkdir "$work/in"
@@ -45,7 +50,8 @@ restore)
   # The role belongs to the server and not to one database, so a dump does not hold it.
   docker exec "$box" psql -U pg -d pg -qc "DO \$\$ BEGIN CREATE ROLE proving_ground_app NOLOGIN; EXCEPTION WHEN duplicate_object THEN NULL; END \$\$"
   docker exec -i "$box" pg_restore -U pg -d pg --exit-on-error --single-transaction < "$work/in/database.dump"
-  mkdir -p "$dir"; tar -C "$dir" -xf "$work/in/evidence.tar"
+  if [ -n "${PG_EVIDENCE_VOLUME:-}" ]; then into "tar -C /evidence -xf -" < "$work/in/evidence.tar"
+  else mkdir -p "$dir"; tar -C "$dir" -xf "$work/in/evidence.tar"; fi
   echo "Restored schema $(cat "$work/in/schema"). Now run: python -m pg.verify" ;;
-*) sed -n 2,7p "$0"; exit 1 ;;
+*) sed -n 2,8p "$0"; exit 1 ;;
 esac

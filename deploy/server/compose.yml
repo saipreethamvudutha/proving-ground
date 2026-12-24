@@ -15,16 +15,54 @@ x-app: &app
 x-env: &env
   PG_DATABASE_URL: postgresql+psycopg://pg:${PG_DB_PASSWORD:?fill in server.env}@db:5432/pg
   PG_PUBLIC_URL: https://${PG_DOMAIN:?fill in server.env}${PG_PORT_SUFFIX:-}
-  PG_OIDC_ISSUER: ${PG_OIDC_ISSUER:?sign-on is required on a server}
-  PG_OIDC_CLIENT_ID: ${PG_OIDC_CLIENT_ID:-proving-ground}
-  PG_OIDC_CLIENT_SECRET: ${PG_OIDC_CLIENT_SECRET:?fill in server.env}
-  PG_OIDC_ROLES_CLAIM: ${PG_OIDC_ROLES_CLAIM:-roles}
   PG_MODEL: ${PG_MODEL:-}
   PG_GATEWAY_URL: http://gateway:8195
   PG_TRACE_URL: http://phoenix:15606
   PG_VIEWER_TOKEN: ${PG_VIEWER_TOKEN:?fill in server.env}
   PG_TRACE_PUBLIC_URL: https://${PG_DOMAIN}:${PG_PHOENIX_PORT:-8449}
   PG_VIEWERS: '{"promptfoo":["http://promptfoo-ui:15500","https://${PG_DOMAIN}:${PG_PROMPTFOO_PORT:-8445}"],"inspect":["http://inspect-ui:15575","https://${PG_DOMAIN}:${PG_INSPECT_PORT:-8447}"]}'
+# Each service gets only the settings it needs. A name without a value is taken from server.env, or left out when it is not there.
+# No secrets: the API shows them, the gateway keeps them
+x-limits: &limits
+  PG_MODEL_CONCURRENCY:
+  PG_PROJECT_CONCURRENCY:
+  PG_MODEL_WAITING:
+  PG_MODEL_WAIT_S:
+  PG_MODEL_TIMEOUT_S:
+  PG_MODEL_REQUESTS_PER_MINUTE:
+  PG_PROJECT_REQUESTS_PER_MINUTE:
+  PG_MODEL_TOKENS_PER_MINUTE:
+  PG_MODEL_PRICE_IN:
+  PG_MODEL_PRICE_OUT:
+  PG_MODEL_SPEND_PER_DAY:
+  PG_PROJECT_SPEND_PER_DAY:
+# For the API, which queues the runs, and the worker
+x-work: &work
+  PG_WEB_TARGETS:
+  PG_LEASE_SECONDS:
+  PG_DEFAULT_TIMEOUT_S:
+  PG_DEFAULT_MEMORY_MB:
+  PG_DEFAULT_OWNER:
+  PG_MAX_EVIDENCE_MB:
+  PG_MAX_WORK_MB:
+  PG_MAX_ATTEMPTS:
+# Only the worker sends messages, so only it gets these
+x-messages: &messages
+  PG_SLACK_WEBHOOK:
+  PG_SMTP_HOST:
+  PG_SMTP_PORT:
+  PG_SMTP_TLS:
+  PG_SMTP_USER:
+  PG_SMTP_PASSWORD:
+  PG_MAIL_FROM:
+  PG_MAIL_TO:
+  PG_JIRA_URL:
+  PG_JIRA_USER:
+  PG_JIRA_TOKEN:
+  PG_JIRA_PROJECT:
+  PG_GITHUB_API:
+  PG_GITHUB_REPO:
+  PG_GITHUB_TOKEN:
 x-viewer: &viewer
   <<: *app
   networks: [viewers]
@@ -81,7 +119,15 @@ services:
     depends_on: { db: { condition: service_healthy } }
   api:
     <<: *app
-    environment: { <<: *env, PG_HOST: 0.0.0.0 }
+    environment:
+      <<: [*env, *limits, *work]
+      PG_HOST: 0.0.0.0
+      PG_RUNS_TOOLS: "false"  # it asks the workers
+      PG_SESSION_HOURS:
+      PG_OIDC_ISSUER: ${PG_OIDC_ISSUER:?sign-on is required on a server}
+      PG_OIDC_CLIENT_ID: ${PG_OIDC_CLIENT_ID:-proving-ground}
+      PG_OIDC_CLIENT_SECRET: ${PG_OIDC_CLIENT_SECRET:?fill in server.env}
+      PG_OIDC_ROLES_CLAIM: ${PG_OIDC_ROLES_CLAIM:-roles}
     volumes: ["evidence:/data/evidence", "tools:/data/tools:ro", "files:/app/data:ro"]
     networks: [data, app, viewers, out]
     mem_limit: 1g
@@ -93,8 +139,7 @@ services:
   worker:
     <<: *app
     command: ["python", "-m", "pg", "worker"]
-    env_file: [{ path: "${PG_SERVER_ENV:-server.env}", required: true }]  # also holds the connections to Slack, email, Jira and GitHub
-    environment: *env
+    environment: { <<: [*env, *work, *messages] }
     volumes: ["evidence:/data/evidence", "tools:/data/tools", "files:/app/data"]
     networks: [data, app, viewers, out]
     mem_limit: ${PG_WORKER_MEMORY:-6g}
@@ -102,8 +147,7 @@ services:
   gateway:
     <<: *app
     command: ["python", "-m", "pg", "gateway"]
-    env_file: [{ path: "${PG_SERVER_ENV:-server.env}", required: true }]  # the limits for model calls
-    environment: { <<: *env, PG_SERVICE_HOST: 0.0.0.0, PG_MODEL_URL: "${PG_MODEL_URL:?fill in server.env}" }
+    environment: { <<: [*env, *limits], PG_SERVICE_HOST: 0.0.0.0, PG_MODEL_URL: "${PG_MODEL_URL:?fill in server.env}" }
     networks: [data, app, out]
     mem_limit: 512m
     depends_on: { migrate: { condition: service_completed_successfully } }

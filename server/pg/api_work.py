@@ -159,7 +159,7 @@ def retest(finding_id: Id, body: Retest, me: Me, s: DbSession = Db):
                    "all_places": detail.get("places")}
     elif old.tool == "nuclei":
         params |= {"case": source.rule, "rule": source.rule}
-    run = queue.enqueue(s, target_id=target.id, tool=old.tool, category=old.category, trigger=me.trigger, actor=me.name, user_id=me.user_id, params=params,
+    run = queue.enqueue(s, target_id=target.id, tool=old.tool, category=old.category, trigger=me.trigger, actor=me.name, user_id=me.user_id or me.behalf_of, params=params,
                         timeout_s=max(old.timeout_s, CONNECTORS[old.tool].timeout_s))
     return {"id": run.id}
 

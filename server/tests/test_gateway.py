@@ -195,3 +195,28 @@ def test_calls_of_a_run_belong_to_its_project_and_stop_at_the_spending_limit(doo
     assert ask(door, "attacker", run).status_code == 409
     with Session() as db:
         assert db.scalar(select(func.count()).select_from(ModelCall).where(ModelCall.status == 402)) == 1
+
+
+def test_other_containers_reach_it_by_its_service_name():
+    import os
+    import subprocess
+    import sys
+    code = "from fastapi.testclient import TestClient as T; from pg.gateway import app; print([T(app, base_url=f'http://{h}').get('/health').status_code for h in ('gateway:8195', 'evil.example')])"
+    out = subprocess.run([sys.executable, "-c", code], env=os.environ | {"PG_GATEWAY_URL": "http://gateway:8195"}, capture_output=True, text=True).stdout
+    assert out.strip() == "[200, 400]"
+
+
+def test_each_try_counts_against_the_limit(door, model, monkeypatch):
+    monkeypatch.setattr(settings, "model_requests_per_minute", 2)
+    model.answers.extend([(503, {})] * 9)
+    assert ask(door).status_code == 429 and ask(door).status_code == 429 and len(model.seen) == 2
+
+
+def test_an_answer_that_cannot_be_read_does_not_block_the_door(door, model, monkeypatch):
+    monkeypatch.setattr(gateway.Breaker, "REST", 0.3)
+    model.answers.extend([(500, {})] * 5 + [(200, {"Content-Encoding": "gzip"})])
+    assert [ask(door).status_code for _ in range(5)] == [500] * 5
+    time.sleep(0.4)
+    assert ask(door).status_code == 502
+    time.sleep(0.4)
+    assert ask(door).status_code == 200

@@ -34,8 +34,8 @@ def channels() -> dict[str, bool]:
             "github": bool(s.github_repo and s.github_token)}
 
 
-def post(db: DbSession, project_id: int, subject: str, body: str, *, to: tuple[str, ...] = ("slack", "email"), finding_id: int | None = None, actor: str = "platform") -> int:
-    ready = [c for c, on in channels().items() if on and c in to]
+def post(db: DbSession, project_id: int, subject: str, body: str, *, to: tuple[str, ...] = ("slack", "email"), finding_id: int | None = None, actor: str = "platform", on: dict[str, bool] | None = None) -> int:
+    ready = [c for c, is_on in (channels() if on is None else on).items() if is_on and c in to]
     db.add_all(Outbox(project_id=project_id, channel=c, subject=clean(subject)[:300], body=clean(body), finding_id=finding_id, created_by=actor) for c in ready)
     return len(ready)
 

@@ -62,6 +62,7 @@ class Settings(BaseSettings):
     service_host: str = "127.0.0.1"  # where the gateway and the viewers listen. They have no sign-in, so another value is only for a closed container network
     # Official viewers: the address the server uses and the address people open.
     viewers: dict[str, tuple[str, str]] = {"promptfoo": ("http://127.0.0.1:15500", "http://127.0.0.1:15500"), "inspect": ("http://127.0.0.1:15575", "http://127.0.0.1:15575")}
+    runs_tools: bool = True  # False for the API of a server: it asks the workers what is installed and connected
     viewer_token: str = ""  # only on a server: the key that Phoenix asks for
     trace_public_url: str = "http://127.0.0.1:15606"
     # Web targets that ZAP and Nuclei may reach: address -> container network and the address inside that network.

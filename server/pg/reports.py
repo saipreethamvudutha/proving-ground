@@ -265,7 +265,7 @@ def import_sarif(target_id: Annotated[int, Query(ge=1, le=2**31 - 1)], me: Me, r
         raise HTTPException(422, str(exc) if type(exc) is ValueError else "this file does not follow the SARIF 2.1.0 format") from None
     tools = sorted({f["tool"] for f in found})
     run = Run(project_id=target.project_id, target_id=target.id, tool=IMPORT, category="security", trigger=me.trigger, status="failed" if found else "passed", target_version=target.version,
-              tool_version=", ".join(tools)[:60], timeout_s=1, memory_mb=1, max_attempts=1, attempts=1, requested_by=me.name, requested_by_id=me.user_id, started_at=func.now(), finished_at=func.now(),
+              tool_version=", ".join(tools)[:60], timeout_s=1, memory_mb=1, max_attempts=1, attempts=1, requested_by=me.name, requested_by_id=me.user_id or me.behalf_of, started_at=func.now(), finished_at=func.now(),
               summary={"passed": 0, "total": len(found), "checked": 1, "imported": True})
     s.add(run)
     s.flush()

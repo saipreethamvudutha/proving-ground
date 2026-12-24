@@ -34,7 +34,10 @@
 	@foreign {
 		header Sec-Fetch-Site cross-site
 		header Sec-Fetch-Site same-site
-		not header Sec-Fetch-Mode navigate
+		not {
+			header Sec-Fetch-Mode navigate
+			method GET HEAD
+		}
 	}
 	respond @foreign 403
 	forward_auth api:8100 {

@@ -248,6 +248,33 @@ def test_coverage_never_claims_a_test_without_a_run(target):
     assert {t for _, _, t, _ in CHECKS if t not in (None, "person")} == set(CONNECTORS)
 
 
+def test_an_ordinary_website_is_marked_as_not_verified(monkeypatch):
+    import httpx
+
+    from pg import versions
+    t = SimpleNamespace(kind="web", base_url="http://x", version="1", name="t")
+    answer = lambda *a, **k: monkeypatch.setattr(versions.httpx, "get", lambda url, timeout: httpx.Response(*a, **k))  # noqa: E731
+    answer(404, text="<html>")
+    assert versions.reported(t) is None and versions.check(t, False) == {}
+    with pytest.raises(versions.VersionMismatch):  # an agent has to tell its version
+        versions.check(SimpleNamespace(kind="agent", base_url="http://x", version="1"), False)
+    answer(200, json={"version": "2"})
+    with pytest.raises(versions.VersionMismatch):
+        versions.check(t, False)
+    answer(503, text="down")
+    with pytest.raises(versions.VersionMismatch):
+        versions.check(t, False)
+
+
+def test_asking_for_a_version_shows_the_tool_no_secrets(monkeypatch):
+    from pg.connectors import scanners
+    seen = {}
+    monkeypatch.setenv("PG_SECRET", "x")
+    monkeypatch.setattr(scanners.Path, "is_file", lambda self: True)
+    monkeypatch.setattr(scanners.subprocess, "run", lambda *a, **k: seen.update(k) or SimpleNamespace(stdout="1.2.3"))
+    assert scanners.binary_version("gitleaks", ["version"]) == "1.2.3" and not [k for k in seen["env"] if k.startswith("PG_")]
+
+
 @pytest.mark.parametrize("name", sorted(CONNECTORS))
 def test_every_tool_can_build_its_command(name, tmp_path, monkeypatch):
     """Finds mistakes that would otherwise show only in a real run. Nothing is started."""

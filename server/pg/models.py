@@ -310,6 +310,7 @@ class WorkerSeen(Base):
     id: Mapped[str] = mapped_column(String(80), primary_key=True)
     seen_at: Mapped[datetime] = mapped_column(server_default=func.now())
     run_id: Mapped[int | None] = mapped_column(BigInteger)
+    info: Mapped[dict] = mapped_column(server_default="{}")  # tools and connections, see report.py
 
 
 class Outbox(Base):

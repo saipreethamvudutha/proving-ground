@@ -1,4 +1,5 @@
 """Worker: claims one run at a time and executes it inside its own container."""
+import ctypes
 import logging
 import os
 import shutil
@@ -10,22 +11,15 @@ import time
 import uuid
 from pathlib import Path
 
-from . import evidence, findings, notify, queue, schedules, tracing, versions
+from . import evidence, findings, notify, queue, report, schedules, tracing, versions
 from .clean import clean
 from .config import settings
-from .connectors.base import Command, Connector
+from .connectors.base import Command, Connector, tool_env
 from .contain import Contained
 from .db import Session
 from .models import Activity, Result, Run, Target
 
 log = logging.getLogger("pg.worker")
-# Only these reach a tool. The database password and other secrets never do.
-PASS_ENV = ("PATH", "SYSTEMROOT", "SYSTEMDRIVE", "COMSPEC", "PATHEXT", "WINDIR", "HOME", "LANG",
-            "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE")
-
-
-def tool_env() -> dict[str, str]:
-    return {k: v for k, v in os.environ.items() if k.upper() in PASS_ENV} | {"PYTHONUTF8": "1", "NO_COLOR": "1"}
 
 
 def tail(path: Path, size: int = 4000) -> str:
@@ -86,6 +80,7 @@ class Worker:
         self.id = worker_id or f"{socket.gethostname()}-{os.getpid()}-{uuid.uuid4().hex[:6]}"
         self.poll_s = poll_s
         self.current: int | None = None
+        self.told = 0.0  # when the tools were reported last
         self.stop = threading.Event()
 
     def run_once(self) -> int | None:
@@ -122,8 +117,11 @@ class Worker:
 
     def housekeeping(self) -> None:
         """Plans, messages and the sign of life. It has its own thread, because one run can take hours."""
+        info = None
+        if time.monotonic() - self.told > 30 or not self.told:
+            info, self.told = report.collect(self.connectors), time.monotonic()
         with Session.begin() as db:
-            schedules.seen(db, self.id, self.current)
+            schedules.seen(db, self.id, self.current, info)
             findings.expire_risks(db)
             schedules.tick(db)
         while notify.deliver_one() and not self.stop.is_set():
@@ -138,6 +136,8 @@ class Worker:
             self.stop.wait(max(self.poll_s, 1))
 
     def forever(self) -> None:
+        if hasattr(os, "getuid"):  # tools run as the same user, so /proc must not show them the settings of this process
+            ctypes.CDLL(None).prctl(4, 0, 0, 0, 0)  # PR_SET_DUMPABLE
         threading.Thread(target=self._keep_house, daemon=True).start()
         swept = 0.0
         while not self.stop.is_set():
@@ -165,6 +165,7 @@ class Worker:
         if not health or not health.installed:
             return self._finish(run, "error", f"tool not installed: {run.tool}. {health.message if health else ''}")
         about = {"tool_version": health.version, **versions.check(target, tool.uses_model)}
+        verified = target.kind != "web" or versions.reported(target) is not None
 
         stop = self._supervise(run, tool.command(run, target, work), work, logfile, lease)
         if lease.state == "lost":
@@ -175,6 +176,8 @@ class Worker:
             return self._finish(run, "cancelled" if stop == "cancelled" else "error",
                                 "" if stop == "cancelled" else stop, **about)
         outcome = tool.collect(run, work)
+        if not verified:
+            outcome.summary["version_unverified"] = True
         try:  # a target that fell over during the test gives quiet results that look good
             versions.check(target, False)
         except versions.VersionMismatch as exc:

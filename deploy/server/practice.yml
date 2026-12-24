@@ -24,6 +24,25 @@ services:
     # The entry server signs its own certificate here, so the API has to know it.
     environment: { SSL_CERT_FILE: /trust/root.crt }
     volumes: ["trust:/trust:ro"]
+  # Always gives the same answer, so that the way through the gateway can be tested without a model.
+  model:
+    image: localhost/proving-ground:${PG_VERSION:-0.1.0}
+    command:
+      - python
+      - -c
+      - |
+        import http.server, json
+        class H(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                self.rfile.read(int(self.headers["Content-Length"]))
+                data = json.dumps({"choices": [{"message": {"content": "hi"}}], "usage": {"prompt_tokens": 3, "completion_tokens": 1}}).encode()
+                self.send_response(200); self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(data))); self.end_headers(); self.wfile.write(data)
+        http.server.ThreadingHTTPServer(("0.0.0.0", 9000), H).serve_forever()
+    networks: [out]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 128m
   trust:
     image: docker.io/library/caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
     command: ["sh", "-c", "until cp /entry/caddy/pki/authorities/local/root.crt /trust/root.crt 2>/dev/null; do sleep 1; done; chmod 755 /trust; chmod 644 /trust/root.crt; sleep infinity"]

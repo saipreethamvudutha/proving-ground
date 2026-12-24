@@ -27,7 +27,7 @@ elif what == "worker":
 elif what == "promptfoo-ui":
     # Promptfoo listens on every interface. The preload script forces 127.0.0.1.
     from .connectors.promptfoo import ENTRY
-    from .worker import tool_env
+    from .connectors.base import tool_env
     env = tool_env() | {
         "PROMPTFOO_CONFIG_DIR": str(settings.tools_dir / "promptfoo-home"), "PROMPTFOO_DISABLE_TELEMETRY": "1",
         "PROMPTFOO_DISABLE_UPDATE": "1", "PROMPTFOO_DISABLE_REMOTE_GENERATION": "true", "PROMPTFOO_DISABLE_SHARING": "1", "PG_SERVICE_HOST": settings.service_host}
@@ -46,7 +46,7 @@ elif what == "guard":
     # A defence in front of the vulnerable agent, used to measure what it stops and what it costs.
     from .config import read_env
     from .connectors.base import venv_python
-    from .worker import tool_env
+    from .connectors.base import tool_env
     home = str(settings.tools_dir / "nemo-home")
     os.makedirs(home, exist_ok=True)
     env = tool_env() | {"PG_MODEL": read_env()["PG_MODEL"], "PG_GATEWAY": settings.gateway_url, "NEMO_GUARDRAILS_NO_USAGE_STATS": "1", "DO_NOT_TRACK": "1", "PYTHONUTF8": "1",
@@ -56,7 +56,7 @@ elif what == "inspect-ui":
     # Shows copies of finished runs. It checks Host and Origin itself. Evidence is stored elsewhere.
     from .connectors.base import venv_python
     from .connectors.inspect_ai import log_folder
-    from .worker import tool_env
+    from .connectors.base import tool_env
     log_folder().mkdir(parents=True, exist_ok=True)
     home = str(settings.tools_dir / "inspect-home")
     os.makedirs(home, exist_ok=True)
@@ -68,7 +68,7 @@ elif what == "inspect-ui":
 elif what == "phoenix":
     # Trace viewer. Only this machine can reach it. Its assistant, web access and outside resources are off.
     from .connectors.base import venv_python
-    from .worker import tool_env
+    from .connectors.base import tool_env
     home = settings.tools_dir / "phoenix-home"
     home.mkdir(parents=True, exist_ok=True)
     env = tool_env() | {k: str(home) for k in ("USERPROFILE", "HOME", "PHOENIX_WORKING_DIR")} | {

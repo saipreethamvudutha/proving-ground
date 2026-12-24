@@ -56,6 +56,7 @@ def tick(db: Session, now: datetime | None = None) -> list[int]:
     return started
 
 
-def seen(db: Session, worker_id: str, run_id: int | None = None) -> None:
-    db.execute(insert(WorkerSeen).values(id=worker_id, run_id=run_id).on_conflict_do_update(index_elements=["id"], set_={"seen_at": func.now(), "run_id": run_id}))
+def seen(db: Session, worker_id: str, run_id: int | None = None, info: dict | None = None) -> None:
+    new = {"run_id": run_id} | ({"info": info} if info else {})
+    db.execute(insert(WorkerSeen).values(id=worker_id, **new).on_conflict_do_update(index_elements=["id"], set_={"seen_at": func.now(), **new}))
     db.execute(WorkerSeen.__table__.delete().where(WorkerSeen.seen_at < func.now() - timedelta(days=1)))

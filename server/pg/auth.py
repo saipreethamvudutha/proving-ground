@@ -36,6 +36,7 @@ class Who:
     projects: tuple[int, ...] | None  # None means all
     trigger: str = "Dashboard"
     user_id: int | None = None
+    behalf_of: int | None = None  # who made the token. Its runs are theirs, so somebody else has to approve them
 
     def may(self, role: str) -> bool:
         return ROLES.index(self.role) >= ROLES.index(role)
@@ -64,7 +65,7 @@ def identify(request: Request) -> Who | None:
     with Session.begin() as db:
         if bearer:
             t = db.scalar(select(ApiToken).where(ApiToken.hash == hashed(bearer.removeprefix("Bearer ")), ~ApiToken.revoked, ApiToken.expires_at > func.now()))
-            return Who(f"token {t.name}"[:100], "tester", (t.project_id,), "CI/CD") if t else None
+            return Who(f"token {t.name}"[:100], "tester", (t.project_id,), "CI/CD", behalf_of=t.created_by_id) if t else None
         if not settings.oidc_issuer:
             return LOCAL
         cookie = request.cookies.get(COOKIE)

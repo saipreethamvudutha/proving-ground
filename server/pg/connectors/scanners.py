@@ -9,7 +9,7 @@ from pathlib import Path
 
 from .. import intel
 from ..config import ROOT, settings
-from .base import Case, Command, Connector, Health, Outcome
+from .base import Case, Command, Connector, Health, Outcome, tool_env
 
 EXE = ".exe" if os.name == "nt" else ""
 LEVEL = {"CRITICAL": "critical", "HIGH": "high", "MEDIUM": "medium", "LOW": "low", "UNKNOWN": "info",
@@ -77,7 +77,7 @@ def binary_version(name: str, args: list[str]) -> str:
     exe = settings.tools_dir / name / "bin" / f"{name}{EXE}"
     if not exe.is_file():
         return ""
-    out = subprocess.run([str(exe), *args], capture_output=True, text=True, timeout=20).stdout
+    out = subprocess.run([str(exe), *args], capture_output=True, text=True, timeout=20, env=tool_env()).stdout
     found = re.search(r"\d+\.\d+\.\d+\S*", out)
     return found[0] if found else ""
 

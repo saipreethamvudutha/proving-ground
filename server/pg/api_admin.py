@@ -12,7 +12,7 @@ from sqlalchemy import func, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session as DbSession
 
-from . import auth, gate, notify, queue, schedules
+from . import auth, gate, notify, queue, report, schedules
 from .api_work import Id, MAX_ID, Name, Text, careful, find
 from .auth import Db, Me, need
 from .clean import clean
@@ -76,7 +76,7 @@ def system(s: DbSession = Db):
     waiting = s.execute(select(func.count(), func.min(Run.created_at)).where(Run.status == "queued")).one()
     return {"database_ms": delay, "disk_free_gb": round(disk.free / 2**30, 1), "disk_low": disk.free < 5 * 2**30, "queued": waiting[0], "oldest_queued": waiting[1],
             "workers": [{"id": w.id, "seen_at": w.seen_at, "alive": now - w.seen_at < timedelta(seconds=90)} for w in s.scalars(select(WorkerSeen).order_by(WorkerSeen.seen_at.desc()).limit(20))],
-            "channels": notify.channels()}
+            "channels": report.channels(s)}
 
 
 @router.get("/model-calls")
@@ -210,12 +210,12 @@ class Ticket(BaseModel):
 @router.post("/findings/{finding_id}/ticket", status_code=202, dependencies=[need("tester")])
 def ticket(finding_id: Id, body: Ticket, me: Me, s: DbSession = Db):
     f = find(s, Finding, finding_id, lock=True)
-    if not notify.channels()[body.channel]:
-        raise HTTPException(409, f"{body.channel} is not connected. Fill in its settings in .env")
+    if not report.channels(s)[body.channel]:
+        raise HTTPException(409, f"{body.channel} is not connected. Fill in its settings in {'.env' if settings.runs_tools else 'server.env'}")
     if s.scalar(select(Outbox.id).where(Outbox.finding_id == f.id, Outbox.channel == body.channel, Outbox.state != "failed").limit(1)):
         raise HTTPException(409, "a ticket for this finding was already sent to that system")
     notify.post(s, f.project_id, f"[{f.severity}] {f.title}", f"{f.location}\n{f.severity_reason}\nOwner: {f.owner}. Due {f.due_at:%Y-%m-%d}.\n{settings.public_url}/#/finding/{f.id}",
-                to=(body.channel,), finding_id=f.id, actor=me.name)
+                to=(body.channel,), finding_id=f.id, actor=me.name, on=report.channels(s))
     note(s, me, "ticket.requested", {"finding": f.id, "channel": body.channel}, f.project_id)
     return {"ok": True}
 
@@ -384,7 +384,7 @@ class Channel(BaseModel):
 @router.post("/integrations/test", status_code=202, dependencies=[need("admin")])
 def test_channel(body: Channel, me: Me, s: DbSession = Db):
     find(s, Project, body.project_id)
-    if not notify.post(s, body.project_id, "Test message from Proving Ground", "If you can read this, the connection works.", to=(body.channel,), actor=me.name):
-        raise HTTPException(409, f"{body.channel} is not connected. Fill in its settings in .env")
+    if not notify.post(s, body.project_id, "Test message from Proving Ground", "If you can read this, the connection works.", to=(body.channel,), actor=me.name, on=report.channels(s)):
+        raise HTTPException(409, f"{body.channel} is not connected. Fill in its settings in {'.env' if settings.runs_tools else 'server.env'}")
     note(s, me, "connection.tested", {"channel": body.channel}, body.project_id)
     return {"ok": True}

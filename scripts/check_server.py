@@ -60,6 +60,24 @@ def wait_run(c: httpx.Client, run: int, seconds: int) -> dict:
     return r
 
 
+def restore(runs: int) -> None:
+    """Everything is deleted and comes back from the encrypted file alone."""
+    env = ENV | {"PG_ENV_FILE": SETTINGS.as_posix(), "PG_DB_CONTAINER": f"{NAME}-db-1", "PG_EVIDENCE_VOLUME": f"{NAME}_evidence"}
+    bash = [os.environ.get("PG_BASH") or (r"C:\Program Files\Git\bin\bash.exe" if os.name == "nt" else "bash"), "scripts/backup.sh"]
+    r = subprocess.run([*bash, "create", Path(FOLDER, "backup").as_posix()], cwd=ROOT, env=env, capture_output=True, text=True)
+    check("a backup of the server is made", r.returncode == 0, r.stderr[-400:])
+    compose("down", "-v", capture_output=True)
+    compose("create", "--no-build", capture_output=True)
+    compose("up", "-d", "--no-build", "--wait", "db", capture_output=True)
+    r = subprocess.run([*bash, "restore", (r.stdout.split() or ["none"])[-1], f"{NAME}-db-1"], cwd=ROOT, env=env, capture_output=True, text=True)
+    check("it is restored into an empty server", r.returncode == 0, r.stdout + r.stderr[-400:])
+    compose("up", "-d", "--no-build", "--wait", "--wait-timeout", "240", capture_output=True)
+    r = compose("exec", "-T", "api", "python", "-m", "pg.verify", capture_output=True)
+    check(f"all evidence is unchanged: {' '.join(r.stdout.split())[-60:]}", r.returncode == 0 and " 0 wrong" in r.stdout, r.stdout + r.stderr[-400:])
+    r = compose("exec", "-T", "db", "psql", "-U", "pg", "-d", "pg", "-Atc", "SELECT count(*) FROM runs", capture_output=True)
+    check(f"all {runs} runs are back", r.stdout.strip() == str(runs), r.stdout)
+
+
 def main(a) -> int:
     global TRUST
     if not a.reuse:
@@ -162,6 +180,20 @@ def main(a) -> int:
     check("the viewers can not reach the internet", r.returncode != 0 and "Error" in r.stderr, r.stderr)
     r = compose("exec", "-T", "phoenix", "python", "-c", "import socket; socket.create_connection(('db', 5432), 5)", capture_output=True)
     check("the viewers can not reach the database", r.returncode != 0, r.stdout)
+    call = "import urllib.request as u, json; r = u.Request('http://gateway:8195/agent/0/v1/chat/completions', json.dumps({'model': 'none', 'messages': []}).encode(), {'Content-Type': 'application/json'}); print(u.urlopen(r, timeout=20).read().decode())"
+    r = compose("exec", "-T", "worker", "python", "-c", call, capture_output=True)
+    check("a model call goes from the worker through the gateway", '"hi"' in r.stdout, r.stdout + r.stderr[-400:])
+    calls = admin.get(f"{APP}/api/model-calls").json()
+    check("the call is recorded, and the limits shown are the ones in server.env", calls["rows"] and calls["limits"]["requests_per_minute"] == 77, calls)
+    state = admin.get(f"{APP}/api/system").json()["channels"]
+    check("the API knows what is connected without holding the keys", state["slack"] and not state["jira"], state)
+    env = {s: compose("exec", "-T", s, "env", capture_output=True).stdout for s in ("api", "worker", "gateway")}
+    check("each service holds only its own secrets", all("PASSPHRASE" not in e for e in env.values()) and all(("SLACK" in e) == (s == "worker") and ("OIDC_CLIENT_SECRET" in e) == (s == "api") for s, e in env.items()),
+          {s: sorted(re.findall(r"^PG_\w+", e, re.M)) for s, e in env.items()})
+    r = compose("exec", "-T", "worker", "sh", "-c", "for p in /proc/[0-9]*; do tr '\\0' ' ' < $p/cmdline | grep -q 'pg worker' && cat $p/environ; done", capture_output=True)
+    check("a tool can not read the settings of the worker", "PG_DATABASE_URL" not in r.stdout and "denied" in r.stderr, r.stderr[-300:])
+    r = admin.post(f"https://{DOMAIN}:8449/v1/datasets/upload", data={"x": "1"}, headers={"Sec-Fetch-Site": "same-site", "Sec-Fetch-Mode": "navigate"})
+    check("a neighbouring site can not send a form to a viewer", r.status_code == 403, r.status_code)
     before = len(admin.get(f"{APP}/api/runs").json())
     compose("restart", capture_output=True)
     for _ in range(90):
@@ -180,6 +212,8 @@ def main(a) -> int:
                 break
             time.sleep(2)
         check("a trace opens in Phoenix from its run", bool(r) and r.status_code == 200, link)
+    if not a.keep:
+        restore(before)
     print("\n" + (f"{len(failed)} FAILED: " + "; ".join(failed) if failed else "All checks passed"))
     return bool(failed)
 
@@ -198,8 +232,8 @@ if __name__ == "__main__":
     else:
         SETTINGS.write_text("\n".join(f"{k}={v}" for k, v in {
         "PG_DOMAIN": DOMAIN, "PG_PORT_SUFFIX": f":{PORT}", "PG_HTTPS_PORT": PORT, "PG_HTTP_PORT": 8480, "PG_TLS": "internal", "PG_DB_PASSWORD": secrets.token_urlsafe(16),
-        "PG_OIDC_ISSUER": f"https://{DOMAIN}:8451/realms/proving-ground", "PG_OIDC_CLIENT_SECRET": secrets.token_urlsafe(16), "PG_MODEL_URL": "http://127.0.0.1:9", "PG_MODEL": "none", "PG_VIEWER_TOKEN": "k1" + secrets.token_urlsafe(32),
-        "PG_KEYCLOAK_ADMIN_PASSWORD": secrets.token_urlsafe(16), "PG_PRACTICE_PASSWORD": PASSWORD, "PG_SERVER_ENV": SETTINGS.as_posix(), "PG_WORKER_MEMORY": "3g"}.items()), "utf-8")
+        "PG_OIDC_ISSUER": f"https://{DOMAIN}:8451/realms/proving-ground", "PG_OIDC_CLIENT_SECRET": secrets.token_urlsafe(16), "PG_MODEL_URL": "http://model:9000", "PG_MODEL": "none", "PG_BACKUP_PASSPHRASE": secrets.token_urlsafe(16), "PG_MODEL_REQUESTS_PER_MINUTE": 77, "PG_SLACK_WEBHOOK": "https://slack.invalid/x", "PG_VIEWER_TOKEN": "k1" + secrets.token_urlsafe(32),
+        "PG_KEYCLOAK_ADMIN_PASSWORD": secrets.token_urlsafe(16), "PG_PRACTICE_PASSWORD": PASSWORD, "PG_WORKER_MEMORY": "3g"}.items()), "utf-8")
     ENV = {k: v for k, v in os.environ.items() if not k.startswith("PG_")}
     if os.name == "nt":
         ENV.setdefault("DOCKER_HOST", "npipe:////./pipe/docker_engine")

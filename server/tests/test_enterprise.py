@@ -855,3 +855,36 @@ def test_messages_keep_file_names_and_our_link_only():
     link = f"{settings.public_url}/#/finding/3"
     out = notify.plain(f"src/my_file.py:3 see http://evil.test and www.evil.test or other/repo#12 _now_\n{link}")
     assert "my_file.py:3" in out and "://evil" not in out and "www.evil" not in out and "#12" not in out and out.splitlines()[1] == link
+
+
+def test_a_token_does_not_replace_the_second_person(two, issuer):
+    maker, other = person(issuer, "admin", 0, "token-maker"), person(issuer, "admin", 0)
+    secret = maker.post("/api/tokens", json={"name": "self", "project_id": two[0].project}, headers=H).json()["token"]
+    run = TestClient(api.app).post("/api/runs", json={"target_id": two[0].target, "tool": "fake"}, headers=H | {"Authorization": f"Bearer {secret}"}).json()["id"]
+    with Session.begin() as db:
+        db.execute(update(Run).where(Run.id == run).values(status="passed", params={"suite": "quality"}, tool="promptfoo", summary={"cases": {"a": {"passed": 5, "total": 5, "ok": True}}}))
+    ask = lambda c: c.post("/api/baselines", json={"run_id": run, "note": "good"}, headers=H).status_code  # noqa: E731
+    assert ask(maker) == 409 and ask(other) == 201
+
+
+def test_the_api_of_a_server_asks_the_workers(two, issuer, monkeypatch):
+    from pg import notify, report, schedules
+    from pg.models import WorkerSeen
+    monkeypatch.setattr(settings, "runs_tools", False)
+    monkeypatch.setattr(FakeTool, "health", lambda self: pytest.fail("the API of a server must not start a tool"))
+    c = person(issuer, "tester", two[0].project)
+    start = lambda: c.post("/api/runs", json={"target_id": two[0].target, "tool": "fake"}, headers=H)  # noqa: E731
+    with Session.begin() as db:
+        db.execute(WorkerSeen.__table__.delete())
+    assert start().status_code == 409 and "No worker" in start().json()["detail"]
+    told = {"tools": {"fake": {"installed": True, "version": "9", "message": ""}}, "channels": {"jira": True}}
+    with Session.begin() as db:
+        schedules.seen(db, "w", None, told)
+        schedules.seen(db, "w", 5)  # a later sign of life keeps the report
+    assert start().status_code == 202
+    assert next(t for t in c.get("/api/tools").json() if t["name"] == "fake")["version"] == "9"
+    assert c.get("/api/system").json()["channels"] == {"slack": False, "email": False, "jira": True, "github": False}
+    assert c.post(f"/api/findings/{two[0].finding}/ticket", json={"channel": "jira"}, headers=H).status_code == 202
+    with Session.begin() as db:
+        assert report.channels(db)["jira"] and not notify.channels()["jira"]
+        db.execute(WorkerSeen.__table__.delete())

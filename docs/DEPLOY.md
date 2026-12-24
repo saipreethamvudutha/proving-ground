@@ -43,6 +43,9 @@ Open the ports 443 and, for administrators, 8445 (Promptfoo), 8447 (Inspect) and
    `docker compose --env-file server.env cp ./my-code worker:/app/data/checkouts/`.
 4. Start a run, let somebody else review it, and add schedules.
 
+An agent or MCP server has to answer `/health` with `{"version": "..."}`, so that every result belongs to a known
+version. An ordinary website has no such address. Its runs then say that the version was not verified.
+
 ## Web scanners
 ZAP, Nuclei and OSV-Scanner run in containers of their own, so the worker needs a container engine.
 1. Create a user that runs nothing else, with rootless Podman or rootless Docker.
@@ -57,8 +60,17 @@ PG_ENV_FILE=deploy/server/server.env PG_DB_CONTAINER=pg-server-db-1 PG_EVIDENCE_
   bash scripts/backup.sh create /var/backups/pg      # every night, from cron or a timer
 ```
 Copy the encrypted file to another place. Keep `PG_BACKUP_PASSPHRASE` somewhere else too, for example in
-your password manager: without it the backup is worthless. Try a restore every few months:
-`scripts/check_restore.sh` does it into an empty database that is deleted afterwards.
+your password manager: without it the backup is worthless.
+
+**Restore**, on a new server or after `down -v`. The database and the evidence volume have to be empty, so do
+not start the platform first:
+```bash
+cd deploy/server && docker compose --env-file server.env create && docker compose --env-file server.env up -d --wait db && cd ../..
+PG_ENV_FILE=deploy/server/server.env PG_EVIDENCE_VOLUME=pg-server_evidence bash scripts/backup.sh restore FILE pg-server-db-1
+cd deploy/server && docker compose --env-file server.env up -d --wait
+docker compose --env-file server.env exec api python -m pg.verify      # compares every evidence file with its hash
+```
+The tools are not in the backup. Install them again as in step 2. Try a restore on another machine every few months.
 
 ## Updates
 1. Make a backup. 2. `git fetch` and check out the new tag. 3. `docker compose --env-file server.env build`
