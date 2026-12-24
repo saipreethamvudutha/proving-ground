@@ -54,11 +54,23 @@ elif what == "inspect-ui":
     env = tool_env() | {k: home for k in ("USERPROFILE", "HOME", "LOCALAPPDATA", "APPDATA")} | {"PYTHONUTF8": "1"}
     sys.exit(subprocess.call([str(venv_python("inspect")), "-m", "inspect_ai", "view", "start", "--host", "127.0.0.1", "--port", "15575",
                               "--log-dir", str(log_folder())], env=env))
+elif what == "phoenix":
+    # Trace viewer. Only this machine can reach it. Its assistant, web access and outside resources are off.
+    from .connectors.base import venv_python
+    from .worker import tool_env
+    home = settings.tools_dir / "phoenix-home"
+    home.mkdir(parents=True, exist_ok=True)
+    env = tool_env() | {k: str(home) for k in ("USERPROFILE", "HOME", "PHOENIX_WORKING_DIR")} | {
+        "PHOENIX_HOST": "127.0.0.1", "PHOENIX_PORT": "15606", "PHOENIX_GRPC_PORT": "15607", "PHOENIX_TELEMETRY_ENABLED": "false",
+        "PHOENIX_ALLOW_EXTERNAL_RESOURCES": "false", "PHOENIX_DISABLE_MODEL_COST_AUTO_UPDATE": "true", "PHOENIX_DISABLE_AGENT_ASSISTANT": "true",
+        "PHOENIX_ENABLE_MCP_SERVER": "false", "PHOENIX_AGENTS_DISABLE_WEB_ACCESS": "true", "PHOENIX_AGENTS_DISABLE_BASH": "true",
+        "PHOENIX_AGENTS_DISABLE_GITHUB": "true", "PHOENIX_CSRF_TRUSTED_ORIGINS": "http://127.0.0.1:15606", "PYTHONUTF8": "1"}
+    sys.exit(subprocess.call([str(venv_python("phoenix")), "-m", "phoenix.server.main", "serve"], env=env))
 elif what == "up":
     # Everything in one window. A service that stops is started again; Ctrl+C stops all.
     names = ["api", "worker", "relay", "promptfoo-ui"]
     from .connectors.base import venv_python
-    names += [name for name, env in (("guard", "nemo"), ("inspect-ui", "inspect")) if venv_python(env).is_file()]
+    names += [name for name, env in (("guard", "nemo"), ("inspect-ui", "inspect"), ("phoenix", "phoenix")) if venv_python(env).is_file()]
     procs = {}
     try:
         while True:

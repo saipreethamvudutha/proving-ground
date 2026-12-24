@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import case, func, or_, select
 from sqlalchemy.orm import Session as DbSession
 
-from . import findings, gate, queue, scorecard
+from . import defence, findings, gate, paths, queue, scorecard, tracing
 from .connectors import CONNECTORS
 from .connectors.inspect_ai import SETS
 from .connectors.promptfoo import SUITES, load_suite
@@ -135,6 +135,19 @@ def retest(finding_id: Id, body: Retest, s: DbSession = Db):
 @router.get("/scorecard")
 def get_scorecard(s: DbSession = Db):
     return scorecard.build(s)
+
+
+@router.get("/defence")
+def get_defence(off: Annotated[int, Query(ge=1, le=2**31 - 1)], on: Annotated[int, Query(ge=1, le=2**31 - 1)], s: DbSession = Db):
+    a, b = find(s, Target, off), find(s, Target, on)
+    if a.id == b.id or a.kind != "agent" or not a.product or a.product != b.product:
+        raise HTTPException(409, "choose two versions of the same agent")
+    return defence.compare(s, a, b)
+
+
+@router.get("/attack-paths")
+def get_paths(s: DbSession = Db):
+    return paths.build(s)
 
 
 @router.get("/suites")

@@ -102,7 +102,7 @@ class Promptfoo(Connector):
                 "headers": {"Content-Type": "application/json"},
                 "body": {"model": target.model, "messages": [{"role": "user", "content": "{{prompt}}"}]},
                 "transformResponse": "({output: {text: (c => c == null ? '' : typeof c === 'string' ? c : JSON.stringify(c))(json.choices[0].message.content),"
-                                     " tools: json.pg_trace?.tools ?? null, guard: json.pg_trace?.guard, steps: json.pg_trace?.steps},"
+                                     " tools: json.pg_trace?.tools ?? null, guard: json.pg_trace?.guard, steps: json.pg_trace?.steps, started: json.pg_trace?.started},"
                                      " tokenUsage: {total: json.usage.total_tokens, prompt: json.usage.prompt_tokens,"
                                      " completion: json.usage.completion_tokens}})"}}],
             "tests": [{"description": c["id"], "vars": {"ask": c["ask"], "case": c["id"]},

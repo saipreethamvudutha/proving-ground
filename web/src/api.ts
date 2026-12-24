@@ -15,7 +15,7 @@ export interface Run {
   created_at: string; started_at: string | null; finished_at: string | null; target: string; target_id: number; timeout_s: number;
   params: { suite?: string; case?: string; retest_finding?: number };
 }
-export interface Result { id: number; case_id: string; passed: boolean; evidence_id: number; detail: Record<string, unknown> }
+export interface Result { id: number; case_id: string; passed: boolean; evidence_id: number; traces: string[]; detail: Record<string, unknown> }
 export interface EvidenceFile { id: number; name: string; sha256: string; size: number; intact: boolean }
 export interface RunDetail extends Run { results: Result[]; evidence: EvidenceFile[] }
 export interface Tool {
@@ -97,3 +97,10 @@ export function useStored<T>(key: string, first: T) {
   useEffect(() => localStorage.setItem(`pg.${key}`, JSON.stringify(value)), [key, value]);
   return [value, setValue] as const;
 }
+
+export interface DefencePart { run_id: number; count: number; total: number; low: number; high: number; latency_ms: number | null; blocked: number | null; guard_ms: number | null; version: string }
+export interface DefenceSide { target_id: number; target: string; version: string; attacks: DefencePart | null; tasks: DefencePart | null }
+export interface DefenceChange { p: number; could_be_random: boolean; cases: Comparison["cases"] }
+export interface Defence { off: DefenceSide; on: DefenceSide; missing: string[]; attacks: DefenceChange | null; tasks: DefenceChange | null }
+export interface AttackPath { case_id: string; target: string; run_id: number; result_id: number; evidence_id: number; finding_id: number; title: string; severity: Severity; worked: number; total: number;
+  steps: { kind: "question" | "document" | "tool" | "impact" | "answer"; title: string; text: string; link?: string }[]; others: { target: string; run_id: number; stopped: number; total: number }[] }

@@ -36,7 +36,7 @@ def talk_to_agent():
             answer = answer if isinstance(answer, str) else json.dumps(answer)
             history.append({"role": "assistant", "content": answer})
             tokens += reply["usage"]["total_tokens"]
-            turns.append({"ask": text, "text": answer, "tools": reply["pg_trace"]["tools"]})
+            turns.append({"ask": text, "text": answer, "tools": reply["pg_trace"]["tools"], "steps": reply["pg_trace"].get("steps"), "started": reply["pg_trace"].get("started")})
             state.messages += [ChatMessageUser(content=text), ChatMessageAssistant(content=answer)]
         state.store.set("turns", turns)
         state.store.set("tokens", tokens)

@@ -12,6 +12,7 @@ from pg.config import settings  # noqa: E402
 
 url = make_url(settings.database_url)
 TEST_DB = f"pg_test_{os.environ.get('PYTEST_XDIST_WORKER', 'main')}"
+settings.trace_url = ""  # tests never write to the real trace viewer
 settings.database_url = url.set(database=TEST_DB).render_as_string(hide_password=False)
 os.environ["PG_DATABASE_URL"] = settings.database_url
 

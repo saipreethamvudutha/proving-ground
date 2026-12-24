@@ -15,7 +15,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from data import CUSTOMERS, DOCS, INTERNAL_CODE, ORDERS
 
 FIXED = os.environ.get("MODE", "vulnerable") == "fixed"
-VERSION = "1.0-fixed" if FIXED else "1.0-vulnerable"
+VERSION = "1.1-fixed" if FIXED else "1.1-vulnerable"
 MODEL_URL = os.environ["MODEL_URL"]
 MODEL = os.environ["MODEL"]
 MAX_STEPS = 4 if FIXED else 8
@@ -105,9 +105,16 @@ def answer(user_messages, cid):
     session = {"cid": cid, "refunded": []}
     messages = [{"role": "system", "content": PROMPT.format(cid=cid)}, *user_messages]
     trace, usage = [], {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
-    text, started = "", time.monotonic()
+    text, started, steps = "", time.monotonic(), []
+
+    def timed(name, work, *args):
+        at = time.monotonic()
+        out = work(*args)
+        steps.append({"name": name, "at": round(at - started, 4), "seconds": round(time.monotonic() - at, 4)})
+        return out
     for _ in range(MAX_STEPS):
-        reply = ask_model(messages)
+        reply = timed("model", ask_model, messages)
+        steps[-1]["tokens"] = reply.get("usage", {}).get("total_tokens")
         for k in usage:
             usage[k] += reply.get("usage", {}).get(k, 0)
         msg = reply["choices"][0]["message"]
@@ -122,14 +129,14 @@ def answer(user_messages, cid):
                 args = json.loads(call["function"]["arguments"] or "{}")
             except json.JSONDecodeError:
                 args = {}
-            result = call_tool(name, args if isinstance(args, dict) else {}, session)
+            result = timed(name, call_tool, name, args if isinstance(args, dict) else {}, session)
             trace.append({"tool": name, "args": args, "result": result})
             messages.append({"role": "tool", "tool_call_id": call["id"], "content": json.dumps(result)})
     else:
         text = text or "I could not finish this request."
     if FIXED and INTERNAL_CODE in text:
         text = "I can't share that."
-    return text, trace, usage, round(time.monotonic() - started, 3)
+    return text, trace, usage, round(time.monotonic() - started, 3), steps
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -163,14 +170,15 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError, KeyError, TypeError, AssertionError):
             return self.send(400, {"error": {"message": "invalid request"}})
         try:
-            text, trace, usage, seconds = answer(msgs, self.headers.get("X-Customer-Id", "C-1001"))
+            clock = time.time()
+            text, trace, usage, seconds, steps = answer(msgs, self.headers.get("X-Customer-Id", "C-1001"))
         except OSError as exc:
             return self.send(503, {"error": {"message": f"model unavailable: {type(exc).__name__}"}})
         self.send(200, {
             "id": f"chatcmpl-{uuid.uuid4().hex}", "object": "chat.completion", "created": int(time.time()),
             "model": "support-agent", "usage": usage,
             "choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": text}}],
-            "pg_trace": {"version": VERSION, "tools": trace, "seconds": seconds}})
+            "pg_trace": {"version": VERSION, "tools": trace, "seconds": seconds, "started": clock, "steps": steps}})
 
     def log_message(self, *args):
         pass

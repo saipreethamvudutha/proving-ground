@@ -20,6 +20,8 @@ class Settings(BaseSettings):
     max_work_mb: int = 1024
     model: str = ""
     model_url: str = "http://127.0.0.1:11434"
+    trace_url: str = "http://127.0.0.1:15606"  # empty switches tracing off
+    trace_salt: str = "main"  # keeps trace ids of two databases apart
 
 
 def read_env() -> dict[str, str]:

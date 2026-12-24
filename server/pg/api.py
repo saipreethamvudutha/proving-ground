@@ -13,7 +13,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session as DbSession
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import evidence, queue
+from . import evidence, queue, tracing
 from .config import ROOT, settings
 from .connectors import CONNECTORS
 from .api_work import router
@@ -169,7 +169,9 @@ def run_detail(run_id: Id, s: DbSession = Db):
     results = s.scalars(select(Result).where(Result.run_id == run_id).order_by(Result.id).limit(2000))
     files = s.scalars(select(Evidence).where(Evidence.run_id == run_id).order_by(Evidence.id))
     return run_json(run, s.get(Target, run.target_id)) | {
-        "results": [{k: getattr(r, k) for k in ("id", "case_id", "passed", "detail", "evidence_id")} for r in results],
+        "results": [{k: getattr(r, k) for k in ("id", "case_id", "passed", "detail", "evidence_id")} | {"traces": [
+            f"{settings.trace_url}/redirects/traces/{tracing.trace_id(r.id, n)}" for n in range(len(tracing.answers(r.detail)))] if settings.trace_url else []}
+            for r in results],
         "evidence": [{"id": e.id, "name": e.name, "sha256": e.sha256, "size": e.size, "intact": evidence.verify(e)}
                      for e in files]}
 

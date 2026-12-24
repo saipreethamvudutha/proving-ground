@@ -10,7 +10,7 @@ import time
 import uuid
 from pathlib import Path
 
-from . import evidence, findings, queue, versions
+from . import evidence, findings, queue, tracing, versions
 from .clean import clean
 from .config import settings
 from .connectors.base import Command, Connector
@@ -161,6 +161,7 @@ class Worker:
                                 summary=clean({"passed": passed, "total": total, "checked": outcome.checked, **outcome.summary}), **about):
                 raise RuntimeError("lease lost before results were saved")
             db.add(Activity(actor=self.id, action=f"run.{status}", detail={"run": run.id}))
+        tracing.export(run.id)
 
     def _save(self, run: Run, files: list[Path]) -> dict[str, int]:
         saved = {}
