@@ -16,15 +16,15 @@ memory, Podman, and one small local model (`ibm/granite4:tiny-h`).
 ## Works
 | Check | Result |
 |---|---|
-| Server tests | 211 pass on Windows. On Linux, in the server image, 209 passed and 1 was skipped, because the answer key is not in the image. That was one commit earlier. |
-| Browser tests | 29 pass, with real tools on a separate database. They include accessibility rules (axe) on 18 pages in light and dark at 1440 and 390 pixels, and a walk through with only the keyboard. |
-| Sign-on | 17 checks with a real local Keycloak and all four roles |
-| Server setup | 41 checks behind one HTTPS entry, with 10 tools really running on Linux |
+| Server tests | 227 pass on Windows. On Linux, in the server image, 226 pass and 1 is skipped, because the answer key is not in the image. |
+| Browser tests | 30 pass, with real tools on a separate database. They include accessibility rules (axe) on 18 pages in light and dark at 1440 and 390 pixels, and a walk through with only the keyboard. |
+| Sign-on | 17 checks with a real local Keycloak and all four roles. Run before the last fixes. The server setup signs in with Keycloak too, and was run after them. |
+| Server setup | 50 checks behind one HTTPS entry, with 10 tools really running on Linux. One failed (a tool could read the settings of the worker). It was fixed, and the check then passed in a shorter run with four of the tools. |
 | Clean install | From a new clone with the README, on Windows with Podman. Gitleaks, Trivy, Semgrep and Promptfoo gave the same results there. |
-| Backup | Restored into an empty database. All 232 evidence files were identical. |
+| Backup | Restored into an empty database. All 253 evidence files were identical. A server setup was also emptied and restored from its encrypted file alone. |
 | Isolation | The practice agent cannot reach the internet, the database, host files or other models |
-| Load | See [LOAD.md](LOAD.md) |
-| Own scanners on this repository | 89 reports, all accepted with a written reason, 0 open |
+| Load | See [LOAD.md](LOAD.md). Measured before the last fixes. |
+| Own scanners on this repository | 95 reports, all accepted with a written reason, 0 open |
 | Cancel | ZAP and Nuclei stop within 3 seconds and leave no container behind |
 
 ## What the tools measured
@@ -50,7 +50,6 @@ Small samples that we wrote ourselves. They show that the platform works, and ar
 - The GitHub Actions workflows on GitHub, because nothing was pushed.
 - A sign-on service other than Keycloak, a public certificate (`PG_TLS=public`), and a real server.
 - On Linux: ZAP, Nuclei and OSV-Scanner (`scanners.yml`), DeepEval, PyRIT and NeMo Guardrails.
-- Restoring a backup that was made on the server setup. The backup itself was made there.
 - Docker Desktop and Docker Engine. Everything ran on Podman.
 - Wall mode by an automated test. Fullscreen needs a real window.
 - Larger models, and more than one worker with real tools.

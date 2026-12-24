@@ -259,6 +259,12 @@
  },
  {
   "rule": "return-not-in-function",
+  "place": "server/pg/__main__.py",
+  "reason": "The rule mistakes a lambda for a loose return.",
+  "until": "2027-03-24"
+ },
+ {
+  "rule": "return-not-in-function",
   "place": "scripts/init_env.py",
   "reason": "The rule mistakes a lambda for a loose return.",
   "until": "2027-03-24"
@@ -279,6 +285,12 @@
   "rule": "DS-0026",
   "place": "deploy/server/Dockerfile",
   "reason": "One image runs several services, so each health check is set in deploy/server/compose.yml.",
+  "until": "2027-03-24"
+ },
+ {
+  "rule": "dangerous-subprocess-use-tainted-env-args",
+  "place": "scripts/check_server.py",
+  "reason": "The person who runs this test on their own machine can name their bash. Nobody else sets it, and no shell joins the words.",
   "until": "2027-03-24"
  }
 ]

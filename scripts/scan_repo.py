@@ -31,10 +31,18 @@ def run(args: list, ok=(0, 1), **kw) -> subprocess.CompletedProcess:
 
 def semgrep(src: Path, out: Path) -> list[tuple[str, str, str]]:
     scripts = TOOLS / "semgrep" / ("Scripts" if os.name == "nt" else "bin")
-    run([scripts / f"semgrep{EXE}", "scan", "--metrics=off", "--no-git-ignore", "--json", "--output", out / "semgrep.json", *[f"--exclude=/{w}" for w in WEAK],
-         *[x for r in RULES for x in ("--config", TOOLS / "semgrep-rules" / r)], "."], cwd=src,
-        env=os.environ | {"SEMGREP_ENABLE_VERSION_CHECK": "0", "PYTHONUTF8": "1", "PATH": f"{scripts}{os.pathsep}{os.environ['PATH']}"})
-    data = json.loads((out / "semgrep.json").read_text("utf-8"))
+    for _ in range(3):  # on Windows it sometimes can not open its own temporary file and skips a file of ours, more often with several jobs
+        run([scripts / f"semgrep{EXE}", "scan", "--metrics=off", "--no-git-ignore", "--jobs", "1", "--json", "--output", out / "semgrep.json", *[f"--exclude=/{w}" for w in WEAK],
+             *[x for r in RULES for x in ("--config", TOOLS / "semgrep-rules" / r)], "."], cwd=src,
+            env=os.environ | {"SEMGREP_ENABLE_VERSION_CHECK": "0", "PYTHONUTF8": "1", "PATH": f"{scripts}{os.pathsep}{os.environ['PATH']}"})
+        data = json.loads((out / "semgrep.json").read_text("utf-8"))
+        lost = sorted({e.get("path", "a rule") for e in data["errors"] if "PartialParsing" not in str(e.get("type"))})
+        if not lost:
+            break
+    else:
+        raise SystemExit(f"Semgrep did not check {', '.join(lost)}")
+    for e in data["errors"]:
+        print(f"note: Semgrep could not read some lines of {e.get('path')}")
     if len(data["paths"]["scanned"]) < 50:
         raise SystemExit(f"Semgrep read only {len(data['paths']['scanned'])} files")
     return [("semgrep", r["check_id"].split(".")[-1], Path(r["path"]).as_posix() + f":{r['start']['line']}") for r in data["results"]]
