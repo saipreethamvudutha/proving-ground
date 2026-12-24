@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
 from fastapi.testclient import TestClient
@@ -123,6 +123,21 @@ def test_filters_and_search(client, target):
     base = f"/api/findings?target_id={target.id}"
     assert len(client.get(base + "&q=sql&open_only=true&severity=high").json()) == 1
     assert client.get(base + "&q=%25").json() == [] and client.get(base + "&status=Closed").json() == []
+
+
+def test_long_lists_come_in_pages_with_true_counts(client, target):
+    with Session.begin() as db:
+        db.add_all(Finding(project_id=target.project_id, target_id=target.id, key=f"k{n}", title=f"Finding {n}", category="web", severity="low", owner="o",
+                           status="Closed" if n < 5 else "New", refs={"cve": "CVE-2026-1"} if n == 7 else {}, due_at=datetime.now(UTC) + timedelta(days=n - 9))
+                   for n in range(1205))
+    base = f"/api/findings?target_id={target.id}"
+    pages = [client.get(f"{base}&view=open&limit=500&offset={o}").json() for o in (0, 500, 1000)]
+    assert [len(p) for p in pages] == [500, 500, 200] and len({f["id"] for p in pages for f in p}) == 1200
+    got = client.get(f"/api/findings/summary?target_id={target.id}").json()
+    assert got["views"] == {"open": 1200, "overdue": 5, "kev": 0, "fixed": 0, "accepted": 0, "closed": 5, "all": 1205}
+    assert {"id": target.id, "name": target.name} in got["targets"] and "web" in got["categories"]
+    assert [f["title"] for f in client.get(base + "&q=cve-2026-1").json()] == ["Finding 7"]
+    assert client.get(base + "&limit=1001").status_code == 422 and client.get(base + "&tool=nothing").json() == []
 
 
 def test_retest_needs_the_same_product(client, target):

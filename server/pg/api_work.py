@@ -4,9 +4,9 @@ import re
 from datetime import datetime
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, HTTPException, Path, Query
+from fastapi import APIRouter, Depends, HTTPException, Path, Query
 from pydantic import BaseModel, Field
-from sqlalchemy import case, func, or_, select
+from sqlalchemy import and_, case, func, or_, select, true
 from sqlalchemy.orm import Session as DbSession
 
 from . import coverage, defence, findings, gate, paths, queue, scorecard, stats, tracing
@@ -45,26 +45,49 @@ def careful(tool, target: Target, me: Who) -> None:
         raise HTTPException(403, f"{target.name} is a production system. Only an administrator may start {tool.title} against it")
 
 
+def views() -> dict:
+    is_open = findings.is_open()
+    return {"open": is_open, "overdue": and_(is_open, Finding.due_at < func.now()), "kev": and_(is_open, Finding.refs["kev"].astext == "true"),
+            "fixed": Finding.status == "Fixed", "accepted": Finding.status == "Risk accepted", "closed": Finding.status == "Closed", "all": true()}
+
+
+def finding_filters(status: str | None = None, severity: str | None = None, category: str | None = None, tool: str | None = None,
+                    target_id: Annotated[int | None, Query(ge=1, le=2**31 - 1)] = None,
+                    q: Annotated[str, Query(max_length=100, pattern=r"^[^\x00]*$")] = "") -> list:
+    out = [column == value for column, value in ((Finding.status, status), (Finding.severity, severity), (Finding.category, category), (Finding.target_id, target_id))
+           if value is not None]
+    if tool:
+        out.append(Finding.id.in_(select(FindingSource.finding_id).where(FindingSource.tool == tool)))
+    for word in q.split():
+        like = "%" + word.replace("\\", "\\\\").replace("%", r"\%").replace("_", r"\_") + "%"
+        out.append(or_(Finding.title.ilike(like), Finding.location.ilike(like), Finding.owner.ilike(like), Finding.refs["cve"].astext.ilike(like)))
+    return out
+
+
+Filters = Annotated[list, Depends(finding_filters)]
+
+
 @router.get("/findings")
-def list_findings(status: str | None = None, severity: str | None = None, category: str | None = None,
-                  target_id: Annotated[int | None, Query(ge=1, le=2**31 - 1)] = None, q: Annotated[str, Query(max_length=100, pattern=r"^[^\x00]*$")] = "",
-                  open_only: bool = False, s: DbSession = Db):
+def list_findings(where: Filters, view: Literal["open", "overdue", "kev", "fixed", "accepted", "closed", "all"] = "all", open_only: bool = False,
+                  limit: Annotated[int, Query(ge=1, le=1000)] = 1000, offset: Annotated[int, Query(ge=0, le=10**7)] = 0, s: DbSession = Db):
+    """At most 1000 at a time, the most urgent first. /api/findings/summary says how many there are."""
     rank = case({v: i for i, v in enumerate(SEVERITIES)}, value=Finding.severity)
-    query = select(Finding, Target.name).join(Target).order_by(rank, Finding.due_at, Finding.id)
-    for column, value in ((Finding.status, status), (Finding.severity, severity), (Finding.category, category), (Finding.target_id, target_id)):
-        if value is not None:
-            query = query.where(column == value)
-    if open_only:
-        query = query.where(findings.is_open())
-    if q:
-        like = "%" + q.replace("\\", "\\\\").replace("%", r"\%").replace("_", r"\_") + "%"
-        query = query.where(or_(Finding.title.ilike(like), Finding.location.ilike(like), Finding.owner.ilike(like)))
-    rows = s.execute(query.limit(1000)).all()
+    rows = s.execute(select(Finding, Target.name).join(Target).where(*where, views()["open" if open_only else view])
+                     .order_by(rank, Finding.due_at, Finding.id).limit(limit).offset(offset)).all()
     tools: dict[int, list[str]] = {}
     for fid, tool in s.execute(select(FindingSource.finding_id, FindingSource.tool).distinct()
                                .where(FindingSource.finding_id.in_([f.id for f, _ in rows]))):
         tools.setdefault(fid, []).append(tool)
     return [finding_json(f, t, sorted(tools.get(f.id, []))) for f, t in rows]
+
+
+@router.get("/findings/summary")
+def findings_summary(where: Filters, s: DbSession = Db):
+    """How many findings match in each view, and what can be chosen in the filters."""
+    counts = s.execute(select(*(func.count().filter(x).label(k) for k, x in views().items())).select_from(Finding).where(*where)).one()
+    return {"views": dict(counts._mapping), "categories": list(s.scalars(select(Finding.category).distinct().order_by(Finding.category))),
+            "tools": list(s.scalars(select(FindingSource.tool).distinct().order_by(FindingSource.tool))),
+            "targets": [{"id": i, "name": n} for i, n in s.execute(select(Target.id, Target.name).where(Target.id.in_(select(Finding.target_id))).order_by(Target.name))]}
 
 
 @router.get("/findings/{finding_id}")

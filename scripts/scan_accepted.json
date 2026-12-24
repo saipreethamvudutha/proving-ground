@@ -226,5 +226,59 @@
   "place": "scripts/ci.py",
   "reason": "The address is a setting of the pipeline, and only https or this machine is accepted.",
   "until": "2027-03-24"
+ },
+ {
+  "rule": "arbitrary-sleep",
+  "place": "scripts/check_server.py",
+  "reason": "A test script that waits between two looks at a running service.",
+  "until": "2027-03-24"
+ },
+ {
+  "rule": "formatted-sql-query",
+  "place": "scripts/load_test.py",
+  "reason": "Only the fixed database name written in the same file is put into the statement. Database names cannot be parameters.",
+  "until": "2027-03-24"
+ },
+ {
+  "rule": "sqlalchemy-execute-raw-query",
+  "place": "scripts/load_test.py",
+  "reason": "Only the fixed database name written in the same file is put into the statement. Database names cannot be parameters.",
+  "until": "2027-03-24"
+ },
+ {
+  "rule": "is-function-without-parentheses",
+  "place": "server/pg/gateway.py",
+  "reason": "is_success is a property of an httpx response, not a function.",
+  "until": "2027-03-24"
+ },
+ {
+  "rule": "return-not-in-function",
+  "place": "scripts/check_server.py",
+  "reason": "The rule mistakes a lambda for a loose return.",
+  "until": "2027-03-24"
+ },
+ {
+  "rule": "return-not-in-function",
+  "place": "scripts/init_env.py",
+  "reason": "The rule mistakes a lambda for a loose return.",
+  "until": "2027-03-24"
+ },
+ {
+  "rule": "useless-inner-function",
+  "place": "scripts/load_test.py",
+  "reason": "The inner function is used further down.",
+  "until": "2027-03-24"
+ },
+ {
+  "rule": "useless-inner-function",
+  "place": "server/pg/gateway.py",
+  "reason": "The inner function is passed on as a callback.",
+  "until": "2027-03-24"
+ },
+ {
+  "rule": "DS-0026",
+  "place": "deploy/server/Dockerfile",
+  "reason": "One image runs several services, so each health check is set in deploy/server/compose.yml.",
+  "until": "2027-03-24"
  }
 ]

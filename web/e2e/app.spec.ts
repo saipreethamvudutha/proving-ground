@@ -89,6 +89,17 @@ test("two scanners reporting one problem give one finding", async ({ page }) => 
   await expect(page.getByRole("cell", { name: "semgrep, trivy" })).toBeVisible();
 });
 
+test("long lists are split into pages and the counts stay true", async ({ page }) => {
+  const one = (n: number) => ({ id: n, title: `Finding ${n}`, category: "web", severity: "low", severity_reason: "", location: "a", status: "New", resolution: "", owner: "o", due_at: "2027-01-01T00:00:00Z", refs: {}, target: "t", tools: ["zap"], moves: [] });
+  await page.route("**/api/findings?*", (r) => { const u = new URL(r.request().url()), o = Number(u.searchParams.get("offset")); return r.fulfill({ json: Array.from({ length: Math.min(100, 1250 - o) }, (_, i) => one(o + i + 1)) }); });
+  await page.route("**/api/findings/summary?*", (r) => r.fulfill({ json: { views: { open: 1250, overdue: 0, kev: 0, fixed: 0, accepted: 0, closed: 0, all: 1250 }, categories: ["web"], tools: ["zap"], targets: [] } }));
+  await page.goto("/#/findings");
+  await expect(page.getByText("1 to 100 of 1,250")).toBeVisible(); await expect(page.getByRole("button", { name: "Previous" })).toBeDisabled();
+  await page.getByRole("button", { name: "Next" }).click();
+  await expect(page.getByText("101 to 200 of 1,250")).toBeVisible(); await expect(page.getByText("Page 2 of 13")).toBeVisible(); await expect(page.getByRole("link", { name: "Finding 101", exact: true })).toBeVisible();
+  await page.getByLabel("Severity").selectOption("low"); await expect(page.getByText("Page 1 of 13")).toBeVisible();
+});
+
 test("filters, search and saved views", async ({ page }) => {
   await page.goto("/#/findings");
   await page.getByLabel("Type").selectOption("secret");

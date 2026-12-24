@@ -27,7 +27,7 @@ from .models import Activity, Evidence, Result, Run, Target
 async def lifespan(_: FastAPI):
     auth.check_settings()
     # Version checks start each tool once. Do it early, so the first page load is not slow.
-    threading.Thread(target=lambda: [c.health() for c in CONNECTORS.values()], daemon=True).start()
+    threading.Thread(target=lambda: [c.health() for c in list(CONNECTORS.values())], daemon=True).start()
     yield
 
 

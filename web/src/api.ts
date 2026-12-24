@@ -30,6 +30,7 @@ export interface GatePart { passed: boolean; reasons: string[]; run_id: number |
 export interface Gate { target: string; target_id: number; version: string; eval: GatePart; security: GatePart; passed: boolean }
 export interface Trend { tool: string; category: Category; suite: string; target_id: number; target: string; points: { run: number; at: string; passed: number; total: number }[] }
 export interface PlatformStatus { open: Record<Severity, number>; overdue: number; accepted: number; kev: number; gates: Gate[]; trends: Trend[] }
+export interface FindingsSummary { views: Record<string, number>; categories: string[]; tools: string[]; targets: { id: number; name: string }[] }
 export interface Finding {
   id: number; title: string; category: string; severity: Severity; severity_reason: string; location: string; status: FindingStatus; resolution: string;
   owner: string; due_at: string; risk_owner: string; risk_reason: string; risk_expires: string | null; retest_run_id: number | null; created_at: string;
@@ -105,6 +106,20 @@ export function useApi<T>(path: string | null, everyMs = 0) {
   }, [load, everyMs]);
   const fresh = state.path === path;
   return { data: fresh ? state.data : undefined, error: fresh ? state.error : "", reload: load };
+}
+
+/** Keeps the last answer on screen while the next page or filter loads. */
+export function useLast<T>(value: T | undefined) {
+  const last = useRef(value);
+  if (value !== undefined) last.current = value;
+  return value ?? last.current;
+}
+
+/** The value after typing has paused. */
+export function useSettled<T>(value: T, ms = 250) {
+  const [out, setOut] = useState(value);
+  useEffect(() => { const t = setTimeout(() => setOut(value), ms); return () => clearTimeout(t); }, [value, ms]);
+  return out;
 }
 
 export function useStored<T>(key: string, first: T) {

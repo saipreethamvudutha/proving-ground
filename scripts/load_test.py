@@ -103,7 +103,7 @@ async def measure(env: dict, work: Path) -> bool:
                     except httpx.TransportError:
                         await asyncio.sleep(0.25)
             say("## Interface\n\n5,000 runs, 20,000 results and 2,000 findings are stored.\n\n| Page data | People at once | Answers a second | Median | 95% within | Errors |\n|---|---|---|---|---|---|")
-            for title, path in (("Command center", "/api/status"), ("Runs", "/api/runs?limit=50"), ("Findings", "/api/findings")):
+            for title, path in (("Command center", "/api/status"), ("Runs", "/api/runs?limit=50"), ("Findings", "/api/findings?view=open&limit=100"), ("Counts of findings", "/api/findings/summary")):
                 for callers in (1, 20):
                     rate, p50, p95, codes = await push(lambda p=path: c.get(f"http://127.0.0.1:{API}{p}"), callers, 3)
                     bad = sum(n for k, n in codes.items() if k != 200)

@@ -4,7 +4,7 @@ import "@fontsource/ibm-plex-sans/latin-400.css";
 import "@fontsource/ibm-plex-sans/latin-500.css";
 import "@fontsource/ibm-plex-sans/latin-600.css";
 import "@fontsource/ibm-plex-mono/latin-400.css";
-import { choose, post, project, setRole, useApi, useStored, type Finding, type Me, type Overview, type Tool } from "./api";
+import { choose, post, project, setRole, useApi, useSettled, useStored, type Finding, type Me, type Overview, type Tool } from "./api";
 import { Admin, Schedules, Stop, Stopped, SystemPage } from "./pages/admin";
 import { Center } from "./pages/center";
 import { Coverage, DefencePage, Paths } from "./pages/defence";
@@ -21,14 +21,14 @@ const RECORDS = [["#/schedules", "Schedules", "clock"], ["#/activity", "Activity
 
 function Palette({ tools, close }: { tools: Tool[]; close: () => void }) {
   const ref = useRef<HTMLDialogElement>(null), [q, setQ] = useState(""), [at, setAt] = useState(0);
-  const findings = useApi<Finding[]>("/api/findings");
+  const asked = useSettled(q.trim().slice(0, 100), 150), findings = useApi<Finding[]>(`/api/findings?limit=9&q=${encodeURIComponent(asked)}`);
   useEffect(() => { ref.current?.showModal(); }, []);
   const items = useMemo(() => {
     const all = [...PAGES.map(([href, text]) => ({ href, text, kind: "Page" })), ...RECORDS.map(([href, text]) => ({ href, text, kind: "Page" })), ...tools.map((t) => ({ href: `#/tool/${t.name}`, text: t.title, kind: "Tool" })),
-      ...(/^\d+$/.test(q.trim()) ? [{ href: `#/run/${q.trim()}`, text: `Run ${q.trim()}`, kind: "Run" }] : []), ...(findings.data ?? []).map((f) => ({ href: `#/finding/${f.id}`, text: `${f.title} ${f.refs.cve ?? ""}`, kind: "Finding" }))];
+      ...(/^\d+$/.test(q.trim()) ? [{ href: `#/run/${q.trim()}`, text: `Run ${q.trim()}`, kind: "Run" }] : []), ...(asked === q.trim() ? findings.data ?? [] : []).map((f) => ({ href: `#/finding/${f.id}`, text: `${f.title} ${f.refs.cve ?? ""}`, kind: "Finding" as const }))];
     const words = q.toLowerCase().split(/\s+/).filter(Boolean);
-    return all.filter((i) => i.kind === "Run" || words.every((w) => i.text.toLowerCase().includes(w))).slice(0, 9);
-  }, [q, tools, findings.data]);
+    return all.filter((i) => ["Run", "Finding"].includes(i.kind) || words.every((w) => i.text.toLowerCase().includes(w))).slice(0, 9);
+  }, [q, asked, tools, findings.data]);
   const open = (href: string) => { ref.current?.close(); location.hash = href.slice(1); };
   return <dialog ref={ref} className="palette" onClose={close} aria-label="Search" onClick={(e) => { if (e.target === ref.current) ref.current?.close(); }}>
     <div className="search"><Icon name="search" /><input autoFocus role="combobox" aria-expanded="true" aria-controls="found" aria-activedescendant={items[at] ? `found-${at}` : undefined} aria-label="Search pages, tools, findings or a run number" placeholder="Search pages, tools, findings or a run number" value={q} onChange={(e) => { setQ(e.target.value); setAt(0); }}

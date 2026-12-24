@@ -231,6 +231,8 @@ def test_people_never_see_another_project(two, issuer):
         assert mine.name in c.get("/api/findings").text and [p["id"] for p in c.get("/api/me").json()["projects"]] == [mine.project]
         # Choosing a foreign project shows nothing, instead of widening the view.
         assert c.get("/api/findings", headers={"X-PG-Project": str(other.project)}).json() == []
+        assert {t["id"] for t in c.get("/api/findings/summary").json()["targets"]} == {mine.target}
+        assert c.get("/api/findings/summary", headers={"X-PG-Project": str(other.project)}).json()["views"]["all"] == 0
     for path, body in (("/api/runs", {"target_id": other.target, "tool": "fake"}), ("/api/runs/{0.run}/cancel", {}), ("/api/findings/{0.finding}/move", {"to": "Confirmed"}), ("/api/findings/{0.finding}/retest", {}),
                        ("/api/runs/{0.run}/review", {"verdict": "accepted"}), ("/api/results/{0.result}/label", {"verdict": "correct"}), ("/api/baselines", {"run_id": other.run}),
                        ("/api/schedules", {"target_id": other.target, "tool": "fake", "hour": 1}), ("/api/schedules/{0.schedule}", {"enabled": False}), ("/api/findings/{0.finding}/ticket", {"channel": "jira"})):

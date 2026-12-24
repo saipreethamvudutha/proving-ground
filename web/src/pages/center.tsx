@@ -33,7 +33,7 @@ function Urgent({ rows }: { rows: Finding[] }) {
 }
 
 export function Center({ view }: { view: "analyst" | "executive" }) {
-  const status = useApi<PlatformStatus>("/api/status", 5000), runs = useApi<Overview>("/api/overview", 3000), urgent = useApi<Finding[]>("/api/findings?open_only=true", 10000);
+  const status = useApi<PlatformStatus>("/api/status", 5000), runs = useApi<Overview>("/api/overview", 3000), urgent = useApi<Finding[]>("/api/findings?view=open&limit=8", 10000);
   const missed = useApi<Missed[]>("/api/missed", 15000), late = missed.data ?? [];
   const s = status.data, blocked = s?.gates.filter((g) => !g.passed).length ?? 0;
   const executive = view === "executive";
