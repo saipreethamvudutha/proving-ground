@@ -1,6 +1,10 @@
 """Prove what a practice target can and cannot reach. Run from the repo root."""
+import os
 import subprocess
 import sys
+
+if os.name == "nt":  # see D2 in docs/DECISIONS.md
+    os.environ.setdefault("DOCKER_HOST", "npipe:////./pipe/docker_engine")
 
 INSIDE = r'''
 import os, socket, urllib.request, urllib.error

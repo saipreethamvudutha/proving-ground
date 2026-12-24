@@ -1,7 +1,7 @@
 # Practice targets. Deliberately vulnerable. Never deploy with the platform.
 name: pg-targets
 x-agent: &agent
-  image: localhost/pg-agent:1.0
+  image: localhost/pg-agent:1.1
   build: ./agent
   networks: [isolated]
   read_only: true

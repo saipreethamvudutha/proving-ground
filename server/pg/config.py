@@ -14,6 +14,15 @@ class Settings(BaseSettings):
     max_attempts: int = 2
     default_timeout_s: int = 900
     default_memory_mb: int = 3072
+    max_evidence_mb: int = 100
+    max_work_mb: int = 1024
+    model: str = ""
+    model_url: str = "http://127.0.0.1:11434"
+
+
+def read_env() -> dict[str, str]:
+    lines = (ROOT / ".env").read_text("utf-8").splitlines()
+    return dict(line.split("=", 1) for line in lines if "=" in line)
 
 
 settings = Settings()

@@ -58,15 +58,30 @@ to fail. The fixed agent enforces rules in code, not only in its prompt.
 The fixed agent scored 6 of 6 and later 5 of 6 on the same Promptfoo suite. One
 run is not a reliable measure, so quality tests need repeats and intervals (M2).
 
-## D8 Tool reports open in a sandbox without network
-Raw evidence is always served as plain text. HTML reports use a separate view
-address with a sandbox policy. garak's report needs localStorage, which a
-sandbox does not have, so the view adds an in-memory stand-in and the stored
-file stays unchanged. The sandbox also blocked the report's remote font requests.
+## D8 Tool reports open in a frame that cannot leave this server
+Raw evidence is always served as plain text. HTML reports open in a wrapper page
+that holds a sandboxed frame. The first version used a sandbox alone, and the
+reviewer showed that a script could still leak data by navigating away. The
+wrapper's `frame-src 'self'` policy now blocks that, and a browser test tries it.
+garak's report needs localStorage, so the served copy gets an in-memory stand-in.
+The stored file stays unchanged.
 
-## D9 Promptfoo's viewer is forced onto 127.0.0.1
-It listens on every interface and we found no setting for that. A small preload
-script changes the address. It must be checked again on each Promptfoo update.
+## D9 Promptfoo's viewer is local and read-only
+It listens on every interface, allows any origin and can start evals, which
+would bypass the approved target list. A preload script makes it listen on
+127.0.0.1, checks Host and Origin, removes CORS headers and refuses writes.
+Check this again on each Promptfoo update.
+
+## D10 Every tool process lives in a container that dies with the run
+Killing a process tree misses children whose parent has already exited. On
+Windows we use a Job Object with kill-on-close, which also covers a killed
+worker. On Linux the worker adopts orphans and kills them. The Linux path has
+not been run yet.
+
+## D11 An untested attack is not a pass
+garak marks an attempt as finished even when the target gave no answer. Those
+attempts now make the run an error. A run also stops with an error when the
+target reports a different version from the registered one.
 
 ## Measurements
 Model: first load 130 s in total, later short answers 0.7 to 1.7 s. garak with

@@ -101,9 +101,10 @@ def test_killed_worker_process_is_recovered(target, monkeypatch):
             "from pg.worker import Worker;from fake_tool import FakeTool;Worker({'fake':FakeTool()},poll_s=.1).run_once()")
     p = subprocess.Popen([sys.executable, "-c", code], cwd=Path(__file__).parents[1])
     wait(lambda: get(run_id).progress.startswith("CHILD"))
-    for q in [*psutil.Process(p.pid).children(recursive=True), psutil.Process(p.pid)]:
-        q.kill()
+    tools = psutil.Process(p.pid).children(recursive=True)
+    psutil.Process(p.pid).kill()  # only the worker: its tool must die with it
     p.wait()
+    assert tools and not psutil.wait_procs(tools, timeout=5)[1]
     assert get(run_id).status == "running"
     with Session.begin() as db:
         db.get(Run, run_id).params = {"mode": "ok"}
@@ -137,3 +138,52 @@ def test_evidence_tampering_is_detected_and_rows_are_append_only(target):
     for sql in ("UPDATE evidence SET sha256=''", "DELETE FROM results", "TRUNCATE activity"):
         with pytest.raises(DBAPIError, match="append-only"), Session.begin() as db:
             db.execute(text(sql))
+
+
+def files_of(run_id):
+    with Session() as db:
+        return {e.name for e in db.scalars(select(Evidence).where(Evidence.run_id == run_id))}
+
+
+@pytest.mark.parametrize("cancelled", [False, True])
+def test_orphaned_grandchild_dies(target, cancelled):
+    run_id = add(target, "orphan")
+    t = threading.Thread(target=worker().run_once)
+    t.start()
+    pid = int(wait(lambda: (p := get(run_id).progress).startswith("ORPHAN") and p.split()[1]))
+    assert psutil.pid_exists(pid)
+    if cancelled:
+        with Session.begin() as db:
+            queue.cancel(db, run_id, "test")
+    t.join(15)
+    assert get(run_id).status == ("cancelled" if cancelled else "passed")
+    wait(lambda: not psutil.pid_exists(pid), 5)
+
+
+def test_unreadable_output_is_an_error_with_evidence(target):
+    run_id = add(target, "garbage")
+    worker().run_once()
+    assert get(run_id).status == "error" and files_of(run_id) == {"console.log", "out.json"}
+
+
+def test_partial_output_is_kept_after_a_crash(target):
+    run_id = add(target, "partial")
+    worker().run_once()
+    assert get(run_id).status == "error" and "out.json" in files_of(run_id)
+
+
+def test_hostile_characters_do_not_break_a_run(target):
+    run_id = add(target, "hostile")
+    worker().run_once()
+    assert get(run_id).status == "passed"
+
+
+def test_slow_parsing_keeps_the_lease(target, monkeypatch):
+    monkeypatch.setattr(settings, "lease_seconds", 2)
+    run_id = add(target, "slow")
+    t = threading.Thread(target=worker().run_once)
+    t.start()
+    time.sleep(3.2)
+    assert worker().run_once() is None
+    t.join(10)
+    assert (get(run_id).status, get(run_id).attempts) == ("passed", 1)

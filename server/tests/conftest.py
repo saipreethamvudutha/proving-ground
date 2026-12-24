@@ -46,7 +46,7 @@ def target():
         p = Project(name=uuid.uuid4().hex)
         db.add(p)
         db.flush()
-        t = Target(project_id=p.id, name=uuid.uuid4().hex, kind="agent", base_url="http://127.0.0.1:1",
+        t = Target(project_id=p.id, name=uuid.uuid4().hex, kind="fake", base_url="http://127.0.0.1:1",
                    model="m", version="1", approved=True)
         db.add(t)
     return t

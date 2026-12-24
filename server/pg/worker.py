@@ -1,18 +1,20 @@
-"""Worker: claims one run at a time and executes it in its own process tree."""
+"""Worker: claims one run at a time and executes it inside its own container."""
 import logging
 import os
 import shutil
 import socket
 import subprocess
 import tempfile
+import threading
 import time
 import uuid
 from pathlib import Path
 
-import psutil
-
-from . import evidence, queue
+from . import evidence, queue, versions
+from .clean import clean
+from .config import settings
 from .connectors.base import Command, Connector
+from .contain import Contained
 from .db import Session
 from .models import Activity, Result, Run, Target
 
@@ -22,38 +24,48 @@ PASS_ENV = ("PATH", "SYSTEMROOT", "SYSTEMDRIVE", "COMSPEC", "PATHEXT", "WINDIR",
             "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE")
 
 
-def kill_tree(pid: int) -> None:
-    try:
-        parent = psutil.Process(pid)
-        procs = parent.children(recursive=True) + [parent]
-    except psutil.NoSuchProcess:
-        return
-    for p in procs:
-        try:
-            p.kill()
-        except psutil.NoSuchProcess:
-            pass
-    psutil.wait_procs(procs, timeout=10)
-
-
-def tree_memory_mb(pid: int) -> float:
-    total = 0
-    try:
-        parent = psutil.Process(pid)
-        for p in [parent, *parent.children(recursive=True)]:
-            try:
-                total += p.memory_info().rss
-            except psutil.Error:
-                pass
-    except psutil.NoSuchProcess:
-        pass
-    return total / 1048576
+def tool_env() -> dict[str, str]:
+    return {k: v for k, v in os.environ.items() if k.upper() in PASS_ENV} | {"PYTHONUTF8": "1", "NO_COLOR": "1"}
 
 
 def tail(path: Path, size: int = 4000) -> str:
+    if not path.is_file():
+        return ""
     with path.open("rb") as f:
         f.seek(max(0, path.stat().st_size - size))
-        return f.read().decode("utf-8", "replace")
+        return clean(f.read().decode("utf-8", "replace"))
+
+
+class Lease:
+    """Renews the lease from its own thread, so slow parsing cannot lose the run."""
+
+    def __init__(self, run_id: int, worker_id: str, every: float, progress):
+        self.args, self.every, self.progress = (run_id, worker_id), every, progress
+        self.state = "ok"
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._renew, daemon=True)
+
+    def _renew(self) -> None:
+        good = time.monotonic()
+        while not self._stop.wait(self.every):
+            try:
+                with Session.begin() as db:
+                    self.state = queue.heartbeat(db, *self.args, self.progress())
+                good = time.monotonic()
+            except Exception:
+                log.exception("lease renewal failed")
+                if time.monotonic() - good > settings.lease_seconds:
+                    self.state = "lost"
+            if self.state == "lost":
+                return
+
+    def __enter__(self):
+        self._thread.start()
+        return self
+
+    def __exit__(self, *_):
+        self._stop.set()
+        self._thread.join(10)
 
 
 class Worker:
@@ -68,11 +80,14 @@ class Worker:
         if run is None:
             return None
         work = Path(tempfile.mkdtemp(prefix=f"pg{run.id}-"))
+        logfile = work / "console.log"
+        tool = self.connectors.get(run.tool)
         try:
-            self._execute(run, work)
+            with Lease(run.id, self.id, self.poll_s, lambda: tool.progress(tail(logfile)) if tool else "") as lease:
+                self._execute(run, tool, work, logfile, lease)
         except Exception as exc:  # one bad job must never stop the worker
             log.exception("run %s failed", run.id)
-            self._finish(run, "error", error=f"{type(exc).__name__}: {exc}"[:2000])
+            self._finish(run, "error", error=f"{type(exc).__name__}: {exc}")
         finally:
             shutil.rmtree(work, ignore_errors=True)
         return run.id
@@ -86,75 +101,78 @@ class Worker:
                 log.exception("worker loop error")
                 time.sleep(5)
 
-    def _finish(self, run: Run, status: str, **values) -> None:
+    def _finish(self, run: Run, status: str, error: str = "", **values) -> None:
         with Session.begin() as db:
-            if queue.finish(db, run.id, self.id, status, **values):
+            if queue.finish(db, run.id, self.id, status, error=clean(error)[:4000], **values):
                 db.add(Activity(actor=self.id, action=f"run.{status}", detail={"run": run.id}))
 
-    def _execute(self, run: Run, work: Path) -> None:
+    def _execute(self, run: Run, tool: Connector | None, work: Path, logfile: Path, lease: Lease) -> None:
         with Session() as db:
             target = db.get(Target, run.target_id)
         if not target.approved:  # approval may have been withdrawn while queued
-            return self._finish(run, "error", error="target is not on the approved list")
-        tool = self.connectors.get(run.tool)
+            return self._finish(run, "error", "target is not on the approved list")
         health = tool.health() if tool else None
         if not health or not health.installed:
-            return self._finish(run, "error", error=f"tool not installed: {run.tool}. {health.message if health else ''}")
+            return self._finish(run, "error", f"tool not installed: {run.tool}. {health.message if health else ''}")
+        about = {"tool_version": health.version, **versions.check(target, tool.uses_model)}
 
-        logfile = work / "console.log"
-        stop, code = self._supervise(run, tool, tool.command(run, target, work), work, logfile)
-        if stop == "lost":
+        stop = self._supervise(run, tool.command(run, target, work), work, logfile, lease)
+        if lease.state == "lost":
             return  # another worker owns the run now
-        if stop or code is None:
-            self._save_log(run, logfile)
+        # Raw files are saved before anything tries to understand them.
+        saved = self._save(run, [logfile, *tool.files(work)])
+        if stop:
             return self._finish(run, "cancelled" if stop == "cancelled" else "error",
-                                error="" if stop == "cancelled" else stop, tool_version=health.version)
+                                "" if stop == "cancelled" else stop, **about)
         outcome = tool.collect(run, work)
+        passed, total = sum(c.passed for c in outcome.cases), len(outcome.cases)
+        # No tests ran is a failure, never a pass. Untrustworthy results are an error.
+        status, error = ("failed", "no tests ran") if total == 0 else ("passed" if passed == total else "failed", "")
+        if outcome.broken:
+            status, error = "error", outcome.broken
         with Session.begin() as db:
-            saved = {p.name: evidence.store(db, run.id, p) for p in [*outcome.files, logfile]}
             for c in outcome.cases:
-                db.add(Result(run_id=run.id, case_id=c.case_id[:200], passed=c.passed,
-                              detail=c.detail, evidence_id=saved[c.source].id))
-            passed = sum(c.passed for c in outcome.cases)
-            total = len(outcome.cases)
-            # No tests ran is a failure, never a pass.
-            status, error = ("failed", "no tests ran") if total == 0 else ("passed" if passed == total else "failed", "")
-            if outcome.broken:
-                status, error = "error", outcome.broken[:2000]
-            owned = queue.finish(db, run.id, self.id, status, error=error, tool_version=health.version,
-                                 dataset_version=outcome.dataset_version,
-                                 summary={**outcome.summary, "passed": passed, "total": total})
-            if not owned:
+                db.add(Result(run_id=run.id, case_id=clean(c.case_id)[:200], passed=c.passed,
+                              detail=clean(c.detail), evidence_id=saved[c.source]))
+            if not queue.finish(db, run.id, self.id, status, error=clean(error)[:4000],
+                                dataset_version=clean(outcome.dataset_version)[:80],
+                                summary=clean({**outcome.summary, "passed": passed, "total": total}), **about):
                 raise RuntimeError("lease lost before results were saved")
             db.add(Activity(actor=self.id, action=f"run.{status}", detail={"run": run.id}))
 
-    def _save_log(self, run: Run, logfile: Path) -> None:
-        with Session.begin() as db:
-            evidence.store(db, run.id, logfile)
+    def _save(self, run: Run, files: list[Path]) -> dict[str, int]:
+        saved = {}
+        for p in files:
+            if not p.is_file():
+                continue
+            if p.stat().st_size > settings.max_evidence_mb * 1048576:
+                raise RuntimeError(f"{p.name} is larger than {settings.max_evidence_mb} MB")
+            with Session.begin() as db:
+                saved[p.name] = evidence.store(db, run.id, p).id
+        return saved
 
-    def _supervise(self, run: Run, tool: Connector, cmd: Command, work: Path, logfile: Path) -> tuple[str, int | None]:
-        env = {k: v for k, v in os.environ.items() if k.upper() in PASS_ENV}
-        env |= {"TEMP": str(work), "TMP": str(work), "PYTHONUTF8": "1", "NO_COLOR": "1"} | cmd.env
+    def _supervise(self, run: Run, cmd: Command, work: Path, logfile: Path, lease: Lease) -> str:
+        """Returns why the tool was stopped, or '' when it ended normally."""
+        env = tool_env() | {"TEMP": str(work), "TMP": str(work)} | cmd.env
         deadline = time.monotonic() + run.timeout_s
         with logfile.open("wb") as out:
-            proc = subprocess.Popen(cmd.argv, cwd=work, env=env, stdin=subprocess.DEVNULL, stdout=out,
-                                    stderr=subprocess.STDOUT, start_new_session=os.name != "nt")
+            box = Contained(cmd.argv, cwd=work, env=env, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT)
         stop = ""
         try:
-            while proc.poll() is None:
-                with Session.begin() as db:
-                    state = queue.heartbeat(db, run.id, self.id, tool.progress(tail(logfile)))
-                if state != "ok":
-                    stop = "cancelled" if state == "cancel" else "lost"
+            while not stop and box.proc.poll() is None:
+                if lease.state != "ok":
+                    stop = "cancelled" if lease.state == "cancel" else "lost"
                 elif time.monotonic() > deadline:
                     stop = f"time limit of {run.timeout_s}s exceeded"
-                elif (used := tree_memory_mb(proc.pid)) > run.memory_mb:
+                elif (used := box.memory_mb()) > run.memory_mb:
                     stop = f"memory limit of {run.memory_mb} MB exceeded ({used:.0f} MB used)"
-                if stop:
-                    break
-                time.sleep(self.poll_s)
+                elif sum(f.stat().st_size for f in work.rglob("*") if f.is_file()) > settings.max_work_mb * 1048576:
+                    stop = f"output limit of {settings.max_work_mb} MB exceeded"
+                else:
+                    time.sleep(min(self.poll_s, 0.5))
+            code = box.proc.returncode
         finally:
-            kill_tree(proc.pid)
-        if not stop and proc.returncode not in cmd.ok_codes:
-            stop = f"tool exited with code {proc.returncode}: {tail(logfile, 800).strip()}"
-        return stop, proc.returncode
+            box.close()
+        if not stop and code not in cmd.ok_codes:
+            stop = f"tool exited with code {code}: {tail(logfile, 800).strip()}"
+        return stop

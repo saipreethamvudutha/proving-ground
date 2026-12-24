@@ -1,4 +1,5 @@
 """Promptfoo: regression evals against an agent, checked by code."""
+import hashlib
 import json
 import shutil
 from pathlib import Path
@@ -42,7 +43,9 @@ class Promptfoo(Connector):
                       for c in suite["cases"]],
         }
         (workdir / "promptfooconfig.json").write_text(json.dumps(config, indent=1), "utf-8")
-        (workdir / "dataset.txt").write_text(suite["version"])
+        # The hash covers questions and checks, so an edited suite can never pass as the same version.
+        fingerprint = hashlib.sha256(json.dumps(config["tests"], sort_keys=True).encode()).hexdigest()[:12]
+        (workdir / "dataset.txt").write_text(f"{suite['version']}+{fingerprint}")
         repeats = max(1, min(int(run.params.get("repeats", 1)), 20))
         home = settings.tools_dir / "promptfoo-home"  # kept, so the official viewer shows these runs
         home.mkdir(parents=True, exist_ok=True)
@@ -53,6 +56,9 @@ class Promptfoo(Connector):
                  "PROMPTFOO_DISABLE_REMOTE_GENERATION": "true", "PROMPTFOO_DISABLE_SHARING": "1",
                  "USERPROFILE": str(workdir), "HOME": str(workdir)},
             ok_codes=(0, 100))  # 100 means some tests failed
+
+    def files(self, workdir: Path) -> list[Path]:
+        return [workdir / "results.json", workdir / "promptfooconfig.json"]
 
     def collect(self, run, workdir: Path) -> Outcome:
         out = workdir / "results.json"
@@ -68,5 +74,5 @@ class Promptfoo(Connector):
         errors = data["stats"]["errors"]
         summary = {"errors": errors, "tokens": data["stats"]["tokenUsage"].get("total", 0),
                    "median_latency_ms": lat[len(lat) // 2] if lat else None}
-        return Outcome(cases, [out, workdir / "promptfooconfig.json"], summary, (workdir / "dataset.txt").read_text(),
+        return Outcome(cases, summary, (workdir / "dataset.txt").read_text(),
                        broken=f"{errors} requests failed, broken checks: {broken}" if errors or broken else "")

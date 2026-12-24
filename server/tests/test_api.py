@@ -42,6 +42,8 @@ def test_refusals(client, target, monkeypatch):
         db.get(Target, target.id).approved = False
     assert client.post("/api/runs", json=body, headers=H).status_code == 403
     assert client.get("/api/runs/999999").status_code == 404
+    assert client.get(f"/api/runs/{10**30}").status_code == 422
+    assert client.get(f"/api/runs?before={10**30}").status_code == 422
 
 
 def test_evidence_is_sandboxed_and_tampering_blocks_it(client, target):

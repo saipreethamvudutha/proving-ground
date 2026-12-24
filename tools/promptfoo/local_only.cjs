@@ -1,4 +1,6 @@
-// Make every server in this process listen on 127.0.0.1 only.
+// Keep Promptfoo's viewer local and read-only: it listens on 127.0.0.1, answers
+// only its own address, never allows other origins, and accepts no writes.
+const http = require("node:http");
 const net = require("node:net");
 const listen = net.Server.prototype.listen;
 net.Server.prototype.listen = function (...args) {
@@ -8,4 +10,25 @@ net.Server.prototype.listen = function (...args) {
   }
   if (args[0] && typeof args[0] === "object" && "port" in args[0]) args[0] = { ...args[0], host: "127.0.0.1" };
   return listen.apply(this, args);
+};
+const hosts = new Set(["127.0.0.1:15500", "localhost:15500"]);
+const trusted = (req) =>
+  hosts.has(req.headers.host) &&
+  (!req.headers.origin || hosts.has(req.headers.origin.replace(/^http:\/\//, ""))) &&
+  !(["cross-site", "same-site"].includes(req.headers["sec-fetch-site"]) && req.headers["sec-fetch-mode"] !== "navigate");
+const emit = http.Server.prototype.emit;
+http.Server.prototype.emit = function (event, req, res, ...rest) {
+  if (event === "upgrade" && !trusted(req)) { res.destroy(); return true; }
+  if (event === "request") {
+    if (!trusted(req) || !["GET", "HEAD"].includes(req.method)) {
+      res.writeHead(403, { "Content-Type": "text/plain" });
+      res.end("This viewer is local and read-only. Start runs from Proving Ground.");
+      return true;
+    }
+    const setHeader = res.setHeader;
+    res.setHeader = function (name, value) {
+      return /^access-control-/i.test(name) ? this : setHeader.call(this, name, value);
+    };
+  }
+  return emit.call(this, event, req, res, ...rest);
 };

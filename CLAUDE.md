@@ -26,13 +26,12 @@ actual state before continuing.
 export DOCKER_HOST=npipe:////./pipe/docker_engine          # see D2
 .venv/Scripts/python scripts/init_env.py                   # adds missing settings to .env
 docker compose --env-file .env -f deploy/compose.yml up -d --wait
-podman build -t localhost/pg-agent:1.0 targets/agent
+podman build -t localhost/pg-agent:1.1 targets/agent
 docker compose --env-file .env -f targets/compose.yml up -d --no-build
-.venv/Scripts/python scripts/relay.py                      # keep running: model relay
 (cd server && ../.venv/Scripts/alembic upgrade head && ../.venv/Scripts/python -m pg.seed)
-(cd server && ../.venv/Scripts/python -m pg api)           # http://127.0.0.1:8100
-(cd server && ../.venv/Scripts/python -m pg worker)
-(cd server && ../.venv/Scripts/python -m pg promptfoo-ui)  # http://127.0.0.1:15500
+(cd server && ../.venv/Scripts/python -m pg up)            # API, worker, relay, viewer
 ```
+Dashboard http://127.0.0.1:8100, Promptfoo viewer http://127.0.0.1:15500. Each service can
+also run alone: `python -m pg api | worker | relay | promptfoo-ui`.
 Tests: `(cd server && ../.venv/Scripts/python -m pytest -q)`, `(cd web && npm run build && npx playwright test)`
 (needs the whole stack running), `.venv/Scripts/python scripts/check_isolation.py`.

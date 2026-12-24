@@ -1,9 +1,9 @@
 """HTTP API. Requests only read data or change the queue. They never run a tool."""
 import socket
-from typing import Literal
+from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Path, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -40,10 +40,12 @@ def db():
 
 
 Db = Depends(db)
+MAX_ID = 2**63 - 1
+Id = Annotated[int, Path(ge=1, le=MAX_ID)]
 
 
 class NewRun(BaseModel):
-    target_id: int
+    target_id: int = Field(ge=1, le=2**31 - 1)
     tool: str
     params: dict[Literal["suite", "repeats", "prompts"], str | int] = Field(default_factory=dict)
     timeout_s: int = Field(default=900, ge=10, le=7200)
@@ -60,7 +62,7 @@ def reachable(url: str) -> bool:
 
 def run_json(r: Run, target: Target) -> dict:
     keys = ("id", "tool", "category", "trigger", "status", "summary", "progress", "error", "tool_version",
-            "dataset_version", "target_version", "attempts", "cancel_requested", "created_at", "started_at",
+            "dataset_version", "target_version", "model_version", "attempts", "cancel_requested", "created_at", "started_at",
             "finished_at", "params", "timeout_s")
     return {k: getattr(r, k) for k in keys} | {"target": target.name, "target_id": target.id}
 
@@ -105,7 +107,7 @@ def overview(s: DbSession = Db):
 
 
 @app.get("/api/runs")
-def runs(tool: str | None = None, before: int | None = None, limit: int = 50, s: DbSession = Db):
+def runs(tool: str | None = None, before: Annotated[int | None, Query(ge=1, le=MAX_ID)] = None, limit: int = 50, s: DbSession = Db):
     q = select(Run, Target).join(Target).order_by(Run.id.desc()).limit(max(1, min(limit, 200)))
     if tool:
         q = q.where(Run.tool == tool)
@@ -130,7 +132,7 @@ def start(body: NewRun, s: DbSession = Db):
 
 
 @app.post("/api/runs/{run_id}/cancel", status_code=202)
-def cancel(run_id: int, s: DbSession = Db):
+def cancel(run_id: Id, s: DbSession = Db):
     find(s, Run, run_id)
     if not queue.cancel(s, run_id, "local user"):
         raise HTTPException(409, "run already finished")
@@ -138,7 +140,7 @@ def cancel(run_id: int, s: DbSession = Db):
 
 
 @app.get("/api/runs/{run_id}")
-def run_detail(run_id: int, s: DbSession = Db):
+def run_detail(run_id: Id, s: DbSession = Db):
     run = find(s, Run, run_id)
     results = s.scalars(select(Result).where(Result.run_id == run_id).order_by(Result.id).limit(2000))
     files = s.scalars(select(Evidence).where(Evidence.run_id == run_id).order_by(Evidence.id))
@@ -156,7 +158,7 @@ def intact(s: DbSession, evidence_id: int) -> Evidence:
 
 
 @app.get("/api/evidence/{evidence_id}")
-def raw(evidence_id: int, s: DbSession = Db):
+def raw(evidence_id: Id, s: DbSession = Db):
     """The exact stored bytes, always as plain text, because tool output is hostile."""
     ev = intact(s, evidence_id)
     return FileResponse(settings.evidence_dir / ev.path, media_type="text/plain; charset=utf-8",
@@ -171,16 +173,35 @@ MEMORY_STORAGE = """<script>for (const name of ["localStorage", "sessionStorage"
 }</script>"""
 
 
-@app.get("/api/evidence/{evidence_id}/view")
-def view(evidence_id: int, s: DbSession = Db):
-    """A tool's HTML report, in a sandbox with no network and no access to this app."""
+def report_html(s: DbSession, evidence_id: int) -> str:
     ev = intact(s, evidence_id)
     if not ev.name.endswith(".html"):
         raise HTTPException(404, "not a report")
-    html = (settings.evidence_dir / ev.path).read_text("utf-8", "replace")
+    return (settings.evidence_dir / ev.path).read_text("utf-8", "replace")
+
+
+@app.get("/api/evidence/{evidence_id}/view")
+def view(evidence_id: Id, s: DbSession = Db):
+    """A tool's HTML report inside a frame that may only ever show this server.
+
+    A sandbox alone lets a script leak data by navigating away. The wrapper's
+    frame-src stops that.
+    """
+    report_html(s, evidence_id)
+    return HTMLResponse(f"""<!doctype html><html lang="en"><title>Tool report</title>
+<style>html,body,iframe{{margin:0;border:0;width:100%;height:100%;display:block}}</style>
+<iframe title="Tool report" sandbox="allow-scripts" src="/api/evidence/{evidence_id}/content"></iframe></html>""", headers={
+        "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; frame-src 'self'; frame-ancestors 'none'"})
+
+
+@app.get("/api/evidence/{evidence_id}/content")
+def content(evidence_id: Id, request: Request, s: DbSession = Db):
+    if request.headers.get("sec-fetch-dest") != "iframe":
+        raise HTTPException(403, "reports open only inside the viewer")
+    html = report_html(s, evidence_id)
     return HTMLResponse(html.replace("<head>", "<head>" + MEMORY_STORAGE, 1), headers={
         "Content-Security-Policy": "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; "
-                                   "style-src 'unsafe-inline'; img-src data:"})
+                                   "style-src 'unsafe-inline'; img-src data:; frame-ancestors 'self'"})
 
 
 @app.get("/api/activity")

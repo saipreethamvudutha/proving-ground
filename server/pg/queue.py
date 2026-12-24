@@ -2,6 +2,7 @@
 from datetime import timedelta
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
+from .clean import clean
 from .config import settings
 from .models import Activity, Run, Target
 
@@ -53,7 +54,7 @@ def claim(db: Session, worker_id: str) -> Run | None:
 def heartbeat(db: Session, run_id: int, worker_id: str, progress: str) -> str:
     """Renew the lease. Returns 'ok', 'cancel' or 'lost'."""
     row = db.execute(update(Run).where(Run.id == run_id, Run.worker_id == worker_id, Run.status == "running")
-                     .values(lease_until=func.now() + timedelta(seconds=settings.lease_seconds), progress=progress[-500:])
+                     .values(lease_until=func.now() + timedelta(seconds=settings.lease_seconds), progress=clean(progress)[-500:])
                      .returning(Run.cancel_requested)).first()
     return "lost" if row is None else "cancel" if row[0] else "ok"
 

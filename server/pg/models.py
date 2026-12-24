@@ -57,6 +57,7 @@ class Run(Base):
     tool_version: Mapped[str] = mapped_column(String(60), server_default="")
     dataset_version: Mapped[str] = mapped_column(String(80), server_default="")
     target_version: Mapped[str] = mapped_column(String(50), server_default="")
+    model_version: Mapped[str] = mapped_column(String(150), server_default="")
     timeout_s: Mapped[int]
     memory_mb: Mapped[int]
     attempts: Mapped[int] = mapped_column(server_default="0")

@@ -1,5 +1,6 @@
 import json
 import sys
+import time
 from pathlib import Path
 from pg.connectors.base import Case, Command, Connector, Health, Outcome
 
@@ -12,6 +13,13 @@ SCRIPTS = {
     "hang": "import subprocess,sys,time;p=subprocess.Popen([sys.executable,'-c','import time;time.sleep(120)']);"
             "print('CHILD',p.pid,flush=True);time.sleep(120)",
     "memory": "x=bytearray(400*1024*1024);import time;time.sleep(120)",
+    "orphan": "import subprocess,sys;c=\"import subprocess,sys;p=subprocess.Popen([sys.executable,'-c','import time;time.sleep(60)']);"
+              "print('ORPHAN',p.pid,flush=True)\";subprocess.run([sys.executable,'-c',c]);open('out.json','w').write('[true]');"
+              "import time;time.sleep(float(sys.argv[1]) if len(sys.argv)>1 else 1)",
+    "garbage": "open('out.json','w').write('{not json')",
+    "hostile": "print('a'+chr(0)+'b',flush=True);import time;time.sleep(.5);open('out.json','w').write('[true]')",
+    "partial": "open('out.json','w').write('[true]');raise SystemExit(3)",
+    "slow": "open('out.json','w').write('[true]')",
     "env": "import os,json;json.dump([not any('PG_DATABASE' in k or 'PASSWORD' in k for k in os.environ)],open('out.json','w'))",
 }
 
@@ -29,7 +37,13 @@ class FakeTool(Connector):
     def command(self, run, target, workdir):
         return Command([sys.executable, "-c", SCRIPTS[run.params["mode"]]])
 
+    def files(self, workdir: Path):
+        return [workdir / "out.json"]
+
     def collect(self, run, workdir: Path):
         out = workdir / "out.json"
-        return Outcome([Case(f"c{i}", ok, {}, out.name) for i, ok in enumerate(json.loads(out.read_text()))], [out],
+        if run.params["mode"] == "slow":
+            time.sleep(4)
+        detail = {"text": "a\x00b\ud800", "n": float("nan")} if run.params["mode"] == "hostile" else {}
+        return Outcome([Case(f"c{i}", ok, detail, out.name) for i, ok in enumerate(json.loads(out.read_text()))],
                        broken="check threw" if run.params["mode"] == "broken" else "")

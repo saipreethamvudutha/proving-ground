@@ -23,7 +23,6 @@ class Case:
 @dataclass
 class Outcome:
     cases: list[Case]
-    files: list[Path]
     summary: dict = field(default_factory=dict)
     dataset_version: str = ""
     broken: str = ""  # set when results cannot be trusted; the run ends as error
@@ -51,6 +50,12 @@ class Connector(ABC):
 
     @abstractmethod
     def collect(self, run: Run, workdir: Path) -> Outcome: ...
+
+    def files(self, workdir: Path) -> list[Path]:
+        """Raw output worth keeping, also after a crash. Missing files are fine."""
+        return []
+
+    uses_model: bool = True
 
     def progress(self, log_tail: str) -> str:
         lines = [ln.strip() for ln in log_tail.replace("\r", "\n").splitlines() if ln.strip()]

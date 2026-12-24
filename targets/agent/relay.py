@@ -34,17 +34,21 @@ def accept_dialers():
     srv = socket.create_server(("0.0.0.0", 8190))
     while True:
         conn, _ = srv.accept()
+        # One thread each, so a slow or hostile client cannot block the others.
+        threading.Thread(target=admit, args=(conn,), daemon=True).start()
+
+
+def admit(conn):
+    try:
         conn.settimeout(5)
         f = conn.makefile("rwb")
-        try:
-            ok = hmac.compare_digest(str(read_line(f).get("token", "")), TOKEN)
-        except (OSError, ValueError, AttributeError):
-            ok = False
-        if ok:
+        if hmac.compare_digest(str(read_line(f)["token"]).encode("utf-8", "replace"), TOKEN.encode()):
             conn.settimeout(240)
             idle.put((conn, f))
-        else:
-            conn.close()
+            return
+    except Exception:  # anything unexpected means the client is not our dialer
+        pass
+    conn.close()
 
 
 class ModelEndpoint(BaseHTTPRequestHandler):
@@ -54,7 +58,10 @@ class ModelEndpoint(BaseHTTPRequestHandler):
         if self.path != "/v1/chat/completions" or not 0 < size < LIMIT:
             status, body = 404, {"error": "not available"}
         else:
-            request = json.loads(self.rfile.read(size))
+            try:
+                request = json.loads(self.rfile.read(size))
+            except ValueError:
+                request = None
             for _ in range(5):  # skip connections that died while idle
                 try:
                     conn, f = idle.get(timeout=30)
@@ -118,10 +125,12 @@ def serve():
 
 
 def call_model(request):
+    if not isinstance(request, dict) or not isinstance(request.get("messages", []), list):
+        return {"status": 400, "body": {"error": "invalid request"}}
     if request.get("model") != MODEL:
         return {"status": 403, "body": {"error": "model not allowed"}}
     keep = {k: request[k] for k in ("model", "messages", "tools", "temperature", "seed") if k in request}
-    keep["max_tokens"] = min(int(request.get("max_tokens") or 400), 800)
+    keep["max_tokens"] = max(1, min(request["max_tokens"], 800)) if type(request.get("max_tokens")) is int else 400
     req = urllib.request.Request("http://127.0.0.1:11434/v1/chat/completions", json.dumps(keep).encode(),
                                  {"Content-Type": "application/json"})
     try:
@@ -143,7 +152,11 @@ def dial_forever():
                 f.flush()
                 while True:
                     request = read_line(f)
-                    f.write(json.dumps(call_model(request)).encode() + b"\n")
+                    try:
+                        reply = call_model(request)
+                    except Exception as exc:  # a bad request must not end the dialer
+                        reply = {"status": 400, "body": {"error": type(exc).__name__}}
+                    f.write(json.dumps(reply).encode() + b"\n")
                     f.flush()
         except (OSError, ValueError):
             time.sleep(2)

@@ -10,7 +10,9 @@ Updated 2026-12-24.
   checks on each agent, real Promptfoo and garak runs on both agents
 
 ## In progress
-- M1 review by a fresh agent. M1 is not passed until its real problems are fixed.
+- Interface rebuild, then M2. M1 review found 12 problems; all are fixed except that
+  the browser tests are being rewritten with the new interface.
+- Runs 1 and 2 are stored as "failed" but had broken checks. Never use them as baselines.
 
 ## Not tested yet
 - Platform services in Linux containers (planned for M6)
