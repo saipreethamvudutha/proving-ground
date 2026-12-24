@@ -119,6 +119,8 @@ class Worker:
             total = len(outcome.cases)
             # No tests ran is a failure, never a pass.
             status, error = ("failed", "no tests ran") if total == 0 else ("passed" if passed == total else "failed", "")
+            if outcome.broken:
+                status, error = "error", outcome.broken[:2000]
             owned = queue.finish(db, run.id, self.id, status, error=error, tool_version=health.version,
                                  dataset_version=outcome.dataset_version,
                                  summary={**outcome.summary, "passed": passed, "total": total})

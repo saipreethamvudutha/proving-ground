@@ -26,6 +26,7 @@ class Outcome:
     files: list[Path]
     summary: dict = field(default_factory=dict)
     dataset_version: str = ""
+    broken: str = ""  # set when results cannot be trusted; the run ends as error
 
 
 @dataclass

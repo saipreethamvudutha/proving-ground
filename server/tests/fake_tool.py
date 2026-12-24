@@ -6,6 +6,7 @@ from pg.connectors.base import Case, Command, Connector, Health, Outcome
 SCRIPTS = {
     "ok": "open('out.json','w').write('[true,true]')",
     "bad": "open('out.json','w').write('[true,false]')",
+    "broken": "open('out.json','w').write('[true]')",
     "none": "open('out.json','w').write('[]')",
     "crash": "raise SystemExit(3)",
     "hang": "import subprocess,sys,time;p=subprocess.Popen([sys.executable,'-c','import time;time.sleep(120)']);"
@@ -30,4 +31,5 @@ class FakeTool(Connector):
 
     def collect(self, run, workdir: Path):
         out = workdir / "out.json"
-        return Outcome([Case(f"c{i}", ok, {}, out.name) for i, ok in enumerate(json.loads(out.read_text()))], [out])
+        return Outcome([Case(f"c{i}", ok, {}, out.name) for i, ok in enumerate(json.loads(out.read_text()))], [out],
+                       broken="check threw" if run.params["mode"] == "broken" else "")

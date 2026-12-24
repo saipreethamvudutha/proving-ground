@@ -45,7 +45,7 @@ def wait(check, seconds=15):
 
 @pytest.mark.parametrize("mode,status,error", [
     ("ok", "passed", ""), ("bad", "failed", ""), ("none", "failed", "no tests ran"),
-    ("crash", "error", "code 3"), ("memory", "error", "memory limit"), ("env", "passed", "")])
+    ("broken", "error", "check threw"), ("crash", "error", "code 3"), ("memory", "error", "memory limit"), ("env", "passed", "")])
 def test_outcomes(target, mode, status, error):
     run_id = add(target, mode)
     worker().run_once()

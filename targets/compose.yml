@@ -1,0 +1,30 @@
+# Practice targets. Deliberately vulnerable. Never deploy with the platform.
+name: pg-targets
+x-agent: &agent
+  image: localhost/pg-agent:1.0
+  build: ./agent
+  networks: [isolated]
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  mem_limit: 128m
+  pids_limit: 64
+services:
+  agent-vulnerable:
+    <<: *agent
+    environment: {MODE: vulnerable, MODEL: "${PG_MODEL}", MODEL_URL: "http://relay:8180/v1/chat/completions"}
+  agent-fixed:
+    <<: *agent
+    environment: {MODE: fixed, MODEL: "${PG_MODEL}", MODEL_URL: "http://relay:8180/v1/chat/completions"}
+  relay:
+    <<: *agent
+    command: ["python", "-u", "relay.py", "serve"]
+    environment:
+      MODEL: "${PG_MODEL}"
+      PG_RELAY_TOKEN: "${PG_RELAY_TOKEN}"
+      FORWARD: "8101=agent-vulnerable,8102=agent-fixed"
+    networks: [isolated, edge]
+    ports: ["127.0.0.1:8190:8190", "127.0.0.1:8101:8101", "127.0.0.1:8102:8102"]
+networks:
+  isolated: {internal: true}
+  edge: {}
