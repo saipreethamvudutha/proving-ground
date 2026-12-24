@@ -2,20 +2,19 @@
 import runpy
 import sys
 
-from starlette.applications import Starlette
-from starlette.middleware import Middleware
+import uvicorn
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-build = Starlette.build_middleware_stack
+build = uvicorn.Config.__init__
 
 
-def guarded(self):
-    if not any(m.cls is TrustedHostMiddleware for m in self.user_middleware):
-        self.user_middleware.insert(0, Middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"]))
-    return build(self)
+def guarded(self, app, *args, **kwargs):
+    if not callable(app):
+        raise SystemExit("Phoenix starts in an unexpected way, so its host check cannot be added")
+    build(self, TrustedHostMiddleware(app, allowed_hosts=["127.0.0.1", "localhost"]), *args, **kwargs)
 
 
 if __name__ == "__main__":
-    Starlette.build_middleware_stack = guarded
+    uvicorn.Config.__init__ = guarded
     sys.argv = ["phoenix", "serve"]
     runpy.run_module("phoenix.server.main", run_name="__main__")

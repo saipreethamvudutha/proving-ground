@@ -1,0 +1,51 @@
+# Runs on your own runner next to the platform, because the models and the practice targets are only reachable there.
+# It never runs for a pull request: outside code must not reach that machine.
+name: Weekly
+on:
+  schedule:
+    - cron: "15 3 * * 0"
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read  # to copy evidence
+concurrency:
+  group: platform  # one model-heavy job at a time
+jobs:
+  test:
+    runs-on: [self-hosted, proving-ground]
+    timeout-minutes: 480
+    environment: proving-ground
+    env:
+      PG_URL: ${{ vars.PG_URL }}
+      PG_TOKEN: ${{ secrets.PG_TOKEN }}
+      AGENT: ${{ vars.PG_AGENT_TARGET }}
+      WEB: ${{ vars.PG_WEB_TARGET }}
+      CODE: ${{ vars.PG_CODE_TARGET }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - if: always()
+        run: python3 scripts/ci.py run --target "$AGENT" --tool promptfoo --suite quality
+      - if: always()
+        run: python3 scripts/ci.py run --target "$AGENT" --tool inspect --suite conversations
+      - if: always()
+        run: python3 scripts/ci.py run --target "$AGENT" --tool garak --wait 120
+      - if: always()
+        run: python3 scripts/ci.py run --target "$AGENT" --tool pyrit --wait 120
+      - if: always()
+        run: python3 scripts/ci.py run --target "$WEB" --tool zap --minutes 10 --report-only
+      - if: always()
+        run: python3 scripts/ci.py run --target "$WEB" --tool nuclei --report-only
+      - if: always()
+        run: python3 scripts/ci.py run --target "$CODE" --tool semgrep --report-only
+      - if: always()
+        run: python3 scripts/ci.py run --target "$CODE" --tool trivy --report-only
+      - name: Copy evidence out of GitHub before it expires
+        if: always()
+        run: python3 scripts/ci.py keep --days 85 --out "$ARCHIVE"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARCHIVE: ${{ vars.PG_ARCHIVE_DIR }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: { name: evidence-weekly, path: results, retention-days: 90 }

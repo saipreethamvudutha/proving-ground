@@ -10,6 +10,10 @@ wanted = {
     "PG_DATABASE_URL": f"postgresql+psycopg://pg:{password}@127.0.0.1:55432/pg",
     "PG_RELAY_TOKEN": secrets.token_urlsafe(24),
     "PG_MODEL": "ibm/granite4:tiny-h",
+    # For the practice sign-on server. Sign-on itself is switched on with PG_OIDC_ISSUER.
+    "PG_OIDC_CLIENT_SECRET": secrets.token_urlsafe(24),
+    "PG_KEYCLOAK_ADMIN_PASSWORD": secrets.token_urlsafe(24),
+    "PG_PRACTICE_PASSWORD": secrets.token_urlsafe(16),
 }
 added = {k: v for k, v in wanted.items() if k not in have}
 with path.open("a", newline="\n") as f:

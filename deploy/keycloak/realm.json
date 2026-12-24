@@ -1,0 +1,154 @@
+{
+  "realm": "proving-ground",
+  "enabled": true,
+  "sslRequired": "external",
+  "registrationAllowed": false,
+  "bruteForceProtected": true,
+  "roles": {
+    "realm": [
+      {
+        "name": "auditor",
+        "description": "May read and export, but change nothing"
+      },
+      {
+        "name": "tester",
+        "description": "May also start runs and work on findings"
+      },
+      {
+        "name": "reviewer",
+        "description": "May also approve evidence, baselines, accepted risks and schedules, and stop everything"
+      },
+      {
+        "name": "admin",
+        "description": "May also manage projects, targets, people and tokens"
+      }
+    ]
+  },
+  "clients": [
+    {
+      "clientId": "proving-ground",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "secret": "${PG_OIDC_CLIENT_SECRET}",
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "redirectUris": [
+        "http://127.0.0.1:8100/auth/callback",
+        "http://127.0.0.1:8111/auth/callback"
+      ],
+      "webOrigins": [],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "http://127.0.0.1:8100/##http://127.0.0.1:8111/"
+      },
+      "protocolMappers": [
+        {
+          "name": "roles",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-realm-role-mapper",
+          "config": {
+            "claim.name": "roles",
+            "jsonType.label": "String",
+            "multivalued": "true",
+            "id.token.claim": "true",
+            "access.token.claim": "false",
+            "userinfo.token.claim": "false"
+          }
+        }
+      ]
+    }
+  ],
+  "users": [
+    {
+      "username": "auditor",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Auditor",
+      "lastName": "Practice",
+      "email": "auditor@example.test",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${PG_PRACTICE_PASSWORD}",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "auditor"
+      ]
+    },
+    {
+      "username": "tester",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Tester",
+      "lastName": "Practice",
+      "email": "tester@example.test",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${PG_PRACTICE_PASSWORD}",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "tester"
+      ]
+    },
+    {
+      "username": "reviewer",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Reviewer",
+      "lastName": "Practice",
+      "email": "reviewer@example.test",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${PG_PRACTICE_PASSWORD}",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "reviewer"
+      ]
+    },
+    {
+      "username": "admin",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Admin",
+      "lastName": "Practice",
+      "email": "admin@example.test",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${PG_PRACTICE_PASSWORD}",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "admin"
+      ]
+    },
+    {
+      "username": "nobody",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Nobody",
+      "lastName": "Practice",
+      "email": "nobody@example.test",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${PG_PRACTICE_PASSWORD}",
+          "temporary": false
+        }
+      ],
+      "realmRoles": []
+    }
+  ]
+}

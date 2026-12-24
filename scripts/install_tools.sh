@@ -48,6 +48,7 @@ install_semgrep() {
   # Rules use the Semgrep Rules License. They are downloaded for local use and never shipped with this repo.
   local want; want=$(cat tools/semgrep-rules.commit)
   [ -d "$TOOLS/semgrep-rules/.git" ] || git init -q "$TOOLS/semgrep-rules"
+  git -C "$TOOLS/semgrep-rules" sparse-checkout set python dockerfile yaml typescript javascript  # other folders hold file names Windows refuses
   git -C "$TOOLS/semgrep-rules" fetch -q --depth 1 https://github.com/semgrep/semgrep-rules "$want"
   git -C "$TOOLS/semgrep-rules" -c advice.detachedHead=false checkout -q "$want"
 }

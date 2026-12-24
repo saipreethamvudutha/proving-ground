@@ -9,5 +9,7 @@ export default defineConfig({
     { name: "empty", testMatch: "empty.spec.ts" },
     { name: "data", testMatch: "data.setup.ts", dependencies: ["empty"], timeout: 170_000 },
     { name: "app", testMatch: "app.spec.ts", dependencies: ["data"] },
+    { name: "stop", testMatch: "stop.spec.ts", dependencies: ["app"] },
+    ...(process.env.PG_PRACTICE_PASSWORD ? [{ name: "signon", testMatch: "signon.spec.ts" }] : []),
   ],
 });

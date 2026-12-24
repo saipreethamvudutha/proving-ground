@@ -1,0 +1,218 @@
+[
+ {
+  "rule": "dangerous-subprocess-use-audit",
+  "place": "scripts/",
+  "reason": "Fixed program and argument list without a shell. Nothing from a request reaches it unchecked.",
+  "until": "2027-03-24"
+ },
+ {
+  "rule": "dangerous-subprocess-use-audit",
+  "place": "server/pg/__main__.py",
+  "reason": "Fixed program and argument list without a shell. Nothing from a request reaches it unchecked.",
+  "until": "2027-03-24"
+ },
+ {
+  "rule": "dangerous-subprocess-use-audit",
+  "place": "server/pg/connectors/scanners.py",
+  "reason": "Fixed program and argument list without a shell. Nothing from a request reaches it unchecked.",
+  "until": "2027-03-24"
+ },
+ {
+  "rule": "dangerous-subprocess-use-audit",
+  "place": "server/pg/contain.py",
+  "reason": "Fixed program and argument list without a shell. Nothing from a request reaches it unchecked.",
+  "until": "2027-03-24"
+ },
+ {
+  "rule": "dangerous-subprocess-use-audit",
+  "place": "server/pg/container.py",
+  "reason": "Fixed program and argument list without a shell. Nothing from a request reaches it unchecked.",
+  "until": "2027-03-24"
+ },
+ {
+  "rule": "unchecked-subprocess-call",
+  "place": "server/pg/__main__.py",
+  "reason": "The return code is passed on by sys.exit.",
+  "until": "2027-03-24"
+ },
+ {
+  "rule": "formatted-sql-query",
+  "place": "scripts/check_signon.py",
+  "reason": "Only fixed names written in the same file are put into the statement. Table and database names cannot be parameters.",
+  "until": "2027-03-24"
+ },
+ {
+  "rule": "sqlalchemy-execute-raw-query",
+  "place": "scripts/check_signon.py",
+  "reason": "Only fixed names written in the same file are put into the statement. Table and database names cannot be parameters.",
+  "until": "2027-03-24"
+ },
+ {
+  "rule": "formatted-sql-query",
+  "place": "scripts/e2e.py",
+  "reason": "Only fixed names written in the same file are put into the statement. Table and database names cannot be parameters.",
+  "until": "2027-03-24"
+ },
+ {
+  "rule": "sqlalchemy-execute-raw-query",
+  "place": "scripts/e2e.py",
+  "reason": "Only fixed names written in the same file are put into the statement. Table and database names cannot be parameters.",
+  "until": "2027-03-24"
+ },
+ {
+  "rule": "formatted-sql-query",
+  "place": "server/migrations/versions/0005_enterprise.py",
+  "reason": "Only fixed names written in the same file are put into the statement. Table and database names cannot be parameters.",
+  "until": "2027-03-24"
+ },
+ {
+  "rule": "sqlalchemy-execute-raw-query",
+  "place": "server/migrations/versions/0005_enterprise.py",
+  "reason": "Only fixed names written in the same file are put into the statement. Table and database names cannot be parameters.",
+  "until": "2027-03-24"
+ },
+ {
+  "rule": "arbitrary-sleep",
+  "place": "scripts/check_signon.py",
+  "reason": "Waits for a service to start.",
+  "until": "2027-03-24"
+ },
+ {
+  "rule": "arbitrary-sleep",
+  "place": "server/pg/__main__.py",
+  "reason": "Pause of the supervisor loop.",
+  "until": "2027-03-24"
+ },
+ {
+  "rule": "arbitrary-sleep",
+  "place": "server/pg/worker.py",
+  "reason": "Pause of the queue loop.",
+  "until": "2027-03-24"
+ },
+ {
+  "rule": "avoid-pickle",
+  "place": "scripts/make_samples.py",
+  "reason": "Writes the planted unsafe model file. It is never loaded.",
+  "until": "2027-03-24"
+ },
+ {
+  "rule": "dynamic-urllib-use-detected",
+  "place": "scripts/lock_hashes.py",
+  "reason": "Always https://pypi.org.",
+  "until": "2027-03-24"
+ },
+ {
+  "rule": "dynamic-urllib-use-detected",
+  "place": "tools/deepeval/judge.py",
+  "reason": "The address comes from our own settings, not from a target.",
+  "until": "2027-03-24"
+ },
+ {
+  "rule": "dynamic-urllib-use-detected",
+  "place": "tools/inspect/agent_bench.py",
+  "reason": "The address comes from the approved target list.",
+  "until": "2027-03-24"
+ },
+ {
+  "rule": "string-concat-in-list",
+  "place": "server/pg/connectors/promptfoo.py",
+  "reason": "One long line of generated JavaScript, split on purpose.",
+  "until": "2027-03-24"
+ },
+ {
+  "rule": "use-defusedcsv",
+  "place": "server/pg/reports.py",
+  "reason": "The file neutralises formulas itself, and a test checks it.",
+  "until": "2027-03-24"
+ },
+ {
+  "rule": "js-open-redirect-from-function",
+  "place": "web/src/main.tsx",
+  "reason": "The address comes from our own API and points to the configured sign-on server.",
+  "until": "2027-03-24"
+ },
+ {
+  "rule": "GHSA-rr9w-vmjp-9cg9",
+  "place": " pillow 13.0.0",
+  "reason": "No fixed version exists. ImageMath is not used.",
+  "until": "2027-03-24"
+ },
+ {
+  "rule": "CVE-2026-137940",
+  "place": " pillow 13.0.0",
+  "reason": "No fixed version exists. ImageMath is not used.",
+  "until": "2027-03-24"
+ },
+ {
+  "rule": "GHSA-p9cj-vqc4-6qf6",
+  "place": "garak.txt transformers",
+  "reason": "garak 0.18.0 requires transformers below 5.20. The flaw is in 'transformers serve', which is never started.",
+  "until": "2027-03-24"
+ },
+ {
+  "rule": "GHSA-8w9h-qcf8-jg86",
+  "place": "phoenix.txt orjson",
+  "reason": "No fixed version exists. The trace viewer only accepts traces from this machine, but they can contain hostile answers, so look for an update first.",
+  "until": "2027-03-24"
+ },
+ {
+  "rule": "GHSA-gxwc-9pfr-x84p",
+  "place": "phoenix.txt orjson",
+  "reason": "No fixed version exists. The trace viewer only accepts traces from this machine, but they can contain hostile answers, so look for an update first.",
+  "until": "2027-03-24"
+ },
+ {
+  "rule": "GHSA-x24x-6cph-g679",
+  "place": "phoenix.txt orjson",
+  "reason": "No fixed version exists. The trace viewer only accepts traces from this machine, but they can contain hostile answers, so look for an update first.",
+  "until": "2027-03-24"
+ },
+ {
+  "rule": "GHSA-xx49-6mph-j9xm",
+  "place": "phoenix.txt orjson",
+  "reason": "No fixed version exists. The trace viewer only accepts traces from this machine, but they can contain hostile answers, so look for an update first.",
+  "until": "2027-03-24"
+ },
+ {
+  "rule": "GHSA-5h93-6whr-6q8j",
+  "place": "semgrep.txt mcp",
+  "reason": "Semgrep 1.190.0 requires exactly this version. Its MCP mode is never started.",
+  "until": "2027-03-24"
+ },
+ {
+  "rule": "GHSA-84m7-p3x7-pcfv",
+  "place": "semgrep.txt mcp",
+  "reason": "Semgrep 1.190.0 requires exactly this version. Its MCP mode is never started.",
+  "until": "2027-03-24"
+ },
+ {
+  "rule": "GHSA-qx49-fqc8-xw99",
+  "place": "semgrep.txt mcp",
+  "reason": "Semgrep 1.190.0 requires exactly this version. Its MCP mode is never started.",
+  "until": "2027-03-24"
+ },
+ {
+  "rule": "GHSA-rwrf-2pqf-9j8j",
+  "place": "semgrep.txt mcp",
+  "reason": "Semgrep 1.190.0 requires exactly this version. Its MCP mode is never started.",
+  "until": "2027-03-24"
+ },
+ {
+  "rule": "GHSA-w4fh-qvv9-3v23",
+  "place": "semgrep.txt mcp",
+  "reason": "Semgrep 1.190.0 requires exactly this version. Its MCP mode is never started.",
+  "until": "2027-03-24"
+ },
+ {
+  "rule": "GHSA-53pm-wgxf-c6qf",
+  "place": "semgrep.txt wcmatch",
+  "reason": "Semgrep 1.190.0 requires version 8. It can only slow a scan down, and every scan has a time limit.",
+  "until": "2027-03-24"
+ },
+ {
+  "rule": "GHSA-5fhc-4v76-7q52",
+  "place": "semgrep.txt wcmatch",
+  "reason": "Semgrep 1.190.0 requires version 8. It can only slow a scan down, and every scan has a time limit.",
+  "until": "2027-03-24"
+ }
+]

@@ -155,11 +155,77 @@ test("errors are shown, and stale data stays visible", async ({ page }) => {
   await page.reload(); await expect(page.getByRole("alert").first()).toContainText("Could not load");
 });
 
+test("a run started by hand needs a review before it counts", async ({ page, request }) => {
+  await page.goto(`/#/run/${await suiteRun(request, "fixed")}`);
+  await expect(page.getByText("counts as evidence only after a review")).toBeVisible();
+  const [pack] = await Promise.all([page.waitForEvent("download"), page.getByRole("link", { name: "Evidence package" }).click()]);
+  expect(pack.suggestedFilename()).toMatch(/\.zip$/);
+  await page.getByRole("button", { name: "Reject" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Reject run" }).click(); await expect(dialog).toBeVisible();
+  await dialog.getByLabel("Reason").fill("Wrong model was loaded"); await dialog.getByRole("button", { name: "Reject run" }).click();
+  await expect(page.getByText("Rejected by local user")).toBeVisible();
+  await page.goto("/"); await expect(page.getByText(/was rejected by local user/)).toBeVisible();
+});
+
+test("schedules can be added and switched off", async ({ page }) => {
+  await page.goto("/#/schedules");
+  await page.getByLabel("Tool").selectOption("gitleaks"); await page.getByLabel("Day").selectOption("Sunday"); await page.getByLabel("Time (UTC)").fill("04:30");
+  await page.getByRole("button", { name: "Add schedule" }).click();
+  await expect(page.getByRole("cell", { name: "Sunday, 04:30 UTC" })).toBeVisible();
+  await page.getByRole("button", { name: /Switch off gitleaks/ }).click();
+  await expect(page.getByRole("button", { name: /Switch on gitleaks/ })).toBeVisible();
+});
+
+test("SARIF goes out, comes back in and never repeats a finding", async ({ page, request }) => {
+  await page.goto("/#/findings");
+  const [sarif] = await Promise.all([page.waitForEvent("download"), page.getByRole("link", { name: "SARIF", exact: true }).click()]);
+  const [pdf] = await Promise.all([page.waitForEvent("download"), page.getByRole("link", { name: "PDF" }).click()]);
+  expect(pdf.suggestedFilename()).toMatch(/\.pdf$/);
+  const count = async () => (await (await request.get("/api/findings?target_id=5")).json()).length as number;
+  let after = 0;
+  for (const _ of [1, 2]) {
+    await page.goto("/#/findings"); await page.getByRole("button", { name: "Import SARIF" }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByLabel("Target").selectOption({ label: "Juice Shop" }); await dialog.getByLabel(/^File/).setInputFiles(await sarif.path().then(async (p) => ({ name: "x.sarif", mimeType: "application/json", buffer: (await import("node:fs")).readFileSync(p) })));
+    await dialog.getByRole("button", { name: "Import file" }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toContainText(/Run \d+/);
+    if (after) expect(await count()).toBe(after); else after = await count();
+  }
+  expect(after).toBeGreaterThan(5);
+});
+
+test("a new target needs approval before anything can test it", async ({ page }) => {
+  const name = `Browser target ${Date.now()}`;
+  await page.goto("/#/admin"); await page.getByRole("button", { name: "Add a target" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Name", { exact: true }).fill(name); await dialog.getByLabel("Address").fill("http://127.0.0.1:9"); await dialog.getByLabel("Version", { exact: true }).fill("1");
+  await dialog.getByRole("button", { name: "Add target" }).click();
+  const row = page.getByRole("row", { name: new RegExp(name) });
+  await expect(row).toContainText("Not approved");
+  await row.getByRole("button", { name: /^Approve/ }).click(); await expect(page.getByRole("dialog")).toContainText("written permission");
+  await page.getByRole("button", { name: "Approve target" }).click(); await expect(row).not.toContainText("Not approved");
+  await row.getByRole("button", { name: /^Withdraw/ }).click(); await page.getByRole("button", { name: "Withdraw approval", exact: true }).click(); await expect(row).toContainText("Not approved");
+});
+
+test("a CI token is shown once and can be revoked", async ({ page }) => {
+  await page.goto("/#/admin"); const panel = page.getByRole("region", { name: "Tokens for CI" }), name = `pipeline ${Date.now()}`;
+  await panel.getByLabel("Name").fill(name); await panel.getByRole("button", { name: "Create token" }).click();
+  await expect(panel.locator("code")).toHaveText(/^pgt_/);
+  await page.reload(); await expect(panel.getByText(name)).toBeVisible(); await expect(panel.locator("code")).toHaveCount(0);
+  await panel.getByRole("button", { name: `Revoke token ${name}` }).click(); await expect(panel.getByRole("row", { name: new RegExp(name) })).toContainText("Revoked");
+});
+
+test("coverage names what was not tested", async ({ page }) => {
+  await page.goto("/#/coverage");
+  await expect(page.getByText("Not tested").first()).toBeVisible(); await expect(page.getByText("Needs a person").first()).toBeVisible();
+});
+
 for (const colorScheme of ["light", "dark"] as const) for (const width of [1440, 390]) {
   test(`accessible in ${colorScheme} at ${width}px without sideways scrolling`, async ({ browser, baseURL, request }) => {
     const run = await suiteRun(request, "vulnerable"), other = await suiteRun(request, "fixed");
     const context = await browser.newContext({ colorScheme, baseURL, viewport: { width, height: 900 } }), page = await context.newPage();
-    for (const path of ["/", "/#/findings", "/#/finding/1", `/#/run/${run}`, `/#/evals?tab=compare&base=${run}&new=${other}`, "/#/evals?tab=datasets", "/#/defence", "/#/paths", "/#/scorecard", "/#/tool/promptfoo", "/#/tool/inspect", "/#/activity"]) {
+    for (const path of ["/", "/#/findings", "/#/finding/1", `/#/run/${run}`, `/#/evals?tab=compare&base=${run}&new=${other}`, "/#/evals?tab=datasets", "/#/defence", "/#/paths", "/#/scorecard", "/#/tool/promptfoo", "/#/tool/inspect", "/#/tool/zap", "/#/tool/mcp-inspector", "/#/coverage", "/#/schedules", "/#/system", "/#/admin", "/#/activity"]) {
       await page.goto(path); await page.reload();
       await expect(page.locator("main .panel").first()).toBeVisible();
       await expect(page.locator("main .skeleton")).toHaveCount(0);

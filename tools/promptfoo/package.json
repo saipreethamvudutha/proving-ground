@@ -1,5 +1,6 @@
 {
   "name": "pg-promptfoo",
   "private": true,
-  "dependencies": { "promptfoo": "0.126.0" }
+  "dependencies": { "promptfoo": "0.126.0" },
+  "overrides": { "cross-spawn": "7.1.2" }
 }
