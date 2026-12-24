@@ -15,8 +15,24 @@ actual state before continuing.
 - Do not mention the owner's other products or private projects in this repo.
 - Never claim something works unless it was run. Record what was not tested.
 
-## Commands
-Container engine (see D2), in PowerShell:
-`$env:DOCKER_HOST='npipe:////./pipe/docker_engine'`
+## Structure
+- `server/pg`: API (`api.py`), queue, worker, evidence, `connectors/` (one file per tool)
+- `server/migrations`: Alembic. `web`: React interface. `evals`: versioned datasets
+- `targets`: vulnerable practice targets, never deployed with the platform
+- `tools/promptfoo`: pinned Promptfoo. `.tools/<name>`: one Python environment per tool
 
-Build, run and test commands are added here once they exist and have been run.
+## Commands (Git Bash, from the repo root)
+```
+export DOCKER_HOST=npipe:////./pipe/docker_engine          # see D2
+.venv/Scripts/python scripts/init_env.py                   # adds missing settings to .env
+docker compose --env-file .env -f deploy/compose.yml up -d --wait
+podman build -t localhost/pg-agent:1.0 targets/agent
+docker compose --env-file .env -f targets/compose.yml up -d --no-build
+.venv/Scripts/python scripts/relay.py                      # keep running: model relay
+(cd server && ../.venv/Scripts/alembic upgrade head && ../.venv/Scripts/python -m pg.seed)
+(cd server && ../.venv/Scripts/python -m pg api)           # http://127.0.0.1:8100
+(cd server && ../.venv/Scripts/python -m pg worker)
+(cd server && ../.venv/Scripts/python -m pg promptfoo-ui)  # http://127.0.0.1:15500
+```
+Tests: `(cd server && ../.venv/Scripts/python -m pytest -q)`, `(cd web && npm run build && npx playwright test)`
+(needs the whole stack running), `.venv/Scripts/python scripts/check_isolation.py`.

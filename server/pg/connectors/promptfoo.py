@@ -16,7 +16,8 @@ class Promptfoo(Connector):
     name = "promptfoo"
     title = "Promptfoo"
     category = "eval"
-    official_ui = "promptfoo view (local web viewer)"
+    official_ui = "local web viewer"
+    ui_url = "http://127.0.0.1:15500"
 
     def health(self) -> Health:
         pkg = ENTRY / "package.json"

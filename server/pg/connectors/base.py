@@ -41,7 +41,7 @@ class Connector(ABC):
     title: str
     category: str
     official_ui: str | None = None  # how the tool's own UI or report is reached
-    uses_model: bool = True
+    ui_url: str | None = None  # local address of the official UI, when it runs as a service
 
     @abstractmethod
     def health(self) -> Health: ...

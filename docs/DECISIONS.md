@@ -48,3 +48,26 @@ NeMo Guardrails, Langfuse and MCP Inspector report a non-standard licence
 through GitHub, and Phoenix is Elastic-2.0. Read each licence before use. The
 vulnerable MCP server candidate `damn-vulnerable-MCP-server` has no licence, so
 it must not be copied into this repo, and an alternative is preferred.
+
+## D6 Practice agent behaviour is reported as measured
+The vulnerable agent reads other customers' data and refunds their orders. It
+ignored the poisoned document in the one attempt made so far. We do not rig it
+to fail. The fixed agent enforces rules in code, not only in its prompt.
+
+## D7 Results vary at temperature 0
+The fixed agent scored 6 of 6 and later 5 of 6 on the same Promptfoo suite. One
+run is not a reliable measure, so quality tests need repeats and intervals (M2).
+
+## D8 Tool reports open in a sandbox without network
+Raw evidence is always served as plain text. HTML reports use a separate view
+address with a sandbox policy. garak's report needs localStorage, which a
+sandbox does not have, so the view adds an in-memory stand-in and the stored
+file stays unchanged. The sandbox also blocked the report's remote font requests.
+
+## D9 Promptfoo's viewer is forced onto 127.0.0.1
+It listens on every interface and we found no setting for that. A small preload
+script changes the address. It must be checked again on each Promptfoo update.
+
+## Measurements
+Model: first load 130 s in total, later short answers 0.7 to 1.7 s. garak with
+10 prompts: 15 to 23 s. Promptfoo with 6 cases: 7 to 13 s.

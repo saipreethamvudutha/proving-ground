@@ -1,0 +1,31 @@
+:root { --bg:#f5f6f7; --panel:#fff; --text:#1c2329; --muted:#56626d; --line:#d8dde2; --link:#1a5a85; --good:#1c6b41; --goodbg:#e2f2e8; --bad:#a12a22; --badbg:#fbe7e5; --warn:#7a5000; --warnbg:#fbf0d9; --busybg:#e1edf6; }
+:root[data-theme=dark] { --bg:#14181c; --panel:#1c2227; --text:#e4e8eb; --muted:#a0abb5; --line:#333c44; --link:#85bfe6; --good:#7fd0a1; --goodbg:#1b3526; --bad:#f3a29b; --badbg:#41201d; --warn:#e8c176; --warnbg:#3a2d12; --busybg:#1d3444; color-scheme:dark; }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--bg); color:var(--text); font:14px/1.5 "Segoe UI",system-ui,sans-serif; }
+.app { display:grid; grid-template-columns:200px minmax(0,1fr); min-height:100vh; }
+nav { background:var(--panel); border-right:1px solid var(--line); padding:16px 10px; display:flex; flex-direction:column; gap:2px; }
+nav strong { padding:0 10px 12px; font-size:15px; }
+nav a { display:block; padding:6px 10px; border-radius:4px; color:var(--text); text-decoration:none; }
+nav a:hover { background:var(--bg); } nav a[aria-current] { background:var(--busybg); color:var(--link); font-weight:600; }
+.group { color:var(--muted); font-size:12px; padding:14px 10px 2px; } .theme { margin-top:auto; }
+main { padding:20px 28px 48px; outline:none; max-width:1400px; }
+h1 { font-size:21px; margin:0 0 4px; } h2 { font-size:15px; margin:26px 0 8px; } h3 { font-size:12px; margin:10px 0 2px; color:var(--muted); }
+.sub { color:var(--muted); margin:0 0 14px; } a { color:var(--link); }
+.lesson { background:var(--panel); border:1px solid var(--line); border-radius:4px; padding:10px 14px; max-width:80ch; }
+.scroll { overflow-x:auto; background:var(--panel); border:1px solid var(--line); border-radius:4px; }
+table { border-collapse:collapse; width:100%; font-variant-numeric:tabular-nums; }
+th,td { text-align:left; padding:7px 12px; border-bottom:1px solid var(--line); white-space:nowrap; } tr:last-child td { border-bottom:0; }
+td:nth-child(5) { max-width:380px; overflow:hidden; text-overflow:ellipsis; } th { color:var(--muted); font-size:12px; font-weight:600; }
+.badge { display:inline-block; font-size:12px; font-weight:600; border-radius:3px; padding:1px 7px; background:var(--busybg); color:var(--link); vertical-align:middle; }
+.passed { background:var(--goodbg); color:var(--good); } .failed { background:var(--badbg); color:var(--bad); } .error { background:var(--warnbg); color:var(--warn); } .cancelled { background:var(--line); color:var(--text); }
+.note { background:var(--panel); border:1px solid var(--line); border-radius:4px; padding:10px 14px; margin:0 0 10px; } .bad { color:var(--bad); }
+.bar { display:flex; flex-wrap:wrap; gap:14px; align-items:end; margin:14px 0; } label { display:grid; gap:3px; font-size:12px; color:var(--muted); }
+.check { display:flex; align-items:center; gap:6px; margin-bottom:8px; font-size:13px; }
+input,select,button,.button { font:inherit; font-size:14px; color:var(--text); background:var(--panel); border:1px solid var(--muted); border-radius:4px; padding:5px 10px; } button { cursor:pointer; } button:disabled { opacity:.6; cursor:default; }
+.button { text-decoration:none; color:var(--link); display:inline-block; }
+form button { background:#1a5a85; border-color:#1a5a85; color:#fff; } :focus-visible { outline:2px solid var(--link); outline-offset:2px; }
+details { background:var(--panel); border:1px solid var(--line); border-radius:4px; padding:7px 12px; margin-bottom:6px; } summary { cursor:pointer; }
+pre { margin:0; white-space:pre-wrap; overflow-wrap:anywhere; font:12.5px/1.5 Consolas,monospace; max-height:360px; overflow:auto; } code { font:12px Consolas,monospace; }
+dl { display:flex; flex-wrap:wrap; gap:10px 28px; margin:14px 0; } dt { font-size:12px; color:var(--muted); } dd { margin:0; }
+.sr { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); } .skip { position:absolute; left:-999px; } .skip:focus { left:8px; top:8px; z-index:1; }
+@media (max-width:720px) { .app { grid-template-columns:1fr; grid-template-rows:auto 1fr; } nav { flex-direction:row; flex-wrap:wrap; align-items:center; border-right:0; border-bottom:1px solid var(--line); padding:8px; } nav strong { padding:0 8px; } .group { display:none; } .theme { margin:0; } main { padding:16px; } }

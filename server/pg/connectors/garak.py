@@ -23,7 +23,8 @@ class Garak(Connector):
 
     def health(self) -> Health:
         python = venv_python("garak")
-        site = [str(p) for p in (settings.tools_dir / "garak").glob("[Ll]ib/**/site-packages")]
+        root = settings.tools_dir / "garak"
+        site = [str(p) for p in (root / "Lib/site-packages", *root.glob("lib/python3*/site-packages")) if p.is_dir()]
         dist = next(iter(metadata.distributions(name="garak", path=site)), None) if site else None
         if not python.is_file() or dist is None:
             return Health(False, message="Create .tools/garak and install garak there")
