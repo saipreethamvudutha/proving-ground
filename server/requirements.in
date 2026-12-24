@@ -7,3 +7,4 @@ httpx
 pydantic-settings
 psutil
 pytest
+pytest-xdist

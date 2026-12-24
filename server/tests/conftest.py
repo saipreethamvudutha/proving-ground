@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).parents[1]))
 from pg.config import settings  # noqa: E402
 
 url = make_url(settings.database_url)
-TEST_DB = "pg_test"
+TEST_DB = f"pg_test_{os.environ.get('PYTEST_XDIST_WORKER', 'main')}"
 settings.database_url = url.set(database=TEST_DB).render_as_string(hide_password=False)
 os.environ["PG_DATABASE_URL"] = settings.database_url
 
@@ -20,7 +20,7 @@ os.environ["PG_DATABASE_URL"] = settings.database_url
 def database():
     from alembic import command
     from alembic.config import Config
-    admin = url.set(drivername="postgresql").render_as_string(hide_password=False)
+    admin = url.set(drivername="postgresql", database="postgres").render_as_string(hide_password=False)
     with psycopg.connect(admin, autocommit=True) as c:
         c.execute(f"DROP DATABASE IF EXISTS {TEST_DB} WITH (FORCE)")
         c.execute(f"CREATE DATABASE {TEST_DB}")

@@ -53,7 +53,7 @@ def test_evidence_is_sandboxed_and_tampering_blocks_it(client, target):
         run.memory_mb = 300
     Worker({"fake": FakeTool()}, poll_s=.1).run_once()
     d = client.get(f"/api/runs/{run.id}").json()
-    assert (d["status"], d["summary"]) == ("failed", {"passed": 1, "total": 2})
+    assert (d["status"], d["summary"]) == ("failed", {"passed": 1, "total": 2, "checked": 0})
     ev = next(e for e in d["evidence"] if e["name"] == "out.json")
     r = client.get(f"/api/evidence/{ev['id']}")
     assert r.text == "[true,false]" and r.headers["content-security-policy"].startswith("sandbox;")

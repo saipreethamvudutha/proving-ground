@@ -7,6 +7,8 @@ from pg.connectors.base import Case, Command, Connector, Health, Outcome
 SCRIPTS = {
     "ok": "open('out.json','w').write('[true,true]')",
     "bad": "open('out.json','w').write('[true,false]')",
+    "vuln": "open('out.json','w').write('[false]')",
+    "clean": "open('out.json','w').write('[]')",
     "broken": "open('out.json','w').write('[true]')",
     "none": "open('out.json','w').write('[]')",
     "crash": "raise SystemExit(3)",
@@ -27,6 +29,8 @@ SCRIPTS = {
 class FakeTool(Connector):
     name = title = "fake"
     category = "eval"
+    target_kind = "fake"
+    uses_model = False
 
     def __init__(self, installed=True):
         self.installed = installed
@@ -45,5 +49,8 @@ class FakeTool(Connector):
         if run.params["mode"] == "slow":
             time.sleep(4)
         detail = {"text": "a\x00b\ud800", "n": float("nan")} if run.params["mode"] == "hostile" else {}
-        return Outcome([Case(f"c{i}", ok, detail, out.name) for i, ok in enumerate(json.loads(out.read_text()))],
+        info = {"identity": ["code", "a.py", 3, "CWE-89"], "rule": "sqli", "category": "code", "title": "SQL injection",
+                "severity": "high", "location": "a.py:3"} if run.params["mode"] in ("vuln", "ok") else None
+        return Outcome([Case(f"c{i}", ok, detail, out.name, finding=info) for i, ok in enumerate(json.loads(out.read_text()))],
+                       checked=5 if run.params["mode"] == "clean" else 0,
                        broken="check threw" if run.params["mode"] == "broken" else "")

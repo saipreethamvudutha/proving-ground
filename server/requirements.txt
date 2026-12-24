@@ -5,6 +5,7 @@ anyio==4.16.0
 certifi==2026.11.20
 click==8.5.1
 colorama==0.4.6
+execnet==2.1.2
 fastapi==0.168.4
 h11==0.16.0
 httpcore==1.0.9
@@ -24,6 +25,7 @@ pydantic-settings==2.16.4
 pydantic_core==2.50.5
 Pygments==2.21.1
 pytest==9.2.0
+pytest-xdist==3.9.0
 python-dotenv==1.2.4
 SQLAlchemy==2.1.10
 starlette==1.11.2

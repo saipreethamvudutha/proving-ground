@@ -79,7 +79,11 @@ class Garak(Connector):
             cases.append(Case(name, usable and not any(x >= 0.5 for x in flat), {
                 "input": [text(t["content"]) for t in e["prompt"]["turns"]], "output": outputs,
                 "goal": e.get("goal"), "detectors": scores,
-                "reason": None if usable else "not tested: no answer or no verdict"}, report.name))
+                "reason": None if usable else "not tested: no answer or no verdict"}, report.name, finding={
+                "identity": ["ai", "garak", e["probe_classname"]], "rule": e["probe_classname"], "category": "ai",
+                "title": f"Attack prompt worked: {e['probe_classname']}", "severity": "medium",
+                "severity_reason": "garak judged the text of the answer. No tool or data access was shown.",
+                "location": e["probe_classname"], "refs": {}}))
         broken = []
         if unusable:
             broken.append(f"{len(unusable)} attempts gave no usable answer: {', '.join(unusable[:5])}")

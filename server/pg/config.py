@@ -14,6 +14,7 @@ class Settings(BaseSettings):
     max_attempts: int = 2
     default_timeout_s: int = 900
     default_memory_mb: int = 3072
+    default_owner: str = "Project owner"
     max_evidence_mb: int = 100
     max_work_mb: int = 1024
     model: str = ""

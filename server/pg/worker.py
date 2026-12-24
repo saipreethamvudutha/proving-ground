@@ -10,7 +10,7 @@ import time
 import uuid
 from pathlib import Path
 
-from . import evidence, queue, versions
+from . import evidence, findings, queue, versions
 from .clean import clean
 from .config import settings
 from .connectors.base import Command, Connector
@@ -95,6 +95,8 @@ class Worker:
     def forever(self) -> None:
         while True:
             try:
+                with Session.begin() as db:
+                    findings.expire_risks(db)
                 if self.run_once() is None:
                     time.sleep(self.poll_s)
             except Exception:  # for example the database restarting
@@ -127,16 +129,26 @@ class Worker:
         outcome = tool.collect(run, work)
         passed, total = sum(c.passed for c in outcome.cases), len(outcome.cases)
         # No tests ran is a failure, never a pass. Untrustworthy results are an error.
-        status, error = ("failed", "no tests ran") if total == 0 else ("passed" if passed == total else "failed", "")
+        good = passed == total if outcome.passed is None else outcome.passed
+        status, error = ("failed", "no tests ran") if total + outcome.checked == 0 else ("passed" if good else "failed", "")
         if outcome.broken:
             status, error = "error", outcome.broken
         with Session.begin() as db:
+            failed_keys = set()
             for c in outcome.cases:
-                db.add(Result(run_id=run.id, case_id=clean(c.case_id)[:200], passed=c.passed,
-                              detail=clean(c.detail), evidence_id=saved[c.source]))
+                row = Result(run_id=run.id, case_id=clean(c.case_id)[:200], passed=c.passed,
+                             detail=clean(c.detail), evidence_id=saved[c.source])
+                db.add(row)
+                if c.finding and not c.passed and not outcome.broken:
+                    db.flush()
+                    failed_keys.add(findings.make_key(c.finding))
+                    findings.ingest(db, run, row, c.finding)
+            if "retest_finding" in run.params:
+                rules = {c.finding["rule"] for c in outcome.cases if c.finding and c.passed}
+                findings.settle_retest(db, run, status, failed_keys, rules, outcome.checked)
             if not queue.finish(db, run.id, self.id, status, error=clean(error)[:4000],
                                 dataset_version=clean(outcome.dataset_version)[:80],
-                                summary=clean({**outcome.summary, "passed": passed, "total": total}), **about):
+                                summary=clean({**outcome.summary, "passed": passed, "total": total, "checked": outcome.checked}), **about):
                 raise RuntimeError("lease lost before results were saved")
             db.add(Activity(actor=self.id, action=f"run.{status}", detail={"run": run.id}))
 

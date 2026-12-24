@@ -14,6 +14,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from . import evidence, queue
 from .config import ROOT, settings
 from .connectors import CONNECTORS
+from .api_work import router
 from .db import Session
 from .models import Activity, Evidence, Result, Run, Target
 
@@ -21,6 +22,8 @@ app = FastAPI(title="Proving Ground API", version="0.1.0")
 # Sign-on arrives in M5. Until then the API is local only, and these two checks
 # stop other websites in the user's browser from driving it.
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"])
+
+app.include_router(router)
 
 
 @app.middleware("http")
@@ -47,7 +50,7 @@ Id = Annotated[int, Path(ge=1, le=MAX_ID)]
 class NewRun(BaseModel):
     target_id: int = Field(ge=1, le=2**31 - 1)
     tool: str
-    params: dict[Literal["suite", "repeats", "prompts"], str | int] = Field(default_factory=dict)
+    params: dict[Literal["suite", "repeats", "prompts"], int | Literal["quality", "security", "basic"]] = Field(default_factory=dict)
     timeout_s: int = Field(default=900, ge=10, le=7200)
 
 
@@ -89,7 +92,7 @@ def targets(s: DbSession = Db):
 @app.get("/api/tools")
 def tools():
     return [{"name": c.name, "title": c.title, "category": c.category, "official_ui": c.official_ui,
-             "ui_url": c.ui_url, "ui_running": bool(c.ui_url) and reachable(c.ui_url), **vars(c.health())}
+             "ui_url": c.ui_url, "target_kind": c.target_kind, "ui_running": bool(c.ui_url) and reachable(c.ui_url), **vars(c.health())}
             for c in CONNECTORS.values()]
 
 
@@ -97,7 +100,7 @@ def tools():
 def overview(s: DbSession = Db):
     """Latest finished run per tool and target. Scores of different tools are never combined."""
     latest = (select(func.max(Run.id)).where(Run.status.in_(("passed", "failed", "error")))
-              .group_by(Run.tool, Run.target_id))
+              .group_by(Run.tool, Run.target_id, Run.category))
     rows = s.execute(select(Run, Target).join(Target).where(Run.id.in_(latest)).order_by(Run.tool, Target.id)).all()
     live = s.execute(select(Run, Target).join(Target).where(Run.status.in_(("queued", "running"))).order_by(Run.id)).all()
     out = {"live": [run_json(r, t) for r, t in live]}
@@ -123,9 +126,15 @@ def start(body: NewRun, s: DbSession = Db):
         raise HTTPException(404, "unknown tool")
     if not (h := tool.health()).installed:
         raise HTTPException(409, f"{tool.title} is not installed. {h.message}")
+    target = s.get(Target, body.target_id)
+    if target is not None and target.kind != tool.target_kind:
+        raise HTTPException(409, f"{tool.title} tests targets of type {tool.target_kind}, not {target.kind}")
+    params = dict(body.params)
+    if tool.name == "promptfoo":
+        params.setdefault("suite", "quality")
     try:
-        run = queue.enqueue(s, target_id=body.target_id, tool=tool.name, category=tool.category, trigger="Dashboard",
-                            actor="local user", params=dict(body.params), timeout_s=body.timeout_s)
+        run = queue.enqueue(s, target_id=body.target_id, tool=tool.name, category=tool.category_of(params), trigger="Dashboard",
+                            actor="local user", params=params, timeout_s=body.timeout_s)
     except queue.NotApproved as exc:
         raise HTTPException(403, str(exc)) from None
     return {"id": run.id}

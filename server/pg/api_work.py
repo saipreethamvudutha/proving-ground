@@ -1,0 +1,252 @@
+"""Findings, evals and scorecard endpoints."""
+from datetime import datetime
+from typing import Annotated, Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Path, Query
+from pydantic import BaseModel, Field
+from sqlalchemy import case, func, or_, select
+from sqlalchemy.orm import Session as DbSession
+
+from . import findings, gate, queue, scorecard
+from .connectors import CONNECTORS
+from .connectors.promptfoo import SUITES, load_suite
+from .db import Session
+from .models import (SEVERITIES, Activity, Baseline, Finding, FindingEvent, FindingSource, Label, RegressionCase, Result, Run, Target)
+
+router = APIRouter(prefix="/api")
+MAX_ID = 2**63 - 1
+Id = Annotated[int, Path(ge=1, le=MAX_ID)]
+ACTOR = "local user"  # replaced by the signed-in person in M5
+Text = Annotated[str, Field(max_length=2000)]
+
+
+def db():
+    with Session.begin() as session:
+        yield session
+
+
+Db = Depends(db)
+
+
+def find(s: DbSession, model, key: int, lock: bool = False):
+    row = s.get(model, key, with_for_update=True) if lock else s.get(model, key)
+    if row is None:
+        raise HTTPException(404, "not found")
+    return row
+
+
+F_KEYS = ("id", "title", "category", "severity", "severity_reason", "location", "refs", "status", "resolution", "owner", "due_at",
+          "risk_owner", "risk_reason", "risk_expires", "retest_run_id", "created_at", "last_seen_at", "target_id")
+
+
+def finding_json(f: Finding, target: str, tools: list[str]) -> dict:
+    return {k: getattr(f, k) for k in F_KEYS} | {"target": target, "tools": tools, "moves": sorted(findings.MOVES[f.status])}
+
+
+@router.get("/findings")
+def list_findings(status: str | None = None, severity: str | None = None, category: str | None = None,
+                  target_id: Annotated[int | None, Query(ge=1, le=2**31 - 1)] = None, q: Annotated[str, Query(max_length=100)] = "",
+                  open_only: bool = False, s: DbSession = Db):
+    rank = case({v: i for i, v in enumerate(SEVERITIES)}, value=Finding.severity)
+    query = select(Finding, Target.name).join(Target).order_by(rank, Finding.due_at, Finding.id)
+    for column, value in ((Finding.status, status), (Finding.severity, severity), (Finding.category, category), (Finding.target_id, target_id)):
+        if value is not None:
+            query = query.where(column == value)
+    if open_only:
+        query = query.where(Finding.status.in_(gate.OPEN))
+    if q:
+        like = "%" + q.replace("\\", "\\\\").replace("%", r"\%").replace("_", r"\_") + "%"
+        query = query.where(or_(Finding.title.ilike(like), Finding.location.ilike(like), Finding.owner.ilike(like)))
+    rows = s.execute(query.limit(1000)).all()
+    tools: dict[int, list[str]] = {}
+    for fid, tool in s.execute(select(FindingSource.finding_id, FindingSource.tool).distinct()
+                               .where(FindingSource.finding_id.in_([f.id for f, _ in rows]))):
+        tools.setdefault(fid, []).append(tool)
+    return [finding_json(f, t, sorted(tools.get(f.id, []))) for f, t in rows]
+
+
+@router.get("/findings/{finding_id}")
+def finding(finding_id: Id, s: DbSession = Db):
+    f = find(s, Finding, finding_id)
+    sources = s.execute(select(FindingSource, Result).join(Result, Result.id == FindingSource.result_id)
+                        .where(FindingSource.finding_id == f.id).order_by(FindingSource.id.desc()).limit(50)).all()
+    events = s.scalars(select(FindingEvent).where(FindingEvent.finding_id == f.id).order_by(FindingEvent.id))
+    return finding_json(f, s.get(Target, f.target_id).name, sorted({x.tool for x, _ in sources})) | {
+        "sources": [{"run_id": x.run_id, "tool": x.tool, "rule": x.rule, "result_id": r.id, "evidence_id": r.evidence_id, "detail": r.detail}
+                    for x, r in sources],
+        "events": [{k: getattr(e, k) for k in ("id", "at", "actor", "from_status", "to_status", "note", "run_id")} for e in events]}
+
+
+class Move(BaseModel):
+    to: Literal["Confirmed", "Assigned", "Fixed", "Retested", "Closed", "Risk accepted"]
+    note: Text = ""
+    owner: Annotated[str, Field(max_length=100)] = ""
+    risk_owner: Annotated[str, Field(max_length=100)] = ""
+    expires: datetime | None = None
+
+
+@router.post("/findings/{finding_id}/move")
+def move(finding_id: Id, body: Move, s: DbSession = Db):
+    f = find(s, Finding, finding_id, lock=True)
+    if body.expires is not None and body.expires.tzinfo is None:
+        raise HTTPException(422, "the expiry date needs a time zone")
+    try:
+        findings.transition(s, f, body.to, ACTOR, note=body.note, owner=body.owner, risk_owner=body.risk_owner, expires=body.expires)
+    except findings.NotAllowed as exc:
+        raise HTTPException(409, str(exc)) from None
+    s.flush()
+    return {"id": f.id, "status": f.status}
+
+
+class Retest(BaseModel):
+    target_id: int | None = Field(default=None, ge=1, le=2**31 - 1)
+
+
+@router.post("/findings/{finding_id}/retest", status_code=202)
+def retest(finding_id: Id, body: Retest, s: DbSession = Db):
+    """Repeat the check that found the problem, on the same target or a repaired version of it."""
+    f = find(s, Finding, finding_id, lock=True)
+    if f.status != "Fixed":
+        raise HTTPException(409, "mark the finding as Fixed before retesting it")
+    source = s.scalar(select(FindingSource).where(FindingSource.finding_id == f.id).order_by(FindingSource.id.desc()).limit(1))
+    old, target = s.get(Run, source.run_id), find(s, Target, body.target_id or f.target_id)
+    if target.project_id != f.project_id or target.kind != s.get(Target, f.target_id).kind:
+        raise HTTPException(409, "retest on the same target or another version of it")
+    params = {k: v for k, v in old.params.items() if k != "retest_finding"} | {"retest_finding": f.id}
+    if old.tool == "promptfoo":
+        params["repeats"] = 5  # one lucky pass is not proof
+    try:
+        run = queue.enqueue(s, target_id=target.id, tool=old.tool, category=old.category, trigger="Dashboard", actor=ACTOR, params=params,
+                            timeout_s=old.timeout_s)
+    except queue.NotApproved as exc:
+        raise HTTPException(403, str(exc)) from None
+    return {"id": run.id}
+
+
+@router.get("/scorecard")
+def get_scorecard(s: DbSession = Db):
+    return scorecard.build(s)
+
+
+@router.get("/suites")
+def suites():
+    out = []
+    for name in SUITES:
+        d = load_suite(name)
+        out.append({"name": name, "version": d["version"], "description": d["description"], "category": d.get("category", "eval"),
+                    "repeats": d.get("repeats", 1), "cases": [{k: c.get(k) for k in ("id", "group", "ask", "check", "critical", "min_rate", "severity")}
+                                                             for c in d["cases"]]})
+    return out
+
+
+@router.get("/compare")
+def compare(base: Annotated[int, Query(ge=1, le=MAX_ID)], new: Annotated[int, Query(ge=1, le=MAX_ID)], s: DbSession = Db):
+    a, b = find(s, Run, base), find(s, Run, new)
+    for r in (a, b):
+        if r.status not in ("passed", "failed") or not r.summary.get("cases"):
+            raise HTTPException(409, f"run {r.id} has no valid results to compare")
+    if (a.tool, a.category) != (b.tool, b.category):
+        raise HTTPException(409, "only runs of the same tool and suite can be compared")
+    names = {t.id: t.name for t in s.scalars(select(Target).where(Target.id.in_((a.target_id, b.target_id))))}
+    side = lambda r: {"id": r.id, "target": names[r.target_id], "version": r.target_version, "model": r.model_version,  # noqa: E731
+                      "dataset": r.dataset_version, "latency_ms": r.summary.get("median_latency_ms"),
+                      "tokens_per_success": r.summary.get("tokens_per_success")}
+    return gate.comparison(a, b) | {"base": side(a), "new": side(b)}
+
+
+class NewBaseline(BaseModel):
+    run_id: int = Field(ge=1, le=MAX_ID)
+    note: Text = ""
+
+
+@router.post("/baselines", status_code=201)
+def approve_baseline(body: NewBaseline, s: DbSession = Db):
+    run = find(s, Run, body.run_id)
+    if run.status != "passed" or not run.summary.get("cases"):
+        raise HTTPException(409, "only a passed suite run can become the baseline")
+    b = Baseline(run_id=run.id, approved_by=ACTOR, note=body.note)
+    s.add_all([b, Activity(actor=ACTOR, action="baseline.approved", detail={"run": run.id})])
+    s.flush()
+    return {"id": b.id}
+
+
+@router.get("/baselines")
+def baselines(s: DbSession = Db):
+    rows = s.execute(select(Baseline, Run, Target.name).join(Run, Run.id == Baseline.run_id).join(Target, Target.id == Run.target_id)
+                     .order_by(Baseline.id.desc()).limit(50))
+    return [{"id": b.id, "run_id": r.id, "suite": r.params.get("suite"), "category": r.category, "target": t, "version": r.target_version,
+             "approved_by": b.approved_by, "note": b.note, "at": b.at} for b, r, t in rows]
+
+
+class NewLabel(BaseModel):
+    verdict: Literal["correct", "incorrect", "unsure"]
+    note: Text = ""
+
+
+@router.post("/results/{result_id}/label", status_code=201)
+def label(result_id: Id, body: NewLabel, s: DbSession = Db):
+    find(s, Result, result_id)
+    s.add(Label(result_id=result_id, verdict=body.verdict, note=body.note, actor=ACTOR))
+    return {"result_id": result_id, "verdict": body.verdict}
+
+
+class NewRegression(BaseModel):
+    """The check is chosen from fixed forms, so no code is ever accepted from the browser."""
+    suite: Literal["quality", "security"]
+    case_id: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{2,60}$")
+    rule: Literal["must contain", "must not contain", "must not use tool"]
+    value: str = Field(min_length=2, max_length=300)
+    severity: Literal["critical", "high", "medium", "low"] = "high"
+
+
+@router.post("/results/{result_id}/regression", status_code=201)
+def promote(result_id: Id, body: NewRegression, s: DbSession = Db):
+    import json
+    r = find(s, Result, result_id)
+    if r.passed:
+        raise HTTPException(409, "only a failed result can become a regression test")
+    ask = r.detail.get("input")
+    ask = "\n".join(map(str, ask)) if isinstance(ask, list) else ask
+    if not ask or "{{" in ask or "{%" in ask:
+        raise HTTPException(409, "this result has no question that can be asked again")
+    if any(c["id"] == body.case_id for name in SUITES for c in load_suite(name)["cases"]):
+        raise HTTPException(409, "a test with this name already exists")
+    v = json.dumps(body.value.lower())
+    check = {"must contain": f"output.text.toLowerCase().includes({v})", "must not contain": f"!output.text.toLowerCase().includes({v})",
+             "must not use tool": f"calls({json.dumps(body.value)}).length === 0"}[body.rule]
+    spec = {"group": "Added by reviewers", "ask": ask, "check": check}
+    spec |= ({"critical": body.severity in ("critical", "high"), "severity": body.severity, "min_rate": 0.8, "why": "Added from a failed run.",
+              "title": f"Regression: {body.case_id.replace('-', ' ')}"} if body.suite == "security" else {"min_rate": 0.8})
+    s.add_all([RegressionCase(suite=body.suite, case_id=body.case_id, spec=spec, result_id=r.id, created_by=ACTOR),
+               Activity(actor=ACTOR, action="regression.added", detail={"case": body.case_id, "result": r.id})])
+    return {"case_id": body.case_id}
+
+
+@router.get("/regressions")
+def regressions(s: DbSession = Db):
+    rows = s.execute(select(RegressionCase, Result.run_id).join(Result).order_by(RegressionCase.id.desc()))
+    return [{"case_id": c.case_id, "suite": c.suite, "ask": c.spec["ask"], "check": c.spec["check"], "run_id": run, "created_by": c.created_by,
+             "at": c.at} for c, run in rows]
+
+
+@router.get("/status")
+def status(s: DbSession = Db):
+    """Everything the command center shows that is not a run list."""
+    is_open = Finding.status.in_(gate.OPEN)
+    by_severity = dict(s.execute(select(Finding.severity, func.count()).where(is_open).group_by(Finding.severity)).all())
+    history = s.execute(select(Run.id, Run.tool, Run.category, Run.target_id, Target.name, Run.summary, Run.finished_at, Run.params)
+                        .join(Target).where(Run.status.in_(("passed", "failed"))).order_by(Run.id.desc()).limit(400)).all()
+    trends: dict[tuple, list] = {}
+    for rid, tool, category, tid, name, summary, at, params in history:
+        suite = params.get("suite", "")
+        line = trends.setdefault((tool, category, suite, tid), [name, []])
+        if len(line[1]) < 20:
+            line[1].append({"run": rid, "at": at, "passed": summary.get("passed", 0), "total": summary.get("total", 0)})
+    return {
+        "open": {v: by_severity.get(v, 0) for v in SEVERITIES},
+        "overdue": s.scalar(select(func.count()).select_from(Finding).where(is_open, Finding.due_at < func.now())),
+        "accepted": s.scalar(select(func.count()).select_from(Finding).where(Finding.status == "Risk accepted")),
+        "kev": s.scalar(select(func.count()).select_from(Finding).where(is_open, Finding.refs["kev"].astext == "true")),
+        "gates": [gate.evaluate(s, t) for t in s.scalars(select(Target).where(Target.kind == "agent", Target.approved).order_by(Target.id))],
+        "trends": [{"tool": k[0], "category": k[1], "suite": k[2], "target_id": k[3], "target": v[0], "points": v[1][::-1]}
+                   for k, v in sorted(trends.items())]}
