@@ -1,0 +1,56 @@
+"""One interface for every tool. Connectors only describe work; the worker runs it."""
+from abc import ABC, abstractmethod
+from dataclasses import dataclass, field
+from pathlib import Path
+from ..models import Run, Target
+
+
+@dataclass
+class Command:
+    argv: list[str]
+    env: dict[str, str] = field(default_factory=dict)
+    ok_codes: tuple[int, ...] = (0,)
+
+
+@dataclass
+class Case:
+    case_id: str
+    passed: bool
+    detail: dict
+    source: str  # evidence file name this case was read from
+
+
+@dataclass
+class Outcome:
+    cases: list[Case]
+    files: list[Path]
+    summary: dict = field(default_factory=dict)
+    dataset_version: str = ""
+
+
+@dataclass
+class Health:
+    installed: bool
+    version: str = ""
+    message: str = ""
+
+
+class Connector(ABC):
+    name: str
+    title: str
+    category: str
+    official_ui: str | None = None  # how the tool's own UI or report is reached
+    uses_model: bool = True
+
+    @abstractmethod
+    def health(self) -> Health: ...
+
+    @abstractmethod
+    def command(self, run: Run, target: Target, workdir: Path) -> Command: ...
+
+    @abstractmethod
+    def collect(self, run: Run, workdir: Path) -> Outcome: ...
+
+    def progress(self, log_tail: str) -> str:
+        lines = [ln.strip() for ln in log_tail.replace("\r", "\n").splitlines() if ln.strip()]
+        return lines[-1][:300] if lines else ""

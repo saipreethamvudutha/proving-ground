@@ -1,0 +1,139 @@
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+import psutil
+import pytest
+from sqlalchemy import select, text
+from sqlalchemy.exc import DBAPIError
+
+from fake_tool import FakeTool
+from pg import evidence, queue
+from pg.config import settings
+from pg.db import Session
+from pg.models import Evidence, Result, Run, Target
+from pg.worker import Worker
+
+
+def add(target, mode, **kw):
+    with Session.begin() as db:
+        run = queue.enqueue(db, target_id=target.id, tool="fake", category="eval", trigger="Dashboard",
+                            actor="test", params={"mode": mode}, **kw)
+        run.memory_mb = kw.get("memory_mb", 300)
+    return run.id
+
+
+def get(run_id):
+    with Session() as db:
+        return db.get(Run, run_id)
+
+
+def worker(**kw):
+    return Worker({"fake": FakeTool(**kw)}, poll_s=0.1)
+
+
+def wait(check, seconds=15):
+    end = time.time() + seconds
+    while time.time() < end:
+        if value := check():
+            return value
+        time.sleep(0.1)
+    raise AssertionError("condition not met in time")
+
+
+@pytest.mark.parametrize("mode,status,error", [
+    ("ok", "passed", ""), ("bad", "failed", ""), ("none", "failed", "no tests ran"),
+    ("crash", "error", "code 3"), ("memory", "error", "memory limit"), ("env", "passed", "")])
+def test_outcomes(target, mode, status, error):
+    run_id = add(target, mode)
+    worker().run_once()
+    run = get(run_id)
+    assert run.status == status and error in run.error
+
+
+def test_bad_job_does_not_stop_the_next(target):
+    first, second = add(target, "crash"), add(target, "ok")
+    w = worker()
+    w.run_once(), w.run_once()
+    assert (get(first).status, get(second).status) == ("error", "passed")
+
+
+def test_time_limit_kills_job(target):
+    run_id = add(target, "hang", timeout_s=2)
+    worker().run_once()
+    assert "time limit" in get(run_id).error
+
+
+def test_cancel_kills_whole_process_tree(target):
+    run_id = add(target, "hang")
+    t = threading.Thread(target=worker().run_once)
+    t.start()
+    child = int(wait(lambda: (p := get(run_id).progress).startswith("CHILD") and p.split()[1]))
+    assert psutil.pid_exists(child)
+    with Session.begin() as db:
+        assert queue.cancel(db, run_id, "test")
+    t.join(15)
+    assert get(run_id).status == "cancelled" and not psutil.pid_exists(child)
+
+
+def test_tool_not_installed(target):
+    run_id = add(target, "ok")
+    worker(installed=False).run_once()
+    assert "not installed" in get(run_id).error
+
+
+def test_unapproved_target_refused_by_queue_and_worker(target):
+    run_id = add(target, "ok")
+    with Session.begin() as db:
+        db.get(Target, target.id).approved = False
+    with pytest.raises(queue.NotApproved):
+        add(target, "ok")
+    worker().run_once()
+    assert "approved list" in get(run_id).error
+
+
+def test_killed_worker_process_is_recovered(target, monkeypatch):
+    """Kill a real worker process mid-run; another worker must finish the run."""
+    run_id = add(target, "hang")
+    code = ("import sys;sys.path[:0]=['.','tests'];from pg.config import settings;settings.lease_seconds=2;"
+            "from pg.worker import Worker;from fake_tool import FakeTool;Worker({'fake':FakeTool()},poll_s=.1).run_once()")
+    p = subprocess.Popen([sys.executable, "-c", code], cwd=Path(__file__).parents[1])
+    wait(lambda: get(run_id).progress.startswith("CHILD"))
+    for q in [*psutil.Process(p.pid).children(recursive=True), psutil.Process(p.pid)]:
+        q.kill()
+    p.wait()
+    assert get(run_id).status == "running"
+    with Session.begin() as db:
+        db.get(Run, run_id).params = {"mode": "ok"}
+    assert wait(lambda: worker().run_once()) == run_id
+    assert get(run_id).status == "passed" and get(run_id).attempts == 2
+
+
+def test_two_workers_never_share_a_run(target):
+    ids = {add(target, "ok") for _ in range(6)}
+    seen, lock = [], threading.Lock()
+
+    def claim(n):
+        with Session.begin() as db:
+            run = queue.claim(db, f"w{n}")
+        with lock:
+            seen.append(run.id)
+    threads = [threading.Thread(target=claim, args=(n,)) for n in range(6)]
+    [t.start() for t in threads], [t.join() for t in threads]
+    assert sorted(seen) == sorted(ids)
+
+
+def test_evidence_tampering_is_detected_and_rows_are_append_only(target):
+    run_id = add(target, "ok")
+    worker().run_once()
+    with Session() as db:
+        ev = db.scalar(select(Evidence).where(Evidence.run_id == run_id, Evidence.name == "out.json"))
+        assert db.scalar(select(Result).where(Result.run_id == run_id)).evidence_id == ev.id
+    assert evidence.verify(ev)
+    (settings.evidence_dir / ev.path).write_text("[false]")
+    assert not evidence.verify(ev)
+    for sql in ("UPDATE evidence SET sha256=''", "DELETE FROM results", "TRUNCATE activity"):
+        with pytest.raises(DBAPIError, match="append-only"), Session.begin() as db:
+            db.execute(text(sql))

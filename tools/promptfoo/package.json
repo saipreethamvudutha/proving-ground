@@ -1,0 +1,5 @@
+{
+  "name": "pg-promptfoo",
+  "private": true,
+  "dependencies": { "promptfoo": "0.126.0" }
+}
