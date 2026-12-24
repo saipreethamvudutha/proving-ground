@@ -110,15 +110,16 @@ async def measure(env: dict, work: Path) -> bool:
                     good &= not bad
                     say(f"| {title} | {callers} | {rate:.0f} | {p50:.0f} ms | {p95:.0f} ms | {bad} |")
             say(f"\nMemory of the API afterwards: {memory('api'):.0f} MB.\n")
-            say("## Model gateway\n\nThe fake model needs 50 ms for each answer, and at most 8 calls run at once.\n\n| Situation | Callers | Answers a second | Median | 95% within | Refused | Most at the model at once |\n|---|---|---|---|---|---|---|")
+            say("## Model gateway\n\nThe fake model needs 50 ms for each answer, and at most 8 calls run at once. Callers that are turned away try again after 50 ms.\n\n| Situation | Callers | Answers a second | Median | 95% within | Refused | Most at the model at once |\n|---|---|---|---|---|---|---|")
             body = {"model": "fake", "messages": [{"role": "user", "content": "x" * 2000}]}
             ask = lambda: c.post(f"http://127.0.0.1:{GATE}/agent/0/v1/chat/completions", json=body)  # noqa: E731
-            for title, callers, bad in (("Normal", 1, 0), ("Normal", 8, 0), ("Normal", 60, 0), ("More callers than places in line", 200, 0), ("1 of 10 answers fails for a moment", 8, 0.1)):
-                state.update(most=0, bad=bad)
+            for title, callers, bad in (("Normal", 1, 0), ("Normal", 8, 0), ("Normal", 60, 0), ("Slow model (1 s), more callers than the 8 places and 64 in line", 200, 0), ("1 of 10 answers fails for a moment", 8, 0.1)):
+                state.update(most=0, bad=bad, delay=1.0 if callers == 200 else 0.05)
                 rate, p50, p95, codes = await push(ask, callers, 4)
                 refused = sum(n for k, n in codes.items() if k != 200)
                 good &= state["most"] <= 8 and set(codes) <= ({200, 429} if callers > 72 else {200, 503} if bad else {200}) and refused <= (sum(codes.values()) * 0.02 if bad else 10**9)
                 say(f"| {title} | {callers} | {rate:.0f} | {p50:.0f} ms | {p95:.0f} ms | {refused} | {state['most']} |")
+                good &= callers < 200 or refused > 0  # the limit has to be reached, or nothing was tested
             state.update(bad=0, off=True, calls=0)
             sent = 0
             for _ in range(50):
@@ -161,6 +162,8 @@ print(*got)
 
 
 def main() -> int:
+    if set(sys.argv[1:]) - {"--write"}:
+        sys.exit("usage: load_test.py [--write]   measures the limits, and writes them to docs/LOAD.md")
     work = Path(tempfile.mkdtemp(prefix="pgload-"))
     env = os.environ | {"PG_DATABASE_URL": url.set(database=DB).render_as_string(hide_password=False), "PG_PORT": str(API), "PG_TRACE_URL": "", "PG_EVIDENCE_DIR": str(work), "PG_MODEL": "fake", "PG_OIDC_ISSUER": "",
                         "PG_MODEL_URL": f"http://127.0.0.1:{FAKE}", "PG_GATEWAY_URL": f"http://127.0.0.1:{GATE}", "PG_MODEL_CONCURRENCY": "8", "PG_PROJECT_CONCURRENCY": "8", "PG_MODEL_WAITING": "64",

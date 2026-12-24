@@ -64,6 +64,14 @@ def sign_in(name: str, secret: str = SECRET) -> tuple[httpx.Client, httpx.Respon
 
 def main() -> int:
     database(True)
+    for n in range(30):  # the port can open a few seconds after Keycloak calls itself healthy
+        try:
+            httpx.get(f"{ISSUER}/.well-known/openid-configuration", timeout=5).raise_for_status()
+            break
+        except httpx.HTTPError as e:
+            if n == 29:
+                sys.exit(f"Keycloak does not answer at {ISSUER}: {e}")
+            time.sleep(1)
     env = os.environ | {"PG_DATABASE_URL": url.set(database=DB).render_as_string(hide_password=False), "PG_PORT": str(PORT), "PG_PUBLIC_URL": APP, "PG_OIDC_ISSUER": ISSUER, "PG_TRACE_URL": "",
                         "PG_EVIDENCE_DIR": tempfile.mkdtemp(prefix="pgsignon-")}
     api = None

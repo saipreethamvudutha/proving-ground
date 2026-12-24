@@ -35,6 +35,18 @@ docker compose --env-file .env -f targets/compose.yml up -d --no-build
 ```
 Dashboard http://127.0.0.1:8100, Promptfoo viewer http://127.0.0.1:15500. Each service can
 also run alone: `python -m pg api | worker | relay | promptfoo-ui`.
-Tests: `(cd server && ../.venv/Scripts/python -m pytest -q -n 4)`, `.venv/Scripts/python scripts/check_isolation.py`,
-`(cd web && npm run build)` then `.venv/Scripts/python scripts/e2e.py` (own database, API and worker; needs the
-database, agents, relay and Promptfoo viewer running; about 4 minutes, so run it in the background).
+Ports: API 8100, model gateway 8195, viewers of Promptfoo 15500, Inspect 15575 and Phoenix (see `config.py`).
+
+## Checks (one heavy one at a time)
+| Command | What it proves |
+|---|---|
+| `(cd server && ../.venv/Scripts/python -m pytest -q -n 4)` | Server, 40 seconds |
+| `(cd web && npm run build)`, then `.venv/Scripts/python scripts/e2e.py` | Browser, own database, API and worker, 3 minutes. Needs database, targets, relay and viewers. `PG_SHOTS=folder` saves pictures. |
+| `.venv/Scripts/python scripts/check_isolation.py` | The practice agent is locked in |
+| `.venv/Scripts/python scripts/check_signon.py` | Real sign-on. Start `deploy/keycloak/compose.yml` first |
+| `bash scripts/check_restore.sh` | Backup and restore |
+| `.venv/Scripts/python scripts/check_server.py` | The whole server setup in containers, 15 minutes or more |
+| `.venv/Scripts/python scripts/load_test.py --write` | Limits, writes docs/LOAD.md. Needs an idle machine |
+| `.venv/Scripts/python scripts/scan_repo.py` | Our scanners on this repository |
+
+Run `podman machine ssh` outside this folder. It leaves a file called `NUL` behind that git cannot add.

@@ -214,6 +214,15 @@ which only the entry server and the worker know. Promptfoo's viewer knows no key
 `scripts/scan_accepted.json` holds each one with a reason and an end date. Most are planted flaws, or versions that a
 testing tool demands. The owner should read them once.
 
+## D37 Semgrep is told where the project ends
+Semgrep looks for the git repository around the scanned folder and lists every file in it. For our samples that was the whole
+platform with its installed tools, and a run took 111 seconds. With `--project-root` set to the target it takes 17 seconds and gives
+the same 11 findings.
+
+## D38 Podman on Windows opens ports late
+A published port can answer some seconds after the container calls itself healthy, so our checks wait for the port. Neighbouring
+port numbers were sometimes not forwarded, so the server setup leaves gaps between them. The cause is not proven.
+
 ## Measurements
 Model: first load 130 s in total, later short answers 0.7 to 1.7 s. garak with
 10 prompts: 15 to 23 s. Promptfoo with 6 cases: 7 to 13 s.
