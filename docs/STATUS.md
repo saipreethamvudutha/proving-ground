@@ -20,6 +20,7 @@ memory, Podman, and one small local model (`ibm/granite4:tiny-h`).
 | Browser tests | 29 pass, with real tools on a separate database. They include accessibility rules (axe) on 18 pages in light and dark at 1440 and 390 pixels, and a walk through with only the keyboard. |
 | Sign-on | 17 checks with a real local Keycloak and all four roles |
 | Server setup | 41 checks behind one HTTPS entry, with 10 tools really running on Linux |
+| Clean install | From a new clone with the README, on Windows with Podman. Gitleaks, Trivy, Semgrep and Promptfoo gave the same results there. |
 | Backup | Restored into an empty database. All 232 evidence files were identical. |
 | Isolation | The practice agent cannot reach the internet, the database, host files or other models |
 | Load | See [LOAD.md](LOAD.md) |

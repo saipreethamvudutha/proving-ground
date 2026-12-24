@@ -28,6 +28,9 @@ docker compose --env-file server.env build
 docker compose --env-file server.env run --rm tools gitleaks trivy feeds semgrep syft phoenix inspect
 docker compose --env-file server.env up -d --wait
 ```
+With Podman, replace the `build` line by `podman build -f deploy/server/Dockerfile --target app -t localhost/proving-ground:0.1.0 .`
+in the main folder, and add `--no-build` to `up`.
+
 The tools are downloaded into a volume, so an update of the platform does not remove them. The full set
 needs many GB. The entry listens on 127.0.0.1 at first. Sign in, look around, then set `PG_LISTEN` and run `up` again.
 

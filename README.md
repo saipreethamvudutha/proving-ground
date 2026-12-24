@@ -42,6 +42,14 @@ docker compose --env-file .env -f deploy/compose.yml up -d --wait
 docker compose --env-file .env -f targets/compose.yml up -d --build   # vulnerable on purpose, this machine only
 cd server && ../.venv/bin/alembic upgrade head && ../.venv/bin/python -m pg.seed && ../.venv/bin/python -m pg up
 ```
+With Podman, build the practice images first and start them without building, because Compose cannot build there:
+```bash
+podman build -t localhost/pg-agent:1.3 targets/agent && podman build -t localhost/pg-mcp:1.0 targets/mcp
+docker compose --env-file .env -f targets/compose.yml up -d --no-build
+```
+On Windows, use Git Bash and write `.venv/Scripts/` instead of `.venv/bin/`. With Podman, also run
+`export DOCKER_HOST=npipe:////./pipe/docker_engine`.
+
 Open http://127.0.0.1:8100. Without sign-on it listens on this machine only and has one local user.
 
 ## Read more
