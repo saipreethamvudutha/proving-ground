@@ -82,5 +82,5 @@ class Inspect(Connector):
                             "hash": hashlib.sha256(json.dumps([spec[cid]["turns"], spec[cid]["checks"]]).encode()).hexdigest()[:10]}
         summary |= {"cases": by_case, "cases_ok": sum(c["ok"] for c in by_case.values()), "cases_total": len(by_case)}
         log_folder().mkdir(parents=True, exist_ok=True)
-        shutil.copy(log, log_folder() / f"run-{run.id}-{log.name}")  # a copy for the official viewer
+        shutil.copy(log, log_folder() / f"{log.stem}-run{run.id}{log.suffix}")  # a copy for the official viewer, which only lists names that start with a date
         return Outcome(cases, summary, version, passed=all(c["ok"] for c in by_case.values()), broken=broken)

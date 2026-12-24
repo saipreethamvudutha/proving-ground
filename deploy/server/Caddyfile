@@ -44,7 +44,8 @@
 		header_up Host 127.0.0.1:{args[1]}
 		header_up Origin http://127.0.0.1:{args[1]}
 		header_up -Cookie
-		header_up -Authorization
+		header_up -Referer
+		{block}
 	}
 }
 https://{$PG_DOMAIN}:{$PG_HTTPS_PORT:443} {
@@ -52,12 +53,18 @@ https://{$PG_DOMAIN}:{$PG_HTTPS_PORT:443} {
 	reverse_proxy api:8100
 }
 https://{$PG_DOMAIN}:{$PG_PROMPTFOO_PORT:8445} {
-	import viewer promptfoo-ui 15500
+	import viewer promptfoo-ui 15500 {
+		header_up -Authorization
+	}
 }
 https://{$PG_DOMAIN}:{$PG_INSPECT_PORT:8447} {
-	import viewer inspect-ui 15575
+	import viewer inspect-ui 15575 {
+		header_up Authorization {$PG_VIEWER_TOKEN}
+	}
 }
 https://{$PG_DOMAIN}:{$PG_PHOENIX_PORT:8449} {
-	import viewer phoenix 15606
+	import viewer phoenix 15606 {
+		header_up Authorization "Bearer {$PG_VIEWER_TOKEN}"
+	}
 }
 import /etc/caddy/extra/*.caddy

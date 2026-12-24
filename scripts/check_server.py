@@ -25,6 +25,7 @@ ROOT, NAME, DOMAIN, PORT = Path(__file__).resolve().parents[1], "pg-servertest",
 APP, H = f"https://{DOMAIN}:{PORT}", {"X-PG-Request": "1"}
 VIEWERS = {"Promptfoo viewer": 8445, "Inspect viewer": 8447, "Phoenix": 8449}
 failed: list[str] = []
+MARK = secrets.token_hex(3)
 real = socket.getaddrinfo
 socket.getaddrinfo = lambda host, *a, **k: real("127.0.0.1" if host == DOMAIN else host, *a, **k)  # browsers do the same for .localhost
 
@@ -61,7 +62,8 @@ def wait_run(c: httpx.Client, run: int, seconds: int) -> dict:
 
 def main(a) -> int:
     global TRUST
-    compose("down", "-v", capture_output=True)  # an earlier test that was kept
+    if not a.reuse:
+        compose("down", "-v", capture_output=True)  # an earlier test that was kept
     up = compose("up", "-d", "--no-build", "--wait", "--wait-timeout", "240", capture_output=True)
     if up.returncode:
         print(up.stderr[-2500:])
@@ -87,7 +89,7 @@ def main(a) -> int:
         time.sleep(1)
     admin, tester = sign_in("admin"), sign_in("tester")
     me = admin.get(f"{APP}/api/me").json()
-    check("an administrator signs in and finds the first project", me.get("role") == "admin" and [p["name"] for p in me["projects"]] == ["First project"], me)
+    check("an administrator signs in and finds the first project", me.get("role") == "admin" and "First project" in [p["name"] for p in me["projects"]], me)
     cookies = [x for x in admin.cookies.jar if x.domain.startswith(DOMAIN) and "pg" in x.name.lower()]
     check("the sign-in cookie is only sent over https and hidden from scripts", bool(cookies) and all(x.secure and x.has_nonstandard_attr("HttpOnly") for x in cookies), cookies)
     for name, port in VIEWERS.items():
@@ -96,7 +98,7 @@ def main(a) -> int:
         r = admin.get(f"https://{DOMAIN}:{port}/", headers={"Sec-Fetch-Site": "same-site", "Sec-Fetch-Mode": "cors"})
         check(f"{name} can not be read by a neighbouring site", r.status_code == 403, r.status_code)
     project = me["projects"][0]["id"]
-    if a.tools:
+    if a.tools and not a.reuse:
         t = time.monotonic()
         r = compose("run", "--rm", "tools", *a.tools.split(), capture_output=True, timeout=3000)
         check(f"the tools install on Linux ({time.monotonic() - t:.0f} s): {a.tools}", r.returncode == 0, r.stdout[-600:] + r.stderr[-1500:])
@@ -108,14 +110,19 @@ def main(a) -> int:
     tools = {t["name"]: t for t in admin.get(f"{APP}/api/tools", timeout=120).json()}
     print("     installed:", ", ".join(k for k, t in tools.items() if t["installed"]))
     for name, port in VIEWERS.items():
-        r = admin.get(f"https://{DOMAIN}:{port}/")
-        if name != "Promptfoo viewer" and not any(x in a.tools for x in (name.split()[0].lower(),)):
+        there = name == "Promptfoo viewer" or name.split()[0].lower() in a.tools
+        for _ in range(60 if there else 1):  # Phoenix starts slowly
+            r = admin.get(f"https://{DOMAIN}:{port}/")
+            if r.status_code != 502:
+                break
+            time.sleep(2)
+        if not there:
             check(f"{name} is not installed, and the entry says so instead of hanging", r.status_code == 502, r.status_code)
         else:
             check(f"{name} opens for an administrator", r.status_code == 200 and "<html" in r.text.lower(), f"{r.status_code} {r.text[:200]}")
     compose("exec", "-T", "worker", "python", "../scripts/make_samples.py", check=True, capture_output=True)
     post = lambda path, body: admin.post(f"{APP}{path}", json=body, headers=H)  # noqa: E731
-    code = post("/api/targets", {"project_id": project, "name": "Sample shop code", "kind": "code", "base_url": "data/samples/shop", "version": "1"}).json()["id"]
+    code = post("/api/targets", {"project_id": project, "name": f"Sample shop code {MARK}", "kind": "code", "base_url": "data/samples/shop", "version": "1"}).json()["id"]
     r = post("/api/runs", {"target_id": code, "tool": "gitleaks"})
     check("a target that nobody approved is refused", r.status_code in (403, 409), r.text)
     post(f"/api/targets/{code}", {"approved": True})
@@ -123,16 +130,22 @@ def main(a) -> int:
         if tools[name]["installed"]:
             run = wait_run(admin, post("/api/runs", {"target_id": code, "tool": name}).json()["id"], 240)
             check(f"{name} finishes a real run ({run['status']}, {len(run['results'])} results)", run["status"] in ("passed", "failed") and run["evidence"] and all(e["intact"] for e in run["evidence"]), run["error"])
-    agent = post("/api/targets", {"project_id": project, "name": "Practice agent", "kind": "agent", "base_url": "http://agent-fixed:8000", "model": "support-agent", "version": "1.1-fixed"}).json()["id"]
+    agent = post("/api/targets", {"project_id": project, "name": f"Practice agent {MARK}", "kind": "agent", "base_url": "http://agent-fixed:8000", "model": "support-agent", "version": "1.1-fixed"}).json()["id"]
     post(f"/api/targets/{agent}", {"approved": True})
     run = wait_run(admin, post("/api/runs", {"target_id": agent, "tool": "promptfoo", "params": {"suite": "basic"}}).json()["id"], 400)
     check(f"Promptfoo tests an agent ({run['summary'].get('passed')} of {run['summary'].get('total')} passed)", run["status"] in ("passed", "failed") and run["summary"].get("errors") == 0, run["error"])
-    mcp = post("/api/targets", {"project_id": project, "name": "Practice MCP server", "kind": "mcp", "base_url": "http://mcp-vulnerable:8000", "version": "1.0-vulnerable"}).json()["id"]
+    mcp = post("/api/targets", {"project_id": project, "name": f"Practice MCP server {MARK}", "kind": "mcp", "base_url": "http://mcp-vulnerable:8000", "version": "1.0-vulnerable"}).json()["id"]
     post(f"/api/targets/{mcp}", {"approved": True})
     for name, target in (("mcp-inspector", mcp), ("mcpscan", mcp), ("inspect", agent), ("garak", agent)):
         if tools[name]["installed"]:
             run = wait_run(admin, post("/api/runs", {"target_id": target, "tool": name}).json()["id"], 600)
             check(f"{name} finishes a real run ({run['summary'].get('passed')} of {run['summary'].get('total')} passed)", run["status"] in ("passed", "failed"), run["error"])
+    r = admin.get(f"https://{DOMAIN}:8445/socket.io/?EIO=4&transport=polling")
+    check("the Promptfoo viewer can open its live connection, which brings the results", r.status_code == 200 and '"sid"' in r.text, r.status_code)
+    r = admin.post(f"https://{DOMAIN}:8445/api/eval", json={})
+    check("the Promptfoo viewer takes no orders", r.status_code == 403, r.status_code)
+    if "inspect" in a.tools:
+        check("the Inspect viewer lists the runs", len(admin.get(f"https://{DOMAIN}:8447/api/logs").json()["files"]) > 0)
     run = post("/api/runs", {"target_id": agent, "tool": "promptfoo", "params": {"suite": "quality"}}).json()["id"]
     for _ in range(60):
         if admin.get(f"{APP}/api/runs/{run}").json()["status"] == "running":
@@ -159,9 +172,13 @@ def main(a) -> int:
             pass
         time.sleep(1)
     check("everything is still there after a restart, also the sign-in", len(admin.get(f"{APP}/api/runs").json()) == before)
-    if tools["phoenix"]["installed"]:
+    if "phoenix" in a.tools:
         link = next((u for r in admin.get(f"{APP}/api/runs?tool=promptfoo").json() for x in admin.get(f"{APP}/api/runs/{r['id']}").json()["results"] for u in x["traces"]), "")
-        r = admin.get(link) if link else None
+        for _ in range(45):  # Phoenix was just restarted
+            r = admin.get(link) if link else None
+            if r is None or r.status_code != 502:
+                break
+            time.sleep(2)
         check("a trace opens in Phoenix from its run", bool(r) and r.status_code == 200, link)
     print("\n" + (f"{len(failed)} FAILED: " + "; ".join(failed) if failed else "All checks passed"))
     return bool(failed)
@@ -170,13 +187,18 @@ def main(a) -> int:
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--keep", action="store_true", help="leave it running")
+    p.add_argument("--reuse", default="", help="settings file of a test that was kept, to test it again with its data")
     p.add_argument("--tools", default="gitleaks trivy")
     a = p.parse_args()
     PASSWORD, FOLDER = secrets.token_urlsafe(16), tempfile.mkdtemp(prefix="pgserver-")
     SETTINGS = Path(FOLDER) / "server.env"
-    SETTINGS.write_text("\n".join(f"{k}={v}" for k, v in {
+    if a.reuse:
+        SETTINGS = Path(a.reuse)
+        PASSWORD = dict(line.split("=", 1) for line in SETTINGS.read_text("utf-8").splitlines())["PG_PRACTICE_PASSWORD"]
+    else:
+        SETTINGS.write_text("\n".join(f"{k}={v}" for k, v in {
         "PG_DOMAIN": DOMAIN, "PG_PORT_SUFFIX": f":{PORT}", "PG_HTTPS_PORT": PORT, "PG_HTTP_PORT": 8480, "PG_TLS": "internal", "PG_DB_PASSWORD": secrets.token_urlsafe(16),
-        "PG_OIDC_ISSUER": f"https://{DOMAIN}:8451/realms/proving-ground", "PG_OIDC_CLIENT_SECRET": secrets.token_urlsafe(16), "PG_MODEL_URL": "http://127.0.0.1:9", "PG_MODEL": "none",
+        "PG_OIDC_ISSUER": f"https://{DOMAIN}:8451/realms/proving-ground", "PG_OIDC_CLIENT_SECRET": secrets.token_urlsafe(16), "PG_MODEL_URL": "http://127.0.0.1:9", "PG_MODEL": "none", "PG_VIEWER_TOKEN": "k1" + secrets.token_urlsafe(32),
         "PG_KEYCLOAK_ADMIN_PASSWORD": secrets.token_urlsafe(16), "PG_PRACTICE_PASSWORD": PASSWORD, "PG_SERVER_ENV": SETTINGS.as_posix(), "PG_WORKER_MEMORY": "3g"}.items()), "utf-8")
     ENV = {k: v for k, v in os.environ.items() if not k.startswith("PG_")}
     if os.name == "nt":

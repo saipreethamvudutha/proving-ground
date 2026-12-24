@@ -21,7 +21,9 @@ const emit = http.Server.prototype.emit;
 http.Server.prototype.emit = function (event, req, res, ...rest) {
   if (event === "upgrade" && !trusted(req)) { res.destroy(); return true; }
   if (event === "request") {
-    if (!trusted(req) || !["GET", "HEAD"].includes(req.method)) {
+    // The page gets its results over this connection. Promptfoo's server only sends on it and listens to nothing.
+    const live = req.method === "POST" && /^\/socket\.io\//.test(req.url);
+    if (!trusted(req) || !(live || ["GET", "HEAD"].includes(req.method))) {
       res.writeHead(403, { "Content-Type": "text/plain" });
       res.end("This viewer is local and read-only. Start runs from Proving Ground.");
       return true;

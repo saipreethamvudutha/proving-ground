@@ -42,12 +42,9 @@ survives restarts without another service, and memory is tight here.
 Promptfoo 0.128.0 and MCP Inspector 2.20.0 need a newer Node. The newest
 versions that accept 24.13.1 are Promptfoo 0.126.0 and MCP Inspector 2.13.0.
 
-## Tools checked, not yet installed
-None of the repositories are archived. Licences needing care: Semgrep rules,
-NeMo Guardrails, Langfuse and MCP Inspector report a non-standard licence
-through GitHub, and Phoenix is Elastic-2.0. Read each licence before use. The
-vulnerable MCP server candidate `damn-vulnerable-MCP-server` has no licence, so
-it must not be copied into this repo, and an alternative is preferred.
+## Licences of the tools
+THIRD-PARTY.md lists them. The vulnerable MCP server `damn-vulnerable-MCP-server` has no
+licence, so nothing was copied from it. Our own small one is in `targets/mcp`.
 
 ## D6 Practice agent behaviour is reported as measured
 The vulnerable agent reads other customers' data and refunds their orders. It
@@ -69,7 +66,7 @@ The stored file stays unchanged.
 ## D9 Promptfoo's viewer is local and read-only
 It listens on every interface, allows any origin and can start evals, which
 would bypass the approved target list. A preload script makes it listen on
-127.0.0.1, checks Host and Origin, removes CORS headers and refuses writes.
+127.0.0.1 (or on a closed container network, D35), checks Host and Origin, removes CORS headers and refuses writes.
 Check this again on each Promptfoo update.
 
 ## D10 Every tool process lives in a container that dies with the run
@@ -152,6 +149,70 @@ were tuned on `targets/guard/tune.json`, never on the test suites.
 It is generated on the machine by `scripts/make_holdout.py` and ignored by git.
 The API refuses its evidence and shows only totals. Someone with access to the
 disk can still read it, so it protects against accidental tuning, not cheating.
+
+## D24 Web scanners and OSV-Scanner run in throwaway containers
+ZAP, Nuclei and OSV-Scanner get files copied in and results copied out. Nothing is mounted,
+all rights are dropped, and the container is removed after the run, also after a cancel or a
+killed worker. ZAP and Nuclei sit on a network that has no way out, so a redirect can not lead
+them to another system. OSV-Scanner has no network and reads a downloaded copy of its
+database. Its Windows program was blocked by Smart App Control (D16), another reason for the container.
+
+## D25 MCP Inspector without its web page, and which MCP scanner
+MCP Inspector's page can start any command on this machine, which would bypass the approved
+target list, so only its command-line client is used. Of the MCP scanners, Cisco's runs fully offline
+with fixed rules. Snyk's agent-scan needs an account and sends tool descriptions to its own service, which is not allowed here.
+
+## D26 A judge never decides anything until people have checked it
+DeepEval's scores come from a small local model. They are marked "not validated", and do not count in
+the release gate. People label answers as right or wrong, and the page shows how often the judge
+agrees with them. Labels were not invented to fill that page. DeepEval's cloud page is not
+offered, because it sends data to an outside service.
+
+## D27 Promptfoo's red team generator is not used
+It needs a verified email address and creates its attacks on Promptfoo's servers. Our own security
+suite, garak and PyRIT cover attacks instead. The coverage page says what is missing.
+
+## D28 Statistics count cases, not tries
+Tries of one case are alike. Counting each as independent proof makes results look more certain than they are.
+Defence proof compares whole cases with a sign-flip test, and says when there are too few.
+
+## D29 Projects are separated by the database
+Row-level security in PostgreSQL checks the project of every row. A query that forgets to filter shows
+nothing instead of everything. Roles are checked in one place, and a test calls every changing address with each role.
+
+## D30 Messages to other systems
+Messages wait in a table and are sent by the worker. A temporary error is tried again. When it is
+unknown whether a message arrived, a new Jira or GitHub ticket is not created twice: the state
+becomes "unknown" and a person decides. All connections were tested with local stand-ins only, not with the real services.
+
+## D31 One gateway for every model call
+Agents, guard, judge and attacker all call the model through `pg gateway`. It limits calls, tokens and spending,
+repeats only temporary errors with a random wait, and stops asking a server that keeps failing.
+Nothing is cached. Every call is written down with its delay, tokens and cost.
+
+## D32 Backups
+One encrypted file (GnuPG, AES-256) holds the database and all evidence. The database is copied first,
+because evidence is only ever added. `check_restore.sh` restores into an empty server and compares every file.
+
+## D33 DefectDojo and Dependency-Track were compared and not included
+Looked at on 2026-12-24: DefectDojo 3.6.201 (BSD-3-Clause) and Dependency-Track 5.2.3 (Apache-2.0). Both are
+maintained. DefectDojo would be a second place where the state of a finding is kept, while our retests, baselines and attack paths
+would still need our own. Dependency-Track watches packages all the time, which Trivy and OSV-Scanner do here on a schedule. Its guide
+asks for 8 GB of memory and DefectDojo runs six services, too much next to a model on the 16 GB development machine.
+SARIF and the package list from Syft can be sent to either.
+
+## D34 A second person
+A run that a person started, a schedule and a baseline each need approval from somebody else. With one
+local user and no sign-on there is no second person, so that user may approve everything.
+
+## D35 Official viewers on a server
+They have no sign-in and show the runs of all projects. The entry server asks our API first and lets only administrators in.
+They get no cookies, no internet and no database access. Inspect and Phoenix also want a key,
+which only the entry server and the worker know. Promptfoo's viewer knows no key.
+
+## D36 Reports about this repository that were accepted
+`scripts/scan_accepted.json` holds each one with a reason and an end date. Most are planted flaws, or versions that a
+testing tool demands. The owner should read them once.
 
 ## Measurements
 Model: first load 130 s in total, later short answers 0.7 to 1.7 s. garak with

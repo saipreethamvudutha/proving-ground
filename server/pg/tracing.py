@@ -53,7 +53,7 @@ def export(run_id: int) -> int:
         return 0
     sent = 0
     try:
-        with Session() as db, httpx.Client(base_url=settings.trace_url, timeout=10) as http:
+        with Session() as db, httpx.Client(base_url=settings.trace_url, timeout=10, headers={"Authorization": f"Bearer {settings.viewer_token}"} if settings.viewer_token else {}) as http:
             run = db.get(Run, run_id)
             for r in db.scalars(select(Result).where(Result.run_id == run_id)):
                 for turn, a in enumerate(answers(r.detail)):

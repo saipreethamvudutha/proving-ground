@@ -11,8 +11,8 @@ if sys.argv[1:] == ["--server"]:
     folder = Path(__file__).resolve().parents[1] / "deploy/server"
     file, made = folder / "server.env", []
     text = (file if file.exists() else folder / "server.env.example").read_text("utf-8")
-    for name in ("PG_DB_PASSWORD", "PG_BACKUP_PASSPHRASE"):
-        text, n = re.subn(rf"^{name}=$", lambda _: f"{name}={secrets.token_urlsafe(32)}", text, flags=re.M)
+    for name in ("PG_DB_PASSWORD", "PG_BACKUP_PASSPHRASE", "PG_VIEWER_TOKEN"):
+        text, n = re.subn(rf"^{name}=$", lambda _: f"{name}=k1{secrets.token_urlsafe(32)}", text, flags=re.M)
         made += [name] * n
     with os.fdopen(os.open(file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8", newline="\n") as f:
         f.write(text)

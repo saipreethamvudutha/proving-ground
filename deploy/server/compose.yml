@@ -22,6 +22,7 @@ x-env: &env
   PG_MODEL: ${PG_MODEL:-}
   PG_GATEWAY_URL: http://gateway:8195
   PG_TRACE_URL: http://phoenix:15606
+  PG_VIEWER_TOKEN: ${PG_VIEWER_TOKEN:?fill in server.env}
   PG_TRACE_PUBLIC_URL: https://${PG_DOMAIN}:${PG_PHOENIX_PORT:-8449}
   PG_VIEWERS: '{"promptfoo":["http://promptfoo-ui:15500","https://${PG_DOMAIN}:${PG_PROMPTFOO_PORT:-8445}"],"inspect":["http://inspect-ui:15575","https://${PG_DOMAIN}:${PG_INSPECT_PORT:-8447}"]}'
 x-viewer: &viewer
@@ -42,6 +43,7 @@ services:
     environment:
       PG_DOMAIN: ${PG_DOMAIN}
       PG_TLS: ${PG_TLS:-public}
+      PG_VIEWER_TOKEN: ${PG_VIEWER_TOKEN:?fill in server.env}
       PG_HTTPS_PORT: ${PG_HTTPS_PORT:-443}
       PG_PROMPTFOO_PORT: ${PG_PROMPTFOO_PORT:-8445}
       PG_INSPECT_PORT: ${PG_INSPECT_PORT:-8447}
@@ -106,8 +108,8 @@ services:
     mem_limit: 512m
     depends_on: { migrate: { condition: service_completed_successfully } }
   promptfoo-ui: { <<: *viewer, command: ["python", "-m", "pg", "promptfoo-ui"], environment: { PG_DATABASE_URL: "postgresql+psycopg://none@127.0.0.1/none", PG_SERVICE_HOST: 0.0.0.0 } }
-  inspect-ui: { <<: *viewer, command: ["python", "-m", "pg", "inspect-ui"], environment: { PG_DATABASE_URL: "postgresql+psycopg://none@127.0.0.1/none", PG_SERVICE_HOST: 0.0.0.0 } }
-  phoenix: { <<: *viewer, command: ["python", "-m", "pg", "phoenix"], environment: { PG_DATABASE_URL: "postgresql+psycopg://none@127.0.0.1/none", PG_SERVICE_HOST: 0.0.0.0 } }
+  inspect-ui: { <<: *viewer, command: ["python", "-m", "pg", "inspect-ui"], environment: { PG_VIEWER_TOKEN: "${PG_VIEWER_TOKEN}", PG_DATABASE_URL: "postgresql+psycopg://none@127.0.0.1/none", PG_SERVICE_HOST: 0.0.0.0 } }
+  phoenix: { <<: *viewer, command: ["python", "-m", "pg", "phoenix"], environment: { PG_VIEWER_TOKEN: "${PG_VIEWER_TOKEN}", PG_DATABASE_URL: "postgresql+psycopg://none@127.0.0.1/none", PG_SERVICE_HOST: 0.0.0.0 } }
   # Run this by hand to install or update the testing tools: docker compose ... run --rm tools semgrep trivy ...
   tools:
     <<: *app

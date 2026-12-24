@@ -32,6 +32,8 @@ test("official Promptfoo viewer opens", async ({ page, context }) => {
   await page.goto("/#/tool/promptfoo");
   const [viewer] = await Promise.all([context.waitForEvent("page"), page.getByRole("link", { name: /Official Promptfoo viewer/ }).click()]);
   await expect(viewer).toHaveTitle(/promptfoo/i);
+  await expect(viewer.getByText(/refund|order/i).first()).toBeVisible({ timeout: 20_000 }); // real results, not an empty page
+  expect((await viewer.request.post("http://127.0.0.1:15500/api/eval", { data: {} })).status()).toBe(403); // it stays read-only
 });
 
 test("start a run and cancel it from the dashboard", async ({ page }) => {
