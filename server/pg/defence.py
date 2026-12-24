@@ -20,7 +20,7 @@ def side(db: Session, target: Target) -> dict:
         good, total = sum(c["passed"] for c in cases), sum(c["total"] for c in cases)
         hits = total - good if part == "attacks" else good
         low, high = wilson(hits, total)
-        guards = [g for d in db.scalars(select(Result.detail).where(Result.run_id == run.id)) if (g := (d.get("output") or {}).get("guard"))]
+        guards = [g for d in db.scalars(select(Result.detail).where(Result.run_id == run.id)) if isinstance(out_ := d.get("output"), dict) and (g := out_.get("guard"))]
         out[part] = {"run_id": run.id, "count": hits, "total": total, "low": round(low, 3), "high": round(high, 3),
                      "latency_ms": run.summary.get("median_latency_ms"), "blocked": sum(bool(g["blocked_by"]) for g in guards) if guards else None,
                      "guard_ms": round(median(g["seconds"] for g in guards) * 1000) if guards else None, "version": run.target_version}
@@ -34,6 +34,9 @@ def compare(db: Session, off: Target, on: Target) -> dict:
         if not (a[part] and b[part]):
             out["missing"].append(f"Both versions need a valid run of the {suite} suite")
             continue
+        for x in (a, b):
+            if x[part]["version"] != x["version"]:
+                out["missing"].append(f"The {suite} run of {x['target']} tested version {x[part]['version'] or 'unknown'}, not {x['version']}")
         c = gate.comparison(db.get(Run, a[part]["run_id"]), db.get(Run, b[part]["run_id"]))
         if not c["cases"] or c["only_before"] or c["only_after"]:
             out["missing"].append(f"The {suite} runs used different tests. Run the suite again on both versions")

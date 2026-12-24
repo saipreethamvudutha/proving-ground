@@ -7,7 +7,7 @@ const PATHS: Record<string, string> = {
   list: "M5.5 4h8M5.5 8h8M5.5 12h8M2.5 4h.1M2.5 8h.1M2.5 12h.1", tool: "M9.8 5.9a3 3 0 0 1 3.9-3.6L11.9 4l.3 1.8 1.8.3 1.6-1.7a3 3 0 0 1-3.7 3.8L6.4 13.7a1.5 1.5 0 0 1-2.1-2.1z",
   search: "M7 12A5 5 0 1 0 7 2a5 5 0 0 0 0 10zM10.7 10.7 14 14", sun: "M8 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM8 1.2v1.6M8 13.2v1.6M1.2 8h1.6M13.2 8h1.6M3.2 3.2l1.1 1.1M11.7 11.7l1.1 1.1M3.2 12.8l1.1-1.1M11.7 4.3l1.1-1.1",
   moon: "M13.5 9.6A5.8 5.8 0 0 1 6.4 2.5a5.8 5.8 0 1 0 7.1 7.1z", pin: "M8 1.8l1.9 3.9 4.2.6-3 3 .7 4.3L8 11.6l-3.8 2 .7-4.3-3-3 4.2-.6z", check: "M3 8.5l3.2 3.2L13 5", cross: "M4 4l8 8M12 4l-8 8",
-  shield: "M8 1.8 3 3.8v4c0 3.200 2 5.300 5 6.400 3-1.100 5-3.200 5-6.400v-4z", path: "M3.500 5a1.500 1.500 0 1 0 0-3 1.500 1.500 0 0 0 0 3zM12.500 14a1.500 1.500 0 1 0 0-3 1.500 1.500 0 0 0 0 3zM5 3.500h5a2.250 2.250 0 0 1 0 4.500H6a2.250 2.250 0 0 0 0 4.500h5",
+  grid: "M2 2h5v5H2zM9 2h5v5H9zM2 9h5v5H2zM9 9h5v5H9z", shield: "M8 1.8 3 3.8v4c0 3.200 2 5.300 5 6.400 3-1.100 5-3.200 5-6.400v-4z", path: "M3.500 5a1.500 1.500 0 1 0 0-3 1.500 1.500 0 0 0 0 3zM12.500 14a1.500 1.500 0 1 0 0-3 1.500 1.500 0 0 0 0 3zM5 3.500h5a2.250 2.250 0 0 1 0 4.500H6a2.250 2.250 0 0 0 0 4.500h5",
   warn: "M8 2 1.6 13.5h12.8zM8 6.5v3.2M8 11.6v.1", clock: "M8 14A6 6 0 1 0 8 2a6 6 0 0 0 0 12zM8 4.8V8l2.2 1.5", stop: "M4.5 4.5h7v7h-7z", expand: "M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5 9 7M2.5 13.5 7 9", out: "M9.5 2.5h4v4M13.5 2.5 7.5 8.5M11.5 9.5v4h-9v-9h4",
   same: "M3 8h10", up: "M8 13V3.5M4 7.2 8 3.3l4 3.9", down: "M8 3v9.5M4 8.8l4 3.9 4-3.9",
 };
@@ -41,6 +41,10 @@ export function outcome(r: Run) {
   if (r.status === "error") return "No valid result";
   if (r.status === "cancelled") return "Stopped before it finished";
   if (r.summary.hidden) return `${passed} of ${total} hidden cases passed`;
+  if (r.summary.inventory) return `${total} packages listed`;
+  if (r.summary.judged) return `Judge accepted ${passed} of ${total}, not validated`;
+  if (r.summary.requests) return `${total - passed} issues in ${r.summary.requests} requests`;
+  if (r.summary.pages) return `${total - passed} issues on ${r.summary.pages} pages`;
   if (checked) return total ? `${total} issues in ${checked} files` : `No issues in ${checked} files`;
   if (!total) return "No tests ran";
   if (cases_total) return `${cases_ok} of ${cases_total} cases within limit`;

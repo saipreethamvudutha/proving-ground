@@ -1,0 +1,8 @@
+click==8.5.1
+markdown-it-py==4.4.0
+mdurl==0.1.2
+modelscan==0.8.8
+numpy==2.5.5
+Pygments==2.21.1
+rich==14.3.4
+tomlkit==0.13.3

@@ -6,7 +6,7 @@ import "@fontsource/ibm-plex-sans/latin-600.css";
 import "@fontsource/ibm-plex-mono/latin-400.css";
 import { useApi, useStored, type Finding, type Overview, type Tool } from "./api";
 import { Center } from "./pages/center";
-import { DefencePage, Paths } from "./pages/defence";
+import { Coverage, DefencePage, Paths } from "./pages/defence";
 import { Evals } from "./pages/evals";
 import { FindingPage, Findings } from "./pages/findings";
 import { Activity, Scorecard } from "./pages/records";
@@ -15,7 +15,7 @@ import { ToolPage } from "./pages/tool";
 import { Head, Icon } from "./ui";
 import "./style.css";
 
-const PAGES = [["#/", "Command center", "home"], ["#/findings", "Findings", "bug"], ["#/evals", "Evals", "flask"], ["#/defence", "Defence proof", "shield"], ["#/paths", "Attack paths", "path"], ["#/scorecard", "Scorecard", "target"]] as const;
+const PAGES = [["#/", "Command center", "home"], ["#/findings", "Findings", "bug"], ["#/evals", "Evals", "flask"], ["#/defence", "Defence proof", "shield"], ["#/paths", "Attack paths", "path"], ["#/scorecard", "Scorecard", "target"], ["#/coverage", "Coverage", "grid"]] as const;
 
 function Palette({ tools, close }: { tools: Tool[]; close: () => void }) {
   const ref = useRef<HTMLDialogElement>(null), [q, setQ] = useState(""), [at, setAt] = useState(0);
@@ -72,7 +72,7 @@ function App() {
       <div className="right">{page === "" && <div className="switch" role="group" aria-label="View">{(["analyst", "executive"] as const).map((v) => <button key={v} aria-pressed={view === v} onClick={() => setView(v)}>{v === "analyst" ? "Analyst" : "Executive"}</button>)}</div>}
         {page === "" && <button className="btn ghost" onClick={() => void (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen())}><Icon name="expand" />{wall ? "Leave wall mode" : "Wall mode"}</button>}
         <button className="btn ghost" aria-label={theme === "dark" ? "Use light theme" : "Use dark theme"} title={theme === "dark" ? "Use light theme" : "Use dark theme"} onClick={() => setTheme(theme === "dark" ? "light" : "dark")}><Icon name={theme === "dark" ? "sun" : "moon"} /></button></div></header>
-      <main id="main" tabIndex={-1}><Guard key={here}>{page === "" ? <Center view={view} /> : page === "findings" ? <Findings query={query} /> : page === "finding" ? <FindingPage key={arg} id={arg} /> : page === "evals" ? <Evals query={query} /> : page === "defence" ? <DefencePage query={query} /> : page === "paths" ? <Paths /> : page === "scorecard" ? <Scorecard /> : page === "tool" ? <ToolPage key={arg} name={arg} pinned={pins.includes(arg)} pin={() => pin(arg)} /> : page === "run" ? <RunPage key={arg} id={arg} /> : page === "activity" ? <Activity /> : <Head title="Page not found" sub="Use the menu to find what you need." />}</Guard></main></div>
+      <main id="main" tabIndex={-1}><Guard key={here}>{page === "" ? <Center view={view} /> : page === "findings" ? <Findings query={query} /> : page === "finding" ? <FindingPage key={arg} id={arg} /> : page === "evals" ? <Evals query={query} /> : page === "defence" ? <DefencePage query={query} /> : page === "paths" ? <Paths /> : page === "coverage" ? <Coverage /> : page === "scorecard" ? <Scorecard /> : page === "tool" ? <ToolPage key={arg} name={arg} pinned={pins.includes(arg)} pin={() => pin(arg)} /> : page === "run" ? <RunPage key={arg} id={arg} /> : page === "activity" ? <Activity /> : <Head title="Page not found" sub="Use the menu to find what you need." />}</Guard></main></div>
     {search && <Palette tools={list} close={() => setSearch(false)} />}</div>;
 }
 

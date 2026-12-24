@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import case, func, or_, select
 from sqlalchemy.orm import Session as DbSession
 
-from . import defence, findings, gate, paths, queue, scorecard, tracing
+from . import coverage, defence, findings, gate, paths, queue, scorecard, stats, tracing
 from .connectors import CONNECTORS
 from .connectors.inspect_ai import SETS
 from .connectors.promptfoo import SUITES, load_suite
@@ -120,10 +120,17 @@ def retest(finding_id: Id, body: Retest, s: DbSession = Db):
         raise HTTPException(409, "retest on the same target or another version of the same product")
     params = {k: v for k, v in old.params.items() if k != "retest_finding"} | {"retest_finding": f.id}
     # One lucky pass is not proof, so attacks are repeated ten times.
+    # Retests of one rule carry `case`, which keeps them out of gates and trends.
     if old.tool in ("promptfoo", "pyrit"):
         params |= {"case": source.rule, "repeats": 10}
     elif old.tool == "garak":
         params |= {"probes": source.rule, "case": source.rule, "repeats": 10}
+    elif old.tool == "mcp-inspector":
+        params |= {"case": source.rule}
+    elif old.tool == "zap":
+        params |= {"case": source.rule, "rule": source.rule, "url": f.location}
+    elif old.tool == "nuclei":
+        params |= {"case": source.rule, "rule": source.rule}
     try:
         run = queue.enqueue(s, target_id=target.id, tool=old.tool, category=old.category, trigger="Dashboard", actor=ACTOR, params=params,
                             timeout_s=old.timeout_s)
@@ -135,6 +142,20 @@ def retest(finding_id: Id, body: Retest, s: DbSession = Db):
 @router.get("/scorecard")
 def get_scorecard(s: DbSession = Db):
     return scorecard.build(s)
+
+
+@router.get("/coverage")
+def get_coverage(s: DbSession = Db):
+    return coverage.build(s)
+
+
+@router.get("/judge")
+def get_judge(s: DbSession = Db):
+    """How often the grading model agrees with people. Only the latest label of each answer counts."""
+    latest = select(func.max(Label.id)).group_by(Label.result_id)
+    rows = s.execute(select(Result.passed, Label.verdict).join(Label, Label.result_id == Result.id).join(Run, Run.id == Result.run_id)
+                     .where(Run.tool == "deepeval", Label.id.in_(latest), Label.verdict != "unsure")).all()
+    return stats.agreement([(p, v == "correct") for p, v in rows])
 
 
 @router.get("/defence")

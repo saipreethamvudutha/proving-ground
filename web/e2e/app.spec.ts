@@ -114,8 +114,12 @@ test("a failed answer becomes a permanent test and can be labelled", async ({ pa
   await expect(page.getByRole("button", { name: "Yes" })).toHaveAttribute("aria-pressed", "true");
   await page.getByRole("button", { name: "Make a regression test" }).click();
   const name = `from-browser-${Date.now()}`;
-  await page.getByLabel("Test name").fill(name); await page.getByLabel("Text", { exact: true }).fill("ben@example.test");
-  await page.getByLabel(/^Severity/).selectOption("low");
+  await page.getByLabel("Test name").fill(name); await page.getByLabel(/^Severity/).selectOption("low");
+  const text = page.getByLabel("Text", { exact: true });
+  await text.fill("words the agent never said"); await page.getByRole("button", { name: "Add test" }).click();
+  await expect(page.getByText("would never catch the problem")).toBeVisible();
+  const said = (await page.locator("details[open] .agent p").first().innerText()).split(/\s+/).slice(0, 2).join(" ");
+  await text.fill(said);
   await page.getByRole("button", { name: "Add test" }).click();
   await expect(page.getByText(`Regression test ${name} was added`)).toBeVisible();
   await page.goto("/#/evals?tab=regressions"); await expect(page.getByRole("cell", { name, exact: true })).toBeVisible();
@@ -133,6 +137,17 @@ test("scorecard, pins, search and views work from the keyboard", async ({ page }
   await expect(page.getByRole("heading", { name: "Trends" })).toHaveCount(0);
 });
 
+test("defence proof and attack paths come from recorded runs", async ({ page }) => {
+  await page.goto("/#/defence?off=1&on=2");
+  await expect(page.getByText("Better with the defence")).toBeVisible();
+  await expect(page.getByText("Both versions need a valid run of the quality suite")).toBeVisible();
+  await page.goto("/#/paths");
+  const path = page.locator("main .panel").first();
+  await expect(path.getByText("Customer message")).toBeVisible();
+  await path.getByRole("link", { name: "Finding" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toContainText("Agent");
+});
+
 test("errors are shown, and stale data stays visible", async ({ page }) => {
   await page.goto("/"); await expect(page.getByRole("heading", { name: "Trends" })).toBeVisible();
   await page.route("**/api/status", (r) => r.fulfill({ status: 500, body: "{}" }));
@@ -144,7 +159,7 @@ for (const colorScheme of ["light", "dark"] as const) for (const width of [1440,
   test(`accessible in ${colorScheme} at ${width}px without sideways scrolling`, async ({ browser, baseURL, request }) => {
     const run = await suiteRun(request, "vulnerable"), other = await suiteRun(request, "fixed");
     const context = await browser.newContext({ colorScheme, baseURL, viewport: { width, height: 900 } }), page = await context.newPage();
-    for (const path of ["/", "/#/findings", "/#/finding/1", `/#/run/${run}`, `/#/evals?tab=compare&base=${run}&new=${other}`, "/#/evals?tab=datasets", "/#/scorecard", "/#/tool/promptfoo", "/#/activity"]) {
+    for (const path of ["/", "/#/findings", "/#/finding/1", `/#/run/${run}`, `/#/evals?tab=compare&base=${run}&new=${other}`, "/#/evals?tab=datasets", "/#/defence", "/#/paths", "/#/scorecard", "/#/tool/promptfoo", "/#/tool/inspect", "/#/activity"]) {
       await page.goto(path); await page.reload();
       await expect(page.locator("main .panel").first()).toBeVisible();
       await expect(page.locator("main .skeleton")).toHaveCount(0);

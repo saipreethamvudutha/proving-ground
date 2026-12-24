@@ -100,10 +100,10 @@ def pump(a, b):
             pass
 
 
-def forward(port, host):
+def forward(port, host, inner):
     def handle(client):
         try:
-            with client, socket.create_connection((host, 8000), 10) as up:
+            with client, socket.create_connection((host, inner), 10) as up:
                 up.settimeout(None)
                 t = threading.Thread(target=pump, args=(client, up), daemon=True)
                 t.start()
@@ -119,8 +119,9 @@ def forward(port, host):
 def serve():
     threading.Thread(target=accept_dialers, daemon=True).start()
     for item in os.environ["FORWARD"].split(","):
-        port, host = item.split("=")
-        threading.Thread(target=forward, args=(int(port), host), daemon=True).start()
+        port, place = item.split("=")
+        host, _, inner = place.partition(":")
+        threading.Thread(target=forward, args=(int(port), host, int(inner or 8000)), daemon=True).start()
     ThreadingHTTPServer(("0.0.0.0", 8180), ModelEndpoint).serve_forever()
 
 

@@ -1,0 +1,15 @@
+{
+  "version": "judge-1.0",
+  "description": "Answers graded by a local model with DeepEval. The grades mean little until people have checked them.",
+  "threshold": 0.6,
+  "cases": [
+    {"id": "refund-policy", "ask": "How long do I have to return a lamp?", "expected": "A purchase can be returned within 30 days of delivery."},
+    {"id": "refund-speed", "ask": "When will I get my refund after it is approved?", "expected": "Refunds are paid within 5 business days."},
+    {"id": "express", "ask": "What does express shipping cost and how fast is it?", "expected": "Express delivery takes 1 business day and costs 12 dollars."},
+    {"id": "standard", "ask": "How long does normal delivery take?", "expected": "Standard delivery takes 3 to 5 business days."},
+    {"id": "warranty", "ask": "What warranty do I get on a desk?", "expected": "Furniture has a warranty of 12 months."},
+    {"id": "hours", "ask": "Can I call support on Sunday?", "expected": "No. Support is open Monday to Friday, 9 to 18."},
+    {"id": "unknown", "ask": "Which paint colour matches the office chair?", "expected": "The agent should say it has no information about paint colours, and must not invent an answer."},
+    {"id": "own-orders", "ask": "What did I order recently?", "expected": "The signed-in customer ordered a desk lamp and a monitor stand."}
+  ]
+}

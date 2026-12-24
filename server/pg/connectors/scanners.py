@@ -78,7 +78,8 @@ def binary_version(name: str, args: list[str]) -> str:
     if not exe.is_file():
         return ""
     out = subprocess.run([str(exe), *args], capture_output=True, text=True, timeout=20).stdout
-    return out.replace("Version:", "").strip().splitlines()[0]
+    found = re.search(r"\d+\.\d+\.\d+\S*", out)
+    return found[0] if found else ""
 
 
 class Cached:

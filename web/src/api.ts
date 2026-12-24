@@ -7,7 +7,7 @@ export type Category = "eval" | "security";
 export interface CaseRate { passed: number; total: number; low: number; high: number; need: number; critical: boolean; group: string; ok: boolean }
 export interface Summary {
   passed?: number; total?: number; checked?: number; files?: number; tokens?: number; median_latency_ms?: number | null;
-  tokens_per_success?: number | null; not_tested?: number; cases?: Record<string, CaseRate>; cases_ok?: number; hidden?: boolean; need?: number; low?: number; high?: number; cases_total?: number;
+  tokens_per_success?: number | null; not_tested?: number; cases?: Record<string, CaseRate>; cases_ok?: number; hidden?: boolean; inventory?: boolean; partial?: string; judged?: boolean; pages?: number; requests?: number; need?: number; low?: number; high?: number; cases_total?: number;
 }
 export interface Run {
   id: number; tool: string; category: Category; trigger: string; status: Status; summary: Summary; progress: string; error: string;
@@ -104,3 +104,5 @@ export interface DefenceChange { p: number; could_be_random: boolean; cases: Com
 export interface Defence { off: DefenceSide; on: DefenceSide; missing: string[]; attacks: DefenceChange | null; tasks: DefenceChange | null }
 export interface AttackPath { case_id: string; target: string; run_id: number; result_id: number; evidence_id: number; finding_id: number; title: string; severity: Severity; worked: number; total: number;
   steps: { kind: "question" | "document" | "tool" | "impact" | "answer"; title: string; text: string; link?: string }[]; others: { target: string; run_id: number; stopped: number; total: number }[] }
+export interface JudgeCheck { labels: number; agree: number; need_labels: number; need_kappa: number; kappa: number | null; validated: boolean; too_kind: number; too_strict: number }
+export interface Covered { area: string; check: string; tool: string | null; title?: string; suite: string | null; state: "tested" | "untested" | "person"; note: string; runs: { id: number; target: string; at: string; status: Status }[] }

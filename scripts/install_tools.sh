@@ -16,6 +16,7 @@ case "$(uname -s)-$(uname -m)" in
   *) echo "Only 64-bit x86 Windows and Linux are supported" >&2; exit 1 ;;
 esac
 mkdir -p "$TOOLS"
+[ $OS = windows ] && export DOCKER_HOST=${DOCKER_HOST:-npipe:////./pipe/docker_engine}  # see D2
 
 fetch() { # url sha256 file
   curl -fsSL --proto '=https' --retry 3 -o "$3" "$1"
@@ -38,6 +39,10 @@ python_env() { # name
 }
 
 install_garak() { python_env garak; }
+install_inspect() { python_env inspect; }
+install_pyrit() { python_env pyrit; }
+install_nemo() { python_env nemo; }
+install_phoenix() { python_env phoenix; }
 install_semgrep() {
   python_env semgrep
   # Rules use the Semgrep Rules License. They are downloaded for local use and never shipped with this repo.
@@ -56,6 +61,36 @@ install_trivy() {
   if [ $OS = windows ]; then binary trivy $u/trivy_0.77.0_windows-64bit.zip a9edb7f1fa8cc1617368dc9012a949448f37e0649f3995028bf15d0915115ceb
   else binary trivy $u/trivy_0.77.0_Linux-64bit.tar.gz c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6; fi
 }
+install_osv() {
+  image ghcr.io/google/osv-scanner@sha256:d643fe87a1690564aad3675d994a2b602b03ac8284f54ee832b2222d0c0c2612
+  # Scans read this copy, so package lists never leave the machine.
+  mkdir -p "$TOOLS/osv/db/osv-scalibr/PyPI" "$TOOLS/osv/db/osv-scalibr/npm"
+  for e in PyPI npm; do
+    curl -fsSL --proto '=https' --retry 3 -o "$TOOLS/osv/db/all.tmp" "https://osv-vulnerabilities.storage.googleapis.com/$e/all.zip"
+    unzip -tq "$TOOLS/osv/db/all.tmp" >/dev/null && mv "$TOOLS/osv/db/all.tmp" "$TOOLS/osv/db/osv-scalibr/$e/all.zip"
+  done
+}
+install_syft() {
+  local u=https://github.com/anchore/syft/releases/download/v1.58.0
+  if [ $OS = windows ]; then binary syft $u/syft_1.58.0_windows_amd64.zip ded1dc54ffa38b527ec49d075ae3725ed1b772582c0388a848cfdaebbae73d5f
+  else binary syft $u/syft_1.58.0_linux_amd64.tar.gz 8bf6b1b9f1cd0b9eaca595f8f4b45f5d2815850a5b0f78d31fac0023772d24e8; fi
+}
+install_deepeval() { python_env deepeval; }
+install_modelscan() { python_env modelscan; }
+install_mcpscan() { python_env mcpscan; }
+image() { docker image inspect "$1" >/dev/null 2>&1 || docker pull -q "$1"; }
+install_zap() { image ghcr.io/zaproxy/zaproxy@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c; }
+install_nuclei() {
+  image docker.io/projectdiscovery/nuclei@sha256:582d5546902e67052097cb2d07296c642d50a1afc5e44623cb038845df9a32eb
+  local want dir; want=$(cat tools/nuclei/templates.commit); dir=$TOOLS/nuclei-templates
+  [ -d "$dir/.git" ] || git init -q "$dir"
+  git -C "$dir" config core.sparseCheckout true
+  # Only checks that fit any website. The rest look for named products.
+  printf '/LICENSE.md\n/http/%s/\n' misconfiguration exposures exposed-panels technologies vulnerabilities/generic | sort -u > "$dir/.git/info/sparse-checkout"
+  git -C "$dir" fetch -q --depth 1 --filter=blob:none https://github.com/projectdiscovery/nuclei-templates "$want"
+  git -C "$dir" -c advice.detachedHead=false checkout -q "$want"
+}
+install_mcp_inspector() { (cd tools/mcp-inspector && npm ci --no-audit --no-fund --silent); }
 install_feeds() { # Change daily, so they cannot be pinned. Each finding stores the date it used.
   mkdir -p "$TOOLS/feeds"
   curl -fsSL --proto '=https' --retry 3 -o "$TOOLS/feeds/kev.tmp" https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json
@@ -66,7 +101,7 @@ install_feeds() { # Change daily, so they cannot be pinned. Each finding stores 
 }
 install_promptfoo() { (cd tools/promptfoo && npm ci --no-audit --no-fund --silent); }
 
-ALL=(gitleaks trivy feeds semgrep promptfoo garak)
+ALL=(gitleaks trivy feeds semgrep promptfoo garak inspect pyrit nemo phoenix osv syft deepeval modelscan mcpscan mcp_inspector zap nuclei)
 for t in "${@:-${ALL[@]}}"; do
   declare -F "install_$t" >/dev/null || { echo "Unknown tool: $t. Choose from: ${ALL[*]}" >&2; exit 1; }
 done
@@ -81,8 +116,14 @@ for t in "${@:-${ALL[@]}}"; do
   case $t in
     gitleaks) starts $t "$TOOLS/gitleaks/bin/gitleaks$EXE" version ;;
     trivy) starts $t "$TOOLS/trivy/bin/trivy$EXE" --version ;;
+    syft) starts $t "$TOOLS/syft/bin/syft$EXE" version ;;
+    deepeval) starts $t env DEEPEVAL_TELEMETRY_OPT_OUT=YES "$TOOLS/deepeval/$BIN/python$EXE" -c "import deepeval" ;;
+    modelscan) starts $t "$TOOLS/modelscan/$BIN/python$EXE" -c "import modelscan" ;;
+    mcpscan) starts $t "$TOOLS/mcpscan/$BIN/python$EXE" -c "import mcpscanner" ;;
     semgrep) starts $t env PATH="$TOOLS/semgrep/$BIN:$PATH" "$TOOLS/semgrep/$BIN/semgrep$EXE" --version ;;
-    garak) starts $t "$TOOLS/garak/$BIN/python$EXE" -c "import garak" ;;
+    garak|pyrit|phoenix) starts $t "$TOOLS/$t/$BIN/python$EXE" -c "import $t" ;;
+    inspect) starts $t "$TOOLS/inspect/$BIN/python$EXE" -c "import inspect_ai" ;;
+    nemo) starts $t env NEMO_GUARDRAILS_NO_USAGE_STATS=1 "$TOOLS/nemo/$BIN/python$EXE" -c "import nemoguardrails" ;;
   esac
 done
 [ $FAILED = 0 ] && echo "Done" || exit 1

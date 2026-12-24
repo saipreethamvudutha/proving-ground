@@ -1,5 +1,6 @@
 """Copy samples to data/samples and fill in fake secrets built at run time."""
 import base64
+import pickle
 import random
 import shutil
 import string
@@ -22,6 +23,14 @@ SECRETS = {
 }
 
 
+class Planted:
+    """Loading this pickle would run a command. Nothing here ever loads it. The scanner only reads its bytes."""
+
+    def __reduce__(self):
+        import os
+        return os.system, ("echo planted",)
+
+
 def main() -> None:
     out = ROOT / "data/samples/shop"
     shutil.rmtree(out, ignore_errors=True)
@@ -33,6 +42,9 @@ def main() -> None:
             dest = out / src.relative_to(ROOT / "samples/shop")
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_text(content, "utf-8", newline="\n")
+    (out / "models").mkdir()
+    (out / "models/reranker.pkl").write_bytes(pickle.dumps(Planted(), 4))
+    (out / "models/labels.pkl").write_bytes(pickle.dumps({"labels": ["refund", "shipping"]}, 4))
     print("samples written to data/samples/shop")
 
 

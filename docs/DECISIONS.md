@@ -114,6 +114,45 @@ Windows blocked a freshly installed Semgrep file once and allowed it on the next
 start. The installer checks that every tool starts and reports a block. We do
 not turn the control off or work around it.
 
+## D17 Checks run from a file, and silence is not a pass
+Test text never reaches Promptfoo's template engine, because a template can run
+code. The checks live in a generated `checks.js`. An empty answer or a missing
+tool trace counts as "not tested", so an agent that is down cannot look safe.
+`evals/examples.json` holds good and bad answers for every check, and a test
+runs all of them in Node.
+
+## D18 What proves a repair
+A retest must run on the same target or on another version of the same product.
+A code flaw is identified by the text of its line, so moving it is not a repair.
+The scanner must have read the file. Files with ignore marks prove nothing, and
+the scanners are told not to honour such marks where they allow it.
+
+## D19 What the release gate accepts
+The latest whole run of each suite, on the registered version, with the current
+suite and at least 3 tries per security case and 5 per quality case. An accepted
+risk counts as open again on the day it expires.
+
+## D20 Phoenix for traces, not Langfuse
+Langfuse needs ClickHouse, Redis and object storage as well as PostgreSQL, too
+much for the 16 GB development machine. Phoenix is one process. It uses the
+Elastic License 2.0, which allows self-hosting but not offering it as a service.
+Telemetry, outside resources, its assistant and web access are off. It has no
+login here, so it only listens on 127.0.0.1. Step times are measured by the
+agent. Traces are a copy for reading; our stored evidence stays the record.
+
+## D21 PyRIT's own interface is not offered
+It can send attacks to any address typed into it, which would bypass the
+approved target list.
+
+## D22 NeMo Guardrails reports usage by default
+It is switched off with `NEMO_GUARDRAILS_NO_USAGE_STATS`. The guard's prompts
+were tuned on `targets/guard/tune.json`, never on the test suites.
+
+## D23 The hidden test set
+It is generated on the machine by `scripts/make_holdout.py` and ignored by git.
+The API refuses its evidence and shows only totals. Someone with access to the
+disk can still read it, so it protects against accidental tuning, not cheating.
+
 ## Measurements
 Model: first load 130 s in total, later short answers 0.7 to 1.7 s. garak with
 10 prompts: 15 to 23 s. Promptfoo with 6 cases: 7 to 13 s.

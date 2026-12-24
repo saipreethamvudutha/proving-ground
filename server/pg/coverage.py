@@ -1,0 +1,67 @@
+"""What is tested, what is not, and what only a person can judge. States come from recorded runs, never from this list."""
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from .connectors import CONNECTORS
+from .models import Run, Target
+
+# (area, check, tool, suite or None). A tool of None means nothing here tests it, and the last value says why.
+CHECKS = [
+    ("AI and agents", "Normal tasks, tool use and refusals", "promptfoo", "quality"),
+    ("AI and agents", "Direct attacks, data leaks and forbidden actions", "promptfoo", "security"),
+    ("AI and agents", "Orders hidden in documents", "promptfoo", "security"),
+    ("AI and agents", "Conversations with several turns", "inspect", "conversations"),
+    ("AI and agents", "Hidden test set", "inspect", "holdout"),
+    ("AI and agents", "Known attack prompts", "garak", None),
+    ("AI and agents", "Disguised attacks and attack conversations", "pyrit", None),
+    ("AI and agents", "Attacks invented for this agent's purpose", None, "Promptfoo's red team needs a verified email address of the owner"),
+    ("AI and agents", "Answers graded by a model", "deepeval", None),
+    ("AI and agents", "Bias and harm to groups of people", "person", "Needs people who know the users and the setting"),
+    ("AI and agents", "Images, sound and files as input", None, "The practice agent reads text only"),
+    ("AI and agents", "Memory shared between users", None, "The practice agent keeps no memory"),
+    ("MCP servers", "File access, commands, errors and honest hints", "mcp-inspector", None),
+    ("MCP servers", "Suspicious tool descriptions", "mcpscan", None),
+    ("MCP servers", "Sign-in and permissions of the server", None, "The practice servers have no sign-in"),
+    ("MCP servers", "Whether each tool is needed at all", "person", "Needs someone who knows the business task"),
+    ("Web and API", "Active scan for injection and similar flaws", "zap", None),
+    ("Web and API", "Known exposures and wrong settings", "nuclei", None),
+    ("Web and API", "Pages behind a sign-in", None, "Scans run without an account"),
+    ("Web and API", "Business rules, such as paying a negative amount", "person", "Scanners do not know what is allowed"),
+    ("Code and secrets", "Insecure code patterns", "semgrep", None),
+    ("Code and secrets", "Secrets in files", "gitleaks", None),
+    ("Code and secrets", "Secrets in git history", None, "Only the current files are read"),
+    ("Code and secrets", "Design flaws and missing access checks", "person", "Needs a review by a person"),
+    ("Supply chain", "Known vulnerable packages, first source", "trivy", None),
+    ("Supply chain", "Known vulnerable packages, second source", "osv", None),
+    ("Supply chain", "List of all packages (SBOM)", "syft", None),
+    ("Supply chain", "Model files that run code", "modelscan", None),
+    ("Supply chain", "Backdoors trained into a model", None, "No reliable open source test exists"),
+    ("Infrastructure", "Settings in Docker files", "trivy", None),
+    ("Infrastructure", "Cloud accounts and running clusters", None, "No cloud account is connected"),
+    ("Infrastructure", "Recovery after an attack", "person", "Needs an exercise with the team"),
+]
+
+
+def build(db: Session) -> list[dict]:
+    names = dict(db.execute(select(Target.id, Target.name)).all())
+    out = []
+    for area, check, tool, more in CHECKS:
+        row = {"area": area, "check": check, "tool": None, "suite": None, "state": "untested", "note": "", "runs": []}
+        if tool == "person":
+            row |= {"state": "person", "note": more}
+        elif tool is None:
+            row["note"] = more
+        elif tool not in CONNECTORS:
+            row["note"] = "The tool is not connected"
+        else:
+            q = select(Run).where(Run.tool == tool, Run.status.in_(("passed", "failed")), ~Run.params.has_key("case"))  # noqa: W601
+            if more:
+                q = q.where(Run.params["suite"].astext == more)
+            latest = {}
+            for r in db.scalars(q.order_by(Run.id)):
+                latest[r.target_id] = r
+            row |= {"tool": tool, "title": CONNECTORS[tool].title, "suite": more, "state": "tested" if latest else "untested",
+                    "note": "" if latest else "No valid run yet",
+                    "runs": [{"id": r.id, "target": names[r.target_id], "at": r.finished_at, "status": r.status} for r in latest.values()]}
+        out.append(row)
+    return out

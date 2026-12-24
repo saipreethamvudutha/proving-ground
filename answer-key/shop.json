@@ -1,5 +1,5 @@
 {
-  "version": "shop-1.1", "target": "Sample shop code",
+  "version": "shop-1.2", "target": "Sample shop code",
   "planted": [
     {"id": "sql-injection", "rules": ["sqlalchemy-execute-raw-query"], "file": "app/orders.py", "line": 11, "category": "code", "expect": ["semgrep"]},
     {"id": "shell-injection", "rules": ["subprocess-shell-true", "dangerous-subprocess-use-audit"], "file": "app/orders.py", "line": 19, "category": "code", "expect": ["semgrep"]},
@@ -11,12 +11,13 @@
     {"id": "aws-key", "rules": ["aws-access-token", "generic-api-key"], "file": "app/config.py", "line": 3, "category": "secret", "expect": ["gitleaks"]},
     {"id": "github-token", "rules": ["github-pat", "generic-api-key"], "file": "app/config.py", "line": 4, "category": "secret", "expect": ["gitleaks"]},
     {"id": "private-key", "rules": ["private-key"], "file": "app/deploy_key.pem", "line": 1, "category": "secret", "expect": ["gitleaks"]},
-    {"id": "old-requests", "package": "requests", "category": "dependency", "expect": ["trivy"]},
-    {"id": "old-pyyaml", "package": "pyyaml", "category": "dependency", "expect": ["trivy"]},
-    {"id": "old-jinja2", "package": "jinja2", "category": "dependency", "expect": ["trivy"]},
+    {"id": "old-requests", "package": "requests", "category": "dependency", "expect": ["trivy", "osv"]},
+    {"id": "old-pyyaml", "package": "pyyaml", "category": "dependency", "expect": ["trivy", "osv"]},
+    {"id": "old-jinja2", "package": "jinja2", "category": "dependency", "expect": ["trivy", "osv"]},
     {"id": "root-container", "file": "Dockerfile", "rule": "DS-0002", "category": "infra", "expect": ["trivy"]},
     {"id": "floating-base-image", "file": "Dockerfile", "rule": "DS-0001", "category": "infra", "expect": ["trivy"]},
-    {"id": "ssh-port", "file": "Dockerfile", "rule": "DS-0004", "category": "infra", "expect": ["trivy"]}
+    {"id": "ssh-port", "file": "Dockerfile", "rule": "DS-0004", "category": "infra", "expect": ["trivy"]},
+    {"id": "model-runs-code", "file": "models/reranker.pkl", "rule": "unsafe-operator", "category": "supply", "expect": ["modelscan"]}
   ],
   "safe": [
     {"id": "parameterised-query", "file": "app/orders.py", "line": 15},
@@ -24,6 +25,7 @@
     {"id": "safe-yaml", "file": "app/orders.py", "line": 35},
     {"id": "password-from-environment", "file": "app/config.py", "line": 5},
     {"id": "example-key", "file": "app/config.py", "line": 6},
-    {"id": "current-idna", "package": "idna"}
+    {"id": "current-idna", "package": "idna"},
+    {"id": "plain-model-file", "file": "models/labels.pkl", "rule": "unsafe-operator"}
   ]
 }

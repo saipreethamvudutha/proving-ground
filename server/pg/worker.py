@@ -101,10 +101,23 @@ class Worker:
             log.exception("run %s failed", run.id)
             self._finish(run, "error", error=f"{type(exc).__name__}: {exc}")
         finally:
+            if tool and tool.boxed:
+                tool.cleanup(run)
             shutil.rmtree(work, ignore_errors=True)
         return run.id
 
+    def sweep(self) -> None:
+        """Remove containers left by a worker that was killed. Runs of living workers are left alone."""
+        for tool in {t.name: t for t in self.connectors.values() if t.boxed}.values():
+            for run_id in tool.orphans():
+                with Session() as db:
+                    run = db.get(Run, run_id)
+                if run is None or run.status != "running":
+                    tool.cleanup(run or Run(id=run_id))
+            return  # all of them share one list
+
     def forever(self) -> None:
+        self.sweep()
         while True:
             try:
                 with Session.begin() as db:

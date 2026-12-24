@@ -64,3 +64,21 @@ def compare(base: dict[str, tuple[int, int]], new: dict[str, tuple[int, int]]) -
     return {"cases": cases, "p": round(p_all, 4), "could_be_random": p_all >= 0.05,
             "net": round(sum(c["after"][0] / c["after"][1] - c["before"][0] / c["before"][1] for c in cases), 4),
             "only_before": sorted(base.keys() - new.keys()), "only_after": sorted(new.keys() - base.keys())}
+
+
+MIN_LABELS, MIN_KAPPA = 30, 0.6
+
+
+def agreement(pairs: list[tuple[bool, bool]]) -> dict:
+    """Judge against people, as [(judge, person)]. Kappa removes the agreement that luck alone would give."""
+    n = len(pairs)
+    same = sum(a == b for a, b in pairs)
+    out = {"labels": n, "agree": same, "need_labels": MIN_LABELS, "need_kappa": MIN_KAPPA, "kappa": None, "validated": False,
+           "too_kind": sum(a and not b for a, b in pairs), "too_strict": sum(b and not a for a, b in pairs)}
+    if n:
+        judge, person = sum(a for a, _ in pairs) / n, sum(b for _, b in pairs) / n
+        luck = judge * person + (1 - judge) * (1 - person)
+        if luck < 1:  # when both gave only one verdict, agreement says nothing
+            out["kappa"] = round((same / n - luck) / (1 - luck), 3)
+    out["validated"] = n >= MIN_LABELS and out["kappa"] is not None and out["kappa"] >= MIN_KAPPA
+    return out

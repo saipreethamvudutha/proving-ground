@@ -64,6 +64,7 @@ class Connector(ABC):
     uses_model: bool = True
     official_ui: str | None = None  # how the tool's own UI or report is reached
     target_kind: str = "agent"
+    boxed: bool = False  # runs in a container that has to be removed after the job
     ui_url: str | None = None  # local address of the official UI, when it runs as a service
 
     @abstractmethod
@@ -78,6 +79,9 @@ class Connector(ABC):
     def files(self, workdir: Path) -> list[Path]:
         """Raw output worth keeping, also after a crash. Missing files are fine."""
         return []
+
+    def cleanup(self, run: Run) -> None:
+        """Remove what outlives the process. Called after every job, also when it was cancelled."""
 
     def category_of(self, params: dict) -> str:
         return self.category
