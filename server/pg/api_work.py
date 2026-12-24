@@ -10,7 +10,7 @@ from sqlalchemy import case, func, or_, select
 from sqlalchemy.orm import Session as DbSession
 
 from . import coverage, defence, findings, gate, paths, queue, scorecard, stats, tracing
-from .auth import Db, Me, need
+from .auth import Db, Me, Who, need
 from .connectors import CONNECTORS
 from .connectors.inspect_ai import SETS
 from .connectors.promptfoo import SUITES, load_suite
@@ -37,6 +37,12 @@ F_KEYS = ("id", "title", "category", "severity", "severity_reason", "location", 
 
 def finding_json(f: Finding, target: str, tools: list[str]) -> dict:
     return {k: getattr(f, k) for k in F_KEYS} | {"target": target, "tools": tools, "moves": sorted(findings.MOVES[f.status])}
+
+
+def careful(tool, target: Target, me: Who) -> None:
+    """Tests that attack a running system can harm real customers."""
+    if target.environment == "production" and target.kind != "code" and not me.may("admin"):
+        raise HTTPException(403, f"{target.name} is a production system. Only an administrator may start {tool.title} against it")
 
 
 @router.get("/findings")
@@ -113,6 +119,7 @@ def retest(finding_id: Id, body: Retest, me: Me, s: DbSession = Db):
     home = s.get(Target, f.target_id)
     if target.id != home.id and (target.project_id != home.project_id or not home.product or target.product != home.product):
         raise HTTPException(409, "retest on the same target or another version of the same product")
+    careful(CONNECTORS[old.tool], target, me)
     params = {k: v for k, v in old.params.items() if k not in ("retest_finding", "case", "probes", "rule", "places")} | {"retest_finding": f.id}
     # Every way that ever showed the problem is tried again, not just the last one. One lucky pass is not proof, so attacks are repeated ten times.
     # Retests carry `case`, which keeps them out of gates and trends.
@@ -219,6 +226,11 @@ def approve_baseline(body: NewBaseline, me: Me, s: DbSession = Db):
     run = find(s, Run, body.run_id)
     if run.status != "passed" or not run.summary.get("cases") or "case" in run.params or run.review == "rejected" or run.trigger == "Tool UI":
         raise HTTPException(409, "only a passed run of a whole suite that nobody rejected can become the baseline")
+    counted, why = gate.counts_as_evidence(run)
+    if not counted:
+        raise HTTPException(409, f"this run does not count as evidence. {why}")
+    if me.user_id is not None and run.requested_by_id == me.user_id:
+        raise HTTPException(409, "somebody else has to approve a run that you started")
     b = Baseline(run_id=run.id, approved_by=me.name, note=body.note)
     s.add_all([b, Activity(actor=me.name, action="baseline.approved", detail={"run": run.id}, project_id=run.project_id)])
     s.flush()
@@ -273,7 +285,7 @@ def promote(result_id: Id, body: NewRegression, me: Me, s: DbSession = Db):
     if not ask or any(x in ask for x in ("{{", "{%", "{#")) or re.match(r"\s*[\"']?(file|package|exec|python|https?):", ask, re.I):
         raise HTTPException(409, "this result has no question that can be asked again")
     project_id = s.get(Run, r.run_id).project_id
-    if any(c["id"] == body.case_id for name in SUITES for c in load_suite(name, project_id)["cases"]):
+    if any(c["id"] == body.case_id for name in SUITES for c in load_suite(name, project_id, s)["cases"]):
         raise HTTPException(409, "a test with this name already exists")
     text, tools = said(r.detail)
     still_fails = {"must contain": body.value.lower() not in text, "must not contain": body.value.lower() in text, "must not use tool": body.value in tools}

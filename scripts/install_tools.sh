@@ -61,6 +61,8 @@ install_trivy() {
   local u=https://github.com/aquasecurity/trivy/releases/download/v0.77.0
   if [ $OS = windows ]; then binary trivy $u/trivy_0.77.0_windows-64bit.zip a9edb7f1fa8cc1617368dc9012a949448f37e0649f3995028bf15d0915115ceb
   else binary trivy $u/trivy_0.77.0_Linux-64bit.tar.gz c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6; fi
+  local exe=$TOOLS/trivy/bin/trivy; [ $OS = windows ] && exe=$exe.exe
+  "$exe" image --quiet --disable-telemetry --cache-dir "$TOOLS/trivy/cache" --download-db-only  # scans read this copy
 }
 install_osv() {
   image ghcr.io/google/osv-scanner@sha256:d643fe87a1690564aad3675d994a2b602b03ac8284f54ee832b2222d0c0c2612

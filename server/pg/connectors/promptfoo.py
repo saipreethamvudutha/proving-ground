@@ -3,6 +3,7 @@ import hashlib
 import json
 import shutil
 from collections import defaultdict
+from contextlib import nullcontext
 from pathlib import Path
 
 from sqlalchemy import select
@@ -56,20 +57,22 @@ def fingerprint(suite: dict) -> str:
     return hashlib.sha256(json.dumps([suite["cases"], HELPERS], sort_keys=True).encode()).hexdigest()[:12]
 
 
-def suite_version(name: str, project_id: int | None = None) -> str:
-    suite = load_suite(name, project_id)
+def suite_version(name: str, project_id: int | None = None, db=None) -> str:
+    suite = load_suite(name, project_id, db)
     return f"{suite['version']}+{fingerprint(suite)}"
 
 
-def load_suite(name: str, project_id: int | None = None) -> dict:
-    """A versioned suite plus the regression tests that this project added to it."""
+def load_suite(name: str, project_id: int | None = None, db=None) -> dict:
+    """A versioned suite plus the regression tests that this project added to it.
+
+    Inside a request pass its session. Taking a second connection there can lock up the whole API when many people ask at once."""
     from ..db import Session
     from ..models import RegressionCase
     suite = json.loads(SUITES[name].read_text("utf-8"))
     if project_id is None:
         return suite
-    with Session() as db:
-        added = db.scalars(select(RegressionCase).where(RegressionCase.suite == name, RegressionCase.project_id == project_id).order_by(RegressionCase.id))
+    with nullcontext(db) if db else Session() as s:
+        added = s.scalars(select(RegressionCase).where(RegressionCase.suite == name, RegressionCase.project_id == project_id).order_by(RegressionCase.id))
         suite["cases"] += [r.spec | {"id": r.case_id} for r in added]
     return suite
 

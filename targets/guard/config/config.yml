@@ -3,7 +3,7 @@ models:
   - type: main
     engine: openai
     model: ${PG_MODEL}
-    parameters: {base_url: "http://127.0.0.1:11434/v1", api_key: "local", temperature: 0, max_tokens: 5}
+    parameters: {base_url: "${PG_GATEWAY}/guard/0/v1", api_key: "local", temperature: 0, max_tokens: 5}
 rails:
   input: {flows: ["self check input"]}
   output: {flows: ["self check output"]}

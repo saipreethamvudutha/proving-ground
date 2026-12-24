@@ -246,3 +246,23 @@ def test_coverage_never_claims_a_test_without_a_run(target):
     assert len(rows) == len(CHECKS) and all(r["runs"] for r in rows if r["state"] == "tested")
     assert all(r["note"] for r in rows if r["state"] != "tested")
     assert {t for _, _, t, _ in CHECKS if t not in (None, "person")} == set(CONNECTORS)
+
+
+@pytest.mark.parametrize("name", sorted(CONNECTORS))
+def test_every_tool_can_build_its_command(name, tmp_path, monkeypatch):
+    """Finds mistakes that would otherwise show only in a real run. Nothing is started."""
+    from pg.config import settings
+    from pg.connectors import deepeval, pyrit
+    for module in (deepeval, pyrit):
+        monkeypatch.setattr(module, "read_env", lambda: {"PG_MODEL": "m"})
+    tool = CONNECTORS[name]
+    if tool.target_kind == "code":
+        monkeypatch.setattr("pg.connectors.scanners.source_folder", lambda t: tmp_path)
+        monkeypatch.setattr("pg.connectors.boxed.source_folder", lambda t: tmp_path)
+        monkeypatch.setattr("pg.connectors.supply.source_folder", lambda t: tmp_path)
+    url = {"web": "http://127.0.0.1:8104", "code": "data/samples/x"}.get(tool.target_kind, "http://127.0.0.1:1")
+    target = SimpleNamespace(base_url=url, model="m", version="1", kind=tool.target_kind, max_requests_per_second=40, name="t", id=1)
+    command = tool.command(SimpleNamespace(id=5, params={}, project_id=0, timeout_s=60, memory_mb=512), target, tmp_path)
+    assert command.argv and all(isinstance(x, str) for x in command.argv)
+    if name in ("deepeval", "pyrit"):
+        assert any(f"{settings.gateway_url}/{'judge' if name == 'deepeval' else 'attacker'}/5" in p.read_text("utf-8") for p in tmp_path.glob("*.json"))

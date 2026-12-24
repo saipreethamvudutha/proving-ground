@@ -113,7 +113,7 @@ def session(me: Me):
         yield db
 
 
-Db = Depends(session)
+Db = Depends(session, scope="function")  # saved before the answer is sent, so "done" is never said too early
 
 
 @lru_cache
@@ -126,7 +126,7 @@ def provider(issuer: str) -> dict:
 
 @lru_cache
 def keys(url: str) -> jwt.PyJWKClient:
-    return jwt.PyJWKClient(url, cache_keys=True, timeout=10)
+    return jwt.PyJWKClient(url, cache_keys=False, cache_jwk_set=True, lifespan=300, timeout=10)  # a key that was withdrawn is trusted for five minutes at most
 
 
 def back() -> str:
@@ -185,12 +185,15 @@ def callback(request: Request, state: str = "", code: str = ""):
         raise HTTPException(401, f"the sign-on server did not confirm this sign-in ({type(exc).__name__})") from None
     given = claims.get(settings.oidc_roles_claim)
     role = max((r for r in given if r in ROLES), key=ROLES.index, default=None) if isinstance(given, list) else None
-    if role is None:
+    subject = f"{claims['iss']}#{claims['sub']}"[:300]
+    if role is None:  # rights that were taken away also end the sessions that still have them
+        with Session.begin() as db:
+            db.execute(delete(SignIn).where(SignIn.user_id.in_(select(User.id).where(User.subject == subject))))
         raise HTTPException(403, "your account has no role in Proving Ground. Ask an administrator")
     name = str(clean(claims.get("name") or claims.get("preferred_username") or claims["sub"]))[:100]
     secret = secrets.token_urlsafe(32)
     with Session.begin() as db:
-        user = db.scalar(insert(User).values(subject=f"{claims['iss']}#{claims['sub']}"[:300], name=name, role=role).on_conflict_do_update(
+        user = db.scalar(insert(User).values(subject=subject, name=name, role=role).on_conflict_do_update(
             index_elements=["subject"], set_={"name": name, "role": role, "last_seen_at": func.now()}).returning(User))
         if user.disabled:
             raise HTTPException(403, "this account is switched off")

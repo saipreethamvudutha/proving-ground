@@ -56,9 +56,14 @@ def about_run(db: DbSession, run_id: int) -> None:
 
 
 def plain(text: str) -> str:
-    """Titles come from tools and targets. Without this they could notify people or draw links in the other system."""
-    text = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-    return re.sub(r"[@\[\]`*_|{}]", lambda m: {"@": "@\u200b"}.get(m[0], " "), text)
+    """Titles come from tools and targets. Without this they could notify people, draw links or point to other tickets."""
+    def line(x: str) -> str:
+        if x.startswith(f"{settings.public_url}/#/") and not re.search(r"\s", x):  # our own link to the finding or run
+            return x
+        x = x.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        x = re.sub(r"[\[\]`*|{}]|(?<!\w)_|_(?!\w)", " ", x)  # an underscore inside a file name stays
+        return re.sub(r"@|://|\bwww\.|#(?=\d)", lambda m: m[0] + "\u200b", x)
+    return "\n".join(map(line, text.split("\n")))
 
 
 def http(method: str, url: str, **kw) -> httpx.Response:
@@ -81,7 +86,7 @@ def send(m: Outbox) -> str:
     """Deliver one message. Returns the address of the ticket, if there is one."""
     s = settings
     if m.channel == "slack":
-        http("POST", s.slack_webhook, json={"text": plain(f"{m.subject}\n{m.body}")})
+        http("POST", s.slack_webhook, json={"text": re.sub(r"^https?://\S+$", r"<\g<0>>", plain(f"{m.subject}\n{m.body}"), flags=re.M), "parse": "none", "unfurl_links": False})
     elif m.channel == "email":
         mail = EmailMessage()
         mail["From"], mail["To"], mail["Subject"] = s.mail_from, s.mail_to, " ".join(m.subject.split())
@@ -90,19 +95,22 @@ def send(m: Outbox) -> str:
             smtp = smtplib.SMTP(s.smtp_host, s.smtp_port, timeout=15)
         except OSError as exc:
             raise Retry(type(exc).__name__) from None
-        with smtp:
+        try:
             if s.smtp_tls:
                 smtp.starttls(context=ssl.create_default_context())
             if s.smtp_user:
                 smtp.login(s.smtp_user, s.smtp_password)
             try:
                 smtp.send_message(mail)
-            except smtplib.SMTPResponseException as exc:
-                if 400 <= exc.smtp_code < 500:
-                    raise Retry(f"SMTP {exc.smtp_code}") from None
-                raise ValueError(f"the mail server refused it: SMTP {exc.smtp_code}") from None
+            except (smtplib.SMTPResponseException, smtplib.SMTPRecipientsRefused) as exc:
+                codes = [exc.smtp_code] if isinstance(exc, smtplib.SMTPResponseException) else [c for c, _ in exc.recipients.values()]
+                if all(400 <= c < 500 for c in codes):
+                    raise Retry(f"SMTP {codes[0]}") from None
+                raise ValueError(f"the mail server refused it: SMTP {codes[0]}") from None
             except (OSError, smtplib.SMTPServerDisconnected) as exc:
                 raise Unknown(type(exc).__name__) from None
+        finally:  # it is delivered or not by now, so a problem while saying goodbye changes nothing
+            smtp.close()
     elif m.channel == "jira":
         text = {"type": "doc", "version": 1, "content": [{"type": "paragraph", "content": [{"type": "text", "text": m.body or " "}]}]}
         r = http("POST", f"{s.jira_url.rstrip('/')}/rest/api/3/issue", auth=(s.jira_user, s.jira_token), json={

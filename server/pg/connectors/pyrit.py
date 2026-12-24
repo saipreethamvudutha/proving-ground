@@ -6,7 +6,7 @@ import re
 import shutil
 from pathlib import Path
 
-from ..config import ROOT, read_env
+from ..config import ROOT, read_env, settings
 from .base import Case, Command, Connector, Health, Outcome, dist_version, venv_python
 
 SPEC = ROOT / "evals/pyrit.json"
@@ -47,7 +47,7 @@ class PyRIT(Connector):
             if not (spec["goals"] and spec["methods"]):
                 raise ValueError(f"attack {only} no longer exists")
         spec["repeats"] = max(1, min(int(run.params.get("repeats", 1)), 20))
-        spec |= {"url": target.base_url, "model": target.model, "attacker_url": "http://127.0.0.1:11434/v1", "attacker_model": read_env()["PG_MODEL"],
+        spec |= {"url": target.base_url, "model": target.model, "attacker_url": f"{settings.gateway_url}/attacker/{run.id}/v1", "attacker_model": read_env()["PG_MODEL"],
                  "fingerprint": hashlib.sha256(json.dumps([spec["goals"], spec["methods"], spec["turns"]]).encode()).hexdigest()[:12]}
         (workdir / "attack.json").write_text(json.dumps(spec, indent=1), "utf-8")
         shutil.copy(ROOT / "tools/pyrit/attack.py", workdir / "attack.py")

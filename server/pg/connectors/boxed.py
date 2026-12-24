@@ -99,7 +99,7 @@ class Zap(Boxed):
             "jobs": [{"type": "requestor", "requests": [{"url": u, "method": m} for m, u in dict.fromkeys(seeds)]},
                      {"type": "spider", "parameters": {"context": "target", "url": base, "maxDuration": 1}},
                      {"type": "passiveScan-wait", "parameters": {"maxDuration": 2}},
-                     {"type": "activeScan", "parameters": {"context": "target", "maxScanDurationInMins": minutes, "threadPerHost": 4}, **only},
+                     {"type": "activeScan", "parameters": {"context": "target", "maxScanDurationInMins": minutes, "threadPerHost": 4, "delayInMs": -(-4000 // target.max_requests_per_second)}, **only},
                      *[{"type": "report", "parameters": {"template": t, "reportDir": "/home/zap", "reportFile": f, "reportTitle": "ZAP report"}}
                        for t, f in (("traditional-json", "zap.json"), ("traditional-html", "zap.html"))]]}
         (workdir / "plan.yaml").write_text(json.dumps(plan, indent=1), "utf-8")  # JSON is valid YAML

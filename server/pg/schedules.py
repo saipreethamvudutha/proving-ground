@@ -20,8 +20,10 @@ def following(weekday: int | None, hour: int, minute: int, after: datetime) -> d
     return at
 
 
-def miss(db: Session, s: Schedule, due: datetime, reason: str) -> None:
+def miss(db: Session, s: Schedule, due: datetime, reason: str, tell: bool = True) -> None:
     db.execute(insert(MissedRun).values(project_id=s.project_id, schedule_id=s.id, due_at=due, reason=reason).on_conflict_do_nothing())
+    if not tell:
+        return
     target = db.get(Target, s.target_id)
     notify.post(db, s.project_id, f"Missed run: {s.tool} on {target.name}", f"Planned for {due:%Y-%m-%d %H:%M} UTC. {reason}.")
 
@@ -29,12 +31,14 @@ def miss(db: Session, s: Schedule, due: datetime, reason: str) -> None:
 def tick(db: Session, now: datetime | None = None) -> list[int]:
     """Start what is due. Several workers may call this at once."""
     now, started = now or datetime.now(timezone.utc), []
-    for s in db.scalars(select(Schedule).where(Schedule.enabled, Schedule.next_at <= now).order_by(Schedule.next_at).with_for_update(skip_locked=True)):
-        due, s.next_at = s.next_at, following(s.weekday, s.hour, s.minute, now)
+    for s in db.scalars(select(Schedule).where(Schedule.enabled, Schedule.approved_by != "", Schedule.next_at <= now).order_by(Schedule.next_at).with_for_update(skip_locked=True)):
+        first = due = s.next_at
+        s.next_at = following(s.weekday, s.hour, s.minute, now)
         # After a long pause each skipped time is recorded, but only one run starts.
         again = following(s.weekday, s.hour, s.minute, due)
-        while again <= now and again < due + timedelta(days=60):
-            miss(db, s, due, "No worker was running")
+        while again <= now:
+            if due > now - timedelta(days=60) or due == first:
+                miss(db, s, due, "No worker was running", tell=due == first)  # one message, not one for each day
             due, again = again, following(s.weekday, s.hour, s.minute, again)
         if now - due > LATE:
             miss(db, s, due, "No worker was running")

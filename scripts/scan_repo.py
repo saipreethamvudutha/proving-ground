@@ -42,7 +42,7 @@ def semgrep(src: Path, out: Path) -> list[tuple[str, str, str]]:
 
 def gitleaks(src: Path, out: Path):
     """Every commit, not only the newest files. The report never holds the secret itself."""
-    run([TOOLS / "gitleaks/bin" / f"gitleaks{EXE}", "git", "--redact=100", "--no-banner", "--report-format", "json", "--report-path", out / "gitleaks.json", ROOT])
+    run([TOOLS / "gitleaks/bin" / f"gitleaks{EXE}", "git", "--redact=100", "--no-banner", "--report-format", "json", "--report-path", out / "gitleaks.json", "--exit-code", "3", ROOT], ok=(0, 3))  # 1 means that it broke
     return [("gitleaks", r["RuleID"], f"{r['File']}:{r['StartLine']}") for r in json.loads((out / "gitleaks.json").read_text("utf-8"))]
 
 

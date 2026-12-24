@@ -19,9 +19,10 @@ from pathlib import Path
 
 
 def call(path: str, body: dict | None = None) -> bytes:
-    base = os.environ["PG_URL"].rstrip("/")
-    if not base.startswith(("https://", "http://127.0.0.1:")):
-        raise SystemExit("PG_URL must use https, because the token would travel in the clear")
+    base = os.environ.get("PG_URL", "").rstrip("/")
+    if not base.startswith(("https://", "http://127.0.0.1:")) or not os.environ.get("PG_TOKEN"):
+        print("Set PG_TOKEN, and PG_URL with https, because the token would otherwise travel in the clear")
+        sys.exit(2)
     req = urllib.request.Request(base + path, None if body is None else json.dumps(body).encode(),
                                  {"Authorization": f"Bearer {os.environ['PG_TOKEN']}", "Content-Type": "application/json", "X-PG-Request": "1"})
     for wait in (2, 5, 15, 0):
@@ -56,7 +57,7 @@ def do_run(a) -> int:
         time.sleep(5)
     save(run, Path(a.out))
     s = r["summary"]
-    print(f"Run {run}: {r['status']}. {s.get('passed', 0)} of {s.get('total', 0)} passed. {r['error'][-300:]}")
+    print(f"Run {run}: {r['status']}. {s.get('passed', 0)} of {s.get('total', 0)} passed. {' '.join(r['error'].split())[-300:]}")  # one line, so tool output cannot give orders to the pipeline
     if r["status"] in ("error", "cancelled"):
         return 2
     return 0 if r["status"] == "passed" or a.report_only else 1
@@ -72,11 +73,17 @@ def do_gate(a) -> int:
             print(f"  - {reason}")
         if g[part]["run_id"]:
             save(g[part]["run_id"], Path(a.out))
+    if a.version and a.version.removeprefix("v") != g["version"]:
+        print(f"BLOCKED: this release is {a.version}, but the target runs version {g['version']}")
+        return 1
     return 0 if g["passed"] else 1
 
 
 def do_keep(a) -> int:
     """GitHub deletes artifacts after some time. Copies them with their checksum. Existing copies are never replaced."""
+    if not Path(a.out).is_absolute():
+        print("Give --out a full path outside the checkout. The checkout is emptied by the next job")
+        return 2
     repo, since = os.environ["GITHUB_REPOSITORY"], datetime.now(timezone.utc) - timedelta(days=a.days)
     out, new = Path(a.out), 0
     out.mkdir(parents=True, exist_ok=True)
@@ -110,6 +117,7 @@ def main() -> int:
     run.add_argument("--report-only", action="store_true", help="problems found do not fail this step, the gate decides")
     run.set_defaults(do=do_run)
     gate = sub.add_parser("gate")
+    gate.add_argument("--version", default="", help="the release tag. It must be the version that was tested")
     gate.set_defaults(do=do_gate)
     keep = sub.add_parser("keep")
     keep.add_argument("--days", type=int, default=8)

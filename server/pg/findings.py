@@ -44,7 +44,7 @@ def _move(db: Session, f: Finding, to: str, actor: str, note: str = "", run_id: 
 
 def ingest(db: Session, run: Run, result: Result, info: dict) -> Finding:
     """Merge one reported problem into the findings list."""
-    key, severity, now = make_key(info), info["severity"], datetime.now(timezone.utc)
+    key, severity, now = info.get("key") or make_key(info), info["severity"], datetime.now(timezone.utc)
     refs, why, location = clean(info.get("refs", {})), clean(info.get("severity_reason", "")), clean(info.get("location", ""))[:400]
     due = now + timedelta(days=DUE_DAYS[severity])
     # Two workers may report the same new problem at once, so the database decides who is first.

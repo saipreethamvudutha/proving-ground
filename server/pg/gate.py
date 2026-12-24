@@ -29,7 +29,7 @@ def comparison(base: Run, new: Run) -> dict:
 
 def baseline_for(db: Session, run: Run) -> Run | None:
     return db.scalar(select(Run).join(Baseline, Baseline.run_id == Run.id)
-                     .where(Run.tool == run.tool, Run.params["suite"].astext == run.params.get("suite"), Run.project_id == run.project_id)
+                     .where(Run.tool == run.tool, Run.params["suite"].astext == run.params.get("suite"), Run.project_id == run.project_id, Run.review != "rejected")
                      .order_by(Baseline.id.desc()).limit(1))
 
 
@@ -46,6 +46,8 @@ def counts_as_evidence(run: Run) -> tuple[bool, str]:
         return False, f"Rejected by {run.reviewed_by}"
     if run.status not in ("passed", "failed"):
         return False, "The run has no valid result"
+    if run.tool == "sarif-import" and run.review != "accepted":
+        return False, "Imported from a file and not reviewed yet"
     if run.trigger == "Dashboard" and run.review != "accepted":
         return False, "Started by hand and not reviewed yet"
     return True, f"Accepted by {run.reviewed_by}" if run.review else f"Started by {run.trigger}"
@@ -71,7 +73,7 @@ def evaluate(db: Session, target: Target) -> dict:
             elif run.trigger == "Dashboard" and run.review != "accepted":
                 reasons.append(f"Run {run.id} was started by hand and has not been reviewed")
             if run.status != "error":
-                if run.dataset_version != suite_version(suite, target.project_id):
+                if run.dataset_version != suite_version(suite, target.project_id, db):
                     reasons.append(f"The {suite} suite has changed since the last run")
                 few = sum(c["total"] < MIN_TRIES[suite] for c in run.summary.get("cases", {}).values())
                 if few or not run.summary.get("cases"):

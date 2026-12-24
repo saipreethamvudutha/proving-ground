@@ -15,12 +15,12 @@ import jwt
 import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.testclient import TestClient
-from sqlalchemy import func, select, text, update
+from sqlalchemy import event, func, select, text, update
 
 from fake_tool import FakeTool
 from pg import api, auth, gate, notify, queue, reports, schedules
 from pg.config import settings
-from pg.db import Session
+from pg.db import Session, engine
 from pg.models import (Activity, Control, Evidence, Finding, FindingSource, Member, MissedRun, Outbox, Project, RegressionCase, Result, Run, Schedule, SignIn, Target, User)
 
 H = {"X-PG-Request": "1"}
@@ -338,7 +338,7 @@ def plan(target, monkeypatch):
     due = datetime(2026, 12, 20, 3, 0, tzinfo=UTC)
     with Session.begin() as db:
         db.execute(update(Schedule).values(enabled=False))
-        s = Schedule(project_id=target.project_id, target_id=target.id, tool="fake", params={}, hour=3, minute=0, next_at=due, created_by="x")
+        s = Schedule(project_id=target.project_id, target_id=target.id, tool="fake", params={}, hour=3, minute=0, next_at=due, created_by="x", approved_by="y")
         db.add(s)
     return s.id, due
 
@@ -623,3 +623,231 @@ def test_large_requests_are_refused():
 def test_there_is_one_emergency_switch():
     with pytest.raises(Exception, match="ck_controls_one"), Session.begin() as db:
         db.add(Control(id=2, stopped=False))
+
+
+# Problems found by the independent review
+
+@pytest.fixture
+def live(monkeypatch):
+    """The API behind a real web server, because a test client hides what happens after the answer."""
+    import uvicorn
+    server = uvicorn.Server(uvicorn.Config(api.app, host="127.0.0.1", port=0, log_level="error"))
+    threading.Thread(target=server.run, daemon=True).start()
+    while not server.started:
+        time.sleep(0.02)
+    yield f"http://127.0.0.1:{server.servers[0].sockets[0].getsockname()[1]}"
+    server.should_exit = True
+
+
+def test_done_is_only_said_after_it_was_saved(target, live, monkeypatch):
+    import httpx
+    monkeypatch.setitem(api.CONNECTORS, "fake", FakeTool())
+    with httpx.Client(base_url=live, headers=H) as c:
+        for _ in range(30):
+            run = c.post("/api/runs", json={"target_id": target.id, "tool": "fake"}).json()["id"]
+            assert c.get(f"/api/runs/{run}").status_code == 200
+        with Session() as db:
+            before = db.scalar(select(func.count()).select_from(Run))
+        monkeypatch.setattr(auth, "identify", lambda request: auth.LOCAL)
+
+        def refuse(conn):
+            raise RuntimeError("disk full")
+        event.listen(engine, "commit", refuse)
+        try:
+            assert c.post("/api/runs", json={"target_id": target.id, "tool": "fake"}).status_code == 500
+        finally:
+            event.remove(engine, "commit", refuse)
+    with Session() as db:
+        assert db.scalar(select(func.count()).select_from(Run)) == before
+
+
+def test_many_people_at_once_do_not_lock_up_the_command_center(target):
+    from concurrent.futures import ThreadPoolExecutor
+    from test_evals import suite_run
+    suite_run(target, "passed", {c: (5, 5, "1") for c in "abc"})
+    with Session.begin() as db:
+        db.get(Target, target.id).kind = "agent"
+    with TestClient(api.app) as c, ThreadPoolExecutor(60) as pool:
+        began = time.monotonic()
+        assert {r.status_code for r in pool.map(lambda _: c.get(f"/api/gate/{target.id}"), range(300))} == {200}
+    assert time.monotonic() - began < 25  # waiting for a connection gives up after 30 seconds
+
+
+def test_an_export_of_two_projects_is_logged_in_both(two, issuer):
+    c = person(issuer, "auditor", two[0].project)
+    join(c, two[1].project)
+    assert c.get("/api/reports/evidence.zip").status_code == 200
+    with Session() as db:
+        assert set(db.scalars(select(Activity.project_id).where(Activity.action == "evidence.exported", Activity.project_id.in_((two[0].project, two[1].project))))) == {two[0].project, two[1].project}
+
+
+def test_plans_start_while_a_long_run_goes_on(target, monkeypatch, plan):
+    from pg.worker import Worker
+    with Session.begin() as db:
+        db.get(Schedule, plan[0]).next_at = datetime.now(UTC)
+    w, busy, done = Worker({"fake": FakeTool()}, "house"), threading.Event(), threading.Event()
+
+    def long_run():
+        w.current = 7
+        busy.set()
+        done.wait(15)
+    monkeypatch.setattr(w, "run_once", long_run)
+    monkeypatch.setattr(w, "sweep", lambda: None)
+    t = threading.Thread(target=w.forever, daemon=True)
+    t.start()
+    try:
+        assert busy.wait(5)
+        for _ in range(100):
+            with Session() as db:
+                if run := db.scalar(select(Run).where(Run.schedule_id == plan[0])):
+                    break
+            time.sleep(0.05)
+        assert run is not None and misses(plan[0]) == []
+    finally:
+        w.stop.set()
+        done.set()
+        t.join(5)
+
+
+def test_a_long_pause_gives_one_message_and_no_endless_list(plan, target, outside):
+    with Session.begin() as db:
+        db.get(Schedule, plan[0]).next_at = plan[1] - timedelta(days=200)
+        before = db.scalar(select(func.max(Outbox.id))) or 0
+    tick(plan[1] + timedelta(hours=3))
+    assert 55 < len(misses(plan[0])) < 64
+    with Session() as db:
+        assert db.scalar(select(func.count()).select_from(Outbox).where(Outbox.id > before, Outbox.channel == "slack")) <= 2
+
+
+def test_a_plan_needs_a_second_person(two, issuer):
+    mine = two[0]
+    a, b = person(issuer, "reviewer", mine.project, "ann2"), person(issuer, "reviewer", mine.project, "bob2")
+    s = a.post("/api/schedules", json={"target_id": mine.target, "tool": "fake", "hour": 1}, headers=H).json()["id"]
+    row = lambda c: next(x for x in c.get("/api/schedules").json() if x["id"] == s)  # noqa: E731
+    assert not row(a)["enabled"] and row(a)["mine"] and not row(b)["mine"]
+    assert a.post(f"/api/schedules/{s}", json={"enabled": True}, headers=H).status_code == 409
+    assert b.post(f"/api/schedules/{s}", json={"enabled": True}, headers=H).status_code == 200 and row(a)["approved_by"] == "Person bob2"
+
+
+def test_a_baseline_needs_counted_evidence_from_somebody_else(target, issuer):
+    from test_evals import suite_run
+    run = suite_run(target, "passed", {c: (5, 5, "1") for c in "abc"}, trigger="Dashboard")
+    a, b = person(issuer, "reviewer", target.project_id, "ann3"), person(issuer, "reviewer", target.project_id, "bob3")
+    with Session.begin() as db:
+        db.get(Run, run).requested_by_id = db.scalar(select(User.id).where(User.subject.endswith("#ann3")))
+    ask = lambda c: c.post("/api/baselines", json={"run_id": run}, headers=H).status_code  # noqa: E731
+    assert ask(b) == 409
+    assert b.post(f"/api/runs/{run}/review", json={"verdict": "accepted"}, headers=H).status_code == 200
+    assert ask(a) == 409 and ask(b) == 201
+    with Session.begin() as db:
+        r = db.get(Run, run)
+        assert gate.baseline_for(db, r).id == run
+        r.review = "rejected"
+        db.flush()
+        assert gate.baseline_for(db, r) is None
+
+
+def test_the_stop_also_ends_a_run_that_is_being_queued(target):
+    ready, go, out = threading.Event(), threading.Event(), {}
+
+    def slow():
+        with Session.begin() as db:
+            out["run"] = queue.enqueue(db, target_id=target.id, tool="fake", category="security", trigger="Dashboard", actor="x").id
+            ready.set()
+            go.wait(5)
+
+    def stop():
+        with Session.begin() as db:
+            queue.stop_all(db, "x", "now")
+    a, b = threading.Thread(target=slow), threading.Thread(target=stop)
+    try:
+        a.start()
+        ready.wait(5)
+        b.start()
+        time.sleep(0.3)
+        assert b.is_alive()  # it waits for the other one
+        go.set()
+        a.join(5), b.join(5)
+        with Session() as db:
+            assert db.get(Run, out["run"]).status == "cancelled"
+    finally:
+        with Session.begin() as db:
+            queue.release(db, "x")
+
+
+def test_losing_all_roles_ends_older_sessions(issuer):
+    old = sign_in(issuer, "leaver", ["admin"])[0]
+    assert old.get("/api/users").status_code == 200
+    assert sign_in(issuer, "leaver", [])[1].status_code == 403 and old.get("/api/users").status_code == 401
+
+
+def test_tokens_end_with_the_account_that_made_them(two, issuer):
+    maker, admin = person(issuer, "admin", 0, "maker"), person(issuer, "admin", 0)
+    secret = maker.post("/api/tokens", json={"name": "t", "project_id": two[0].project}, headers=H).json()["token"]
+    use = lambda: TestClient(api.app).get("/api/runs", headers={"Authorization": f"Bearer {secret}"}).status_code  # noqa: E731
+    uid = next(u["id"] for u in admin.get("/api/users").json() if u["name"] == "Person maker")
+    assert use() == 200 and admin.post(f"/api/users/{uid}", json={"disabled": True, "projects": []}, headers=H).json()["tokens_revoked"] == 1 and use() == 401
+
+
+def test_an_import_is_reviewed_and_does_not_use_up_the_limit(target):
+    c, body = TestClient(api.app), json.dumps({"version": "2.1.0", "runs": [{"tool": {"driver": {"name": "x"}}, "results": []}]})
+    with Session.begin() as db:
+        db.get(Target, target.id).max_runs_per_hour = 1
+    run = c.post(f"/api/import/sarif?target_id={target.id}", content=body, headers=H).json()["id"]
+    with Session.begin() as db:
+        r = db.get(Run, run)
+        r.trigger = "CI/CD"
+        assert gate.counts_as_evidence(r) == (False, "Imported from a file and not reviewed yet")
+        queue.enqueue(db, target_id=target.id, tool="fake", category="security", trigger="Dashboard", actor="x")
+
+
+def test_our_own_export_adds_nothing_to_the_same_target(two, issuer):
+    c = person(issuer, "tester", two[0].project)
+    data = c.get(f"/api/reports/findings.sarif?target_id={two[0].target}").content
+    assert c.post(f"/api/import/sarif?target_id={two[0].target}", content=data, headers=H).status_code == 201
+    assert len(c.get(f"/api/findings?target_id={two[0].target}").json()) == 1
+
+
+def test_only_an_administrator_attacks_production(two, issuer):
+    with Session.begin() as db:
+        db.get(Target, two[0].target).environment = "production"
+    body = {"target_id": two[0].target, "tool": "fake"}
+    assert person(issuer, "reviewer", two[0].project).post("/api/runs", json=body, headers=H).status_code == 403
+    assert person(issuer, "admin", 0).post("/api/runs", json=body, headers=H).status_code == 202
+
+
+@pytest.mark.parametrize("rcpt,quits,state", [(b"450 later", b"221 bye", "waiting"), (b"550 no such person", b"221 bye", "failed"), (b"250 ok", b"421 busy", "sent")])
+def test_mail_server_answers_are_understood(target, monkeypatch, rcpt, quits, state):
+    import socket
+    listener = socket.create_server(("127.0.0.1", 0))
+
+    def mail():
+        c, _ = listener.accept()
+        f, data = c.makefile("rwb"), False
+        say = lambda x: (f.write(x + b"\r\n"), f.flush())  # noqa: E731
+        say(b"220 test")
+        for line in f:
+            word = line[:4].upper()
+            if data:
+                data = line != b".\r\n"
+                if not data:
+                    say(b"250 ok")
+            elif word == b"DATA":
+                data = True
+                say(b"354 go")
+            else:
+                say(rcpt if word == b"RCPT" else quits if word == b"QUIT" else b"250 ok")
+    threading.Thread(target=mail, daemon=True).start()
+    for k, v in {"smtp_host": "127.0.0.1", "smtp_port": listener.getsockname()[1], "smtp_tls": False, "mail_from": "pg@example.test", "mail_to": "team@example.test"}.items():
+        monkeypatch.setattr(settings, k, v)
+    with Session.begin() as db:
+        db.execute(update(Outbox).values(state="sent"))
+    put(target, "email")
+    flush()
+    assert last().state == state
+
+
+def test_messages_keep_file_names_and_our_link_only():
+    link = f"{settings.public_url}/#/finding/3"
+    out = notify.plain(f"src/my_file.py:3 see http://evil.test and www.evil.test or other/repo#12 _now_\n{link}")
+    assert "my_file.py:3" in out and "://evil" not in out and "www.evil" not in out and "#12" not in out and out.splitlines()[1] == link

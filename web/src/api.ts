@@ -18,7 +18,7 @@ export interface Run {
 }
 export interface Result { id: number; case_id: string; passed: boolean; evidence_id: number; traces: string[]; detail: Record<string, unknown> }
 export interface EvidenceFile { id: number; name: string; sha256: string; size: number; intact: boolean }
-export interface RunDetail extends Run { results: Result[]; evidence: EvidenceFile[] }
+export interface RunDetail extends Run { counts_as_evidence: boolean; why: string; mine: boolean; results: Result[]; evidence: EvidenceFile[] }
 export interface Tool {
   name: string; title: string; category: Category; official_ui: string | null; ui_url: string | null; ui_running: boolean;
   target_kind: string; installed: boolean; version: string; message: string;
@@ -124,9 +124,10 @@ export interface AttackPath { case_id: string; target: string; run_id: number; r
 export interface JudgeCheck { labels: number; agree: number; need_labels: number; need_kappa: number; kappa: number | null; validated: boolean; too_kind: number; too_strict: number; judge: string | null; tests: string | null }
 export interface Covered { area: string; check: string; tool: string | null; title?: string; suite: string | null; state: "tested" | "partial" | "old" | "untested" | "person"; note: string; runs: { id: number; target: string; at: string; status: Status; version: string; old: boolean; partial: boolean }[] }
 export interface Me { name: string; role: "auditor" | "tester" | "reviewer" | "admin"; sign_on: boolean; projects: { id: number; name: string }[]; stopped: { by: string; reason: string; at: string } | null }
-export interface ScheduleRow { id: number; tool: string; params: { suite?: string }; weekday: number | null; hour: number; minute: number; enabled: boolean; next_at: string; created_by: string; target_id: number; target: string; last_run: number | null }
+export interface ScheduleRow { id: number; tool: string; params: { suite?: string }; weekday: number | null; hour: number; minute: number; enabled: boolean; next_at: string; created_by: string; approved_by: string; mine: boolean; target_id: number; target: string; last_run: number | null }
 export interface Missed { id: number; tool: string; target: string; due_at: string; reason: string }
 export interface Message { id: number; channel: string; subject: string; state: "waiting" | "sending" | "sent" | "failed" | "unknown"; attempts: number; error: string; link: string; finding_id: number | null; created_by: string; created_at: string }
 export interface System { database_ms: number; disk_free_gb: number; disk_low: boolean; queued: number; oldest_queued: string | null; workers: { id: string; seen_at: string; alive: boolean }[]; channels: Record<string, boolean> }
 export interface Person { id: number; name: string; role: string; disabled: boolean; last_seen_at: string; projects: number[] }
 export interface Token { id: number; name: string; project_id: number; created_by: string; created_at: string; expires_at: string; revoked: boolean }
+export interface ModelCalls { rows: { source: string; model: string; calls: number; errors: number; retries: number; median_ms: number; p95_ms: number; waited_ms: number; tokens_in: number; tokens_out: number; cost: number }[]; limits: { concurrency: number; requests_per_minute: number; tokens_per_minute: number; spend_per_day: number; priced: boolean } }

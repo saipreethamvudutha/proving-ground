@@ -36,7 +36,7 @@ export function due(s: string) {
 export const took = (r: Run) => r.started_at && r.finished_at ? `${((+new Date(r.finished_at) - +new Date(r.started_at)) / 1000).toFixed(1)} s` : "";
 const REVIEW = { accepted: ["good", "check", "Reviewed"], rejected: ["bad", "cross", "Rejected"] } as const;
 /** Runs started by hand are drafts until another person accepts them. */
-export const Proof = ({ r }: { r: Run }) => r.review ? <Tag tone={REVIEW[r.review][0]} icon={REVIEW[r.review][1]}>{REVIEW[r.review][2]}</Tag> : r.trigger === "Dashboard" && ["passed", "failed"].includes(r.status) ? <Tag tone="wait">Not reviewed</Tag> : null;
+export const Proof = ({ r }: { r: Run }) => r.review ? <Tag tone={REVIEW[r.review][0]} icon={REVIEW[r.review][1]}>{REVIEW[r.review][2]}</Tag> : (r.trigger === "Dashboard" || r.tool === "sarif-import") && ["passed", "failed"].includes(r.status) ? <Tag tone="wait">Not reviewed</Tag> : null;
 export const pct = (n: number) => `${Math.round(n * 100)}%`;
 
 export function outcome(r: Run) {

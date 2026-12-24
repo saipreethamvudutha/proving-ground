@@ -1,5 +1,5 @@
 from datetime import datetime
-from sqlalchemy import BigInteger, CheckConstraint, ForeignKey, Index, String, Text, UniqueConstraint, func
+from sqlalchemy import BigInteger, CheckConstraint, ForeignKey, Index, Numeric, String, Text, UniqueConstraint, func
 from sqlalchemy.dialects.postgresql import JSONB, TIMESTAMP
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -258,6 +258,7 @@ class ApiToken(Base):
     hash: Mapped[str] = mapped_column(String(64), unique=True)
     project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"))
     created_by: Mapped[str] = mapped_column(String(100))
+    created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
     expires_at: Mapped[datetime]
     revoked: Mapped[bool] = mapped_column(server_default="false")
@@ -278,6 +279,8 @@ class Schedule(Base):
     enabled: Mapped[bool] = mapped_column(server_default="true")
     next_at: Mapped[datetime]
     created_by: Mapped[str] = mapped_column(String(100))
+    created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    approved_by: Mapped[str] = mapped_column(String(100), server_default="")  # its runs count as evidence, so a second person has to agree
 
 
 class MissedRun(Base):
@@ -327,3 +330,22 @@ class Outbox(Base):
     link: Mapped[str] = mapped_column(Text, server_default="")
     created_by: Mapped[str] = mapped_column(String(100))
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class ModelCall(Base):
+    """One request to the model server, with everything needed to explain its delay and its price."""
+    __tablename__ = "model_calls"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    at: Mapped[datetime] = mapped_column(server_default=func.now())
+    source: Mapped[str] = mapped_column(String(30))
+    project_id: Mapped[int | None] = mapped_column(ForeignKey("projects.id"))
+    run_id: Mapped[int | None] = mapped_column(ForeignKey("runs.id"))
+    model: Mapped[str] = mapped_column(String(100))
+    status: Mapped[int]
+    reason: Mapped[str] = mapped_column(String(40), server_default="")
+    tries: Mapped[int]
+    waited_ms: Mapped[int]
+    delay_ms: Mapped[int]
+    tokens_in: Mapped[int] = mapped_column(server_default="0")
+    tokens_out: Mapped[int] = mapped_column(server_default="0")
+    cost: Mapped[float] = mapped_column(Numeric(12, 6), server_default="0")

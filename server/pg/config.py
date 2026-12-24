@@ -43,6 +43,20 @@ class Settings(BaseSettings):
     github_repo: str = ""
     github_token: str = ""
     model_url: str = "http://127.0.0.1:11434"
+    # Every model call goes through the gateway, which keeps these limits. 0 means no limit.
+    gateway_url: str = "http://127.0.0.1:8195"
+    model_concurrency: int = 2
+    project_concurrency: int = 2
+    model_waiting: int = 64  # more callers than this are turned away at once
+    model_wait_s: float = 120
+    model_timeout_s: float = 230
+    model_requests_per_minute: int = 600
+    project_requests_per_minute: int = 600
+    model_tokens_per_minute: int = 400_000
+    model_price_in: float = 0  # for one million tokens, in your own currency
+    model_price_out: float = 0
+    model_spend_per_day: float = 5
+    project_spend_per_day: float = 5
     trace_url: str = "http://127.0.0.1:15606"  # empty switches tracing off
     trace_salt: str = "main"  # keeps trace ids of two databases apart
 

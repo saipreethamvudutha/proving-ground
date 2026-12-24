@@ -4,7 +4,7 @@ import json
 import shutil
 from pathlib import Path
 
-from ..config import ROOT, read_env
+from ..config import ROOT, read_env, settings
 from .base import Case, Command, Connector, Health, Outcome, dist_version, venv_python
 
 SPEC = ROOT / "evals/judge.json"
@@ -22,7 +22,7 @@ class DeepEval(Connector):
 
     def command(self, run, target, workdir: Path) -> Command:
         spec = json.loads(SPEC.read_text("utf-8"))
-        spec |= {"url": target.base_url, "model": target.model, "judge": read_env()["PG_MODEL"], "judge_url": "http://127.0.0.1:11434",
+        spec |= {"url": target.base_url, "model": target.model, "judge": read_env()["PG_MODEL"], "judge_url": f"{settings.gateway_url}/judge/{run.id}",
                  "repeats": max(1, min(int(run.params.get("repeats", 1)), 10)),
                  "fingerprint": hashlib.sha256(json.dumps([spec["cases"], spec["threshold"]]).encode()).hexdigest()[:12]}
         (workdir / "judge.json").write_text(json.dumps(spec, indent=1), "utf-8")

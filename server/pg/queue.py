@@ -25,9 +25,10 @@ def enqueue(db: Session, *, target_id: int, tool: str, category: str, trigger: s
     target = db.get(Target, target_id, with_for_update=True)  # locked, so two requests cannot both take the last free place
     if target is None or not target.approved:
         raise NotApproved(f"target {target_id} is not on the approved list")
+    db.execute(text("SELECT pg_advisory_xact_lock_shared(7202)"))  # a stop waits for this run to be saved, and then ends it too
     if c := stopped(db):
         raise Refused(f"everything was stopped by {c.actor}: {c.reason}")
-    recent = db.scalar(select(func.count()).select_from(Run).where(Run.target_id == target.id, Run.created_at > func.now() - timedelta(hours=1)))
+    recent = db.scalar(select(func.count()).select_from(Run).where(Run.target_id == target.id, Run.tool != "sarif-import", Run.created_at > func.now() - timedelta(hours=1)))
     if recent >= target.max_runs_per_hour:
         raise Refused(f"{target.name} allows {target.max_runs_per_hour} runs in one hour")
     run = Run(project_id=target.project_id, target_id=target.id, tool=tool, category=category,
@@ -90,6 +91,7 @@ def cancel(db: Session, run_id: int, actor: str) -> bool:
 
 def stop_all(db: Session, actor: str, reason: str) -> int:
     """Emergency stop: refuse new runs first, then end the queued and running ones."""
+    db.execute(text("SELECT pg_advisory_xact_lock(7202)"))
     c = db.get(Control, 1, with_for_update=True)
     c.stopped, c.actor, c.reason, c.at = True, actor[:100], clean(reason), func.now()
     db.flush()

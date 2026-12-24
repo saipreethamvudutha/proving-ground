@@ -10,6 +10,7 @@ wanted = {
     "PG_DATABASE_URL": f"postgresql+psycopg://pg:{password}@127.0.0.1:55432/pg",
     "PG_RELAY_TOKEN": secrets.token_urlsafe(24),
     "PG_MODEL": "ibm/granite4:tiny-h",
+    "PG_BACKUP_PASSPHRASE": secrets.token_urlsafe(32),  # keep a copy outside this machine
     # For the practice sign-on server. Sign-on itself is switched on with PG_OIDC_ISSUER.
     "PG_OIDC_CLIENT_SECRET": secrets.token_urlsafe(24),
     "PG_KEYCLOAK_ADMIN_PASSWORD": secrets.token_urlsafe(24),

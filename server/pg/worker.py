@@ -85,12 +85,15 @@ class Worker:
         self.connectors = connectors
         self.id = worker_id or f"{socket.gethostname()}-{os.getpid()}-{uuid.uuid4().hex[:6]}"
         self.poll_s = poll_s
+        self.current: int | None = None
+        self.stop = threading.Event()
 
     def run_once(self) -> int | None:
         with Session.begin() as db:
             run = queue.claim(db, self.id)
         if run is None:
             return None
+        self.current = run.id
         work = Path(tempfile.mkdtemp(prefix=f"pg{run.id}-"))
         logfile = work / "console.log"
         tool = self.connectors.get(run.tool)
@@ -104,6 +107,7 @@ class Worker:
             if tool and tool.boxed:
                 tool.cleanup(run)
             shutil.rmtree(work, ignore_errors=True)
+            self.current = None
         return run.id
 
     def sweep(self) -> None:
@@ -116,21 +120,34 @@ class Worker:
                     tool.cleanup(run or Run(id=run_id))
             return  # all of them share one list
 
+    def housekeeping(self) -> None:
+        """Plans, messages and the sign of life. It has its own thread, because one run can take hours."""
+        with Session.begin() as db:
+            schedules.seen(db, self.id, self.current)
+            findings.expire_risks(db)
+            schedules.tick(db)
+        while notify.deliver_one() and not self.stop.is_set():
+            pass
+
+    def _keep_house(self) -> None:
+        while not self.stop.is_set():
+            try:
+                self.housekeeping()
+            except Exception:  # for example the database restarting
+                log.exception("housekeeping failed")
+            self.stop.wait(max(self.poll_s, 1))
+
     def forever(self) -> None:
+        threading.Thread(target=self._keep_house, daemon=True).start()
         swept = 0.0
-        while True:
+        while not self.stop.is_set():
             try:
                 if time.monotonic() - swept > 45 or not swept:  # longer than a lease, so the containers of a dead worker go soon
                     self.sweep()
                     swept = time.monotonic()
-                with Session.begin() as db:
-                    findings.expire_risks(db)
-                    schedules.tick(db)
-                    schedules.seen(db, self.id)
-                notify.deliver_one()
                 if self.run_once() is None:
                     time.sleep(self.poll_s)
-            except Exception:  # for example the database restarting
+            except Exception:
                 log.exception("worker loop error")
                 time.sleep(5)
 

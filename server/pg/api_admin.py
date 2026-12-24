@@ -13,14 +13,14 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session as DbSession
 
 from . import auth, gate, notify, queue, schedules
-from .api_work import MAX_ID, Id, Name, Text, find
+from .api_work import Id, MAX_ID, Name, Text, careful, find
 from .auth import Db, Me, need
 from .clean import clean
 from .config import settings
 from .connectors import CONNECTORS
 from .connectors.base import Connector
 from .db import Session
-from .models import Activity, ApiToken, Control, Finding, Member, MissedRun, Outbox, Project, Run, Schedule, Target, User, WorkerSeen
+from .models import Activity, ApiToken, Control, Finding, Member, ModelCall, MissedRun, Outbox, Project, Run, Schedule, Target, User, WorkerSeen
 
 router = APIRouter(prefix="/api")
 Small = Annotated[int, Field(ge=1, le=2**31 - 1)]
@@ -36,12 +36,13 @@ class Params(BaseModel):
     minutes: int | None = Field(default=None, ge=1, le=12)
 
 
-def checked(tool: Connector, target: Target | None, params: Params) -> dict:
+def checked(tool: Connector, target: Target | None, params: Params, me: auth.Who) -> dict:
     """The settings of a run, or a clear refusal. Used for runs and for schedules."""
     if target is None:
         raise HTTPException(404, "unknown target")
     if target.kind != tool.target_kind:
         raise HTTPException(409, f"{tool.title} tests targets of type {tool.target_kind}, not {target.kind}")
+    careful(tool, target, me)
     out, allowed = params.model_dump(exclude_none=True), SUITES.get(tool.name)
     if allowed:
         if out.setdefault("suite", allowed[0]) not in allowed:
@@ -56,10 +57,10 @@ def note(db: DbSession, me: auth.Who, action: str, detail: dict, project_id: int
 
 
 @router.get("/me")
-def about_me(me: Me, s: DbSession = Db):
-    c = s.get(Control, 1)
+def about_me(me: Me):
     with Session.begin() as db:  # the menu lists every project of this person, also while one is chosen
         mine = None if me.role == "admin" else me.projects if me.user_id is None else tuple(db.scalars(select(Member.project_id).where(Member.user_id == me.user_id)))
+        c = db.get(Control, 1)
         projects = db.scalars(select(Project).where(True if mine is None else Project.id.in_(mine)).order_by(Project.name)).all()
     return {"name": me.name, "role": me.role, "sign_on": bool(settings.oidc_issuer), "projects": [{"id": p.id, "name": p.name} for p in projects],
             "stopped": {"by": c.actor, "reason": c.reason, "at": c.at} if c.stopped else None}
@@ -76,6 +77,18 @@ def system(s: DbSession = Db):
     return {"database_ms": delay, "disk_free_gb": round(disk.free / 2**30, 1), "disk_low": disk.free < 5 * 2**30, "queued": waiting[0], "oldest_queued": waiting[1],
             "workers": [{"id": w.id, "seen_at": w.seen_at, "alive": now - w.seen_at < timedelta(seconds=90)} for w in s.scalars(select(WorkerSeen).order_by(WorkerSeen.seen_at.desc()).limit(20))],
             "channels": notify.channels()}
+
+
+@router.get("/model-calls")
+def model_calls(s: DbSession = Db):
+    """What the model server had to do in the last day, by caller. Delay includes waiting in line."""
+    c, at = ModelCall, ModelCall.delay_ms
+    rows = s.execute(select(c.source, c.model, func.count(), func.count().filter(c.status != 200), func.coalesce(func.sum(func.greatest(c.tries - 1, 0)), 0), func.percentile_cont(0.5).within_group(at), func.percentile_cont(0.95).within_group(at),
+                            func.percentile_cont(0.5).within_group(c.waited_ms), func.sum(c.tokens_in), func.sum(c.tokens_out), func.sum(c.cost)).where(c.at > func.now() - timedelta(days=1)).group_by(c.source, c.model).order_by(c.source)).all()
+    names = ("source", "model", "calls", "errors", "retries", "median_ms", "p95_ms", "waited_ms", "tokens_in", "tokens_out", "cost")
+    return {"rows": [dict(zip(names, (round(v) if isinstance(v, float) else float(v) if n == "cost" else v for n, v in zip(names, r)))) for r in rows],
+            "limits": {"concurrency": settings.model_concurrency, "requests_per_minute": settings.model_requests_per_minute, "tokens_per_minute": settings.model_tokens_per_minute, "spend_per_day": settings.model_spend_per_day,
+                       "priced": bool(settings.model_price_in or settings.model_price_out)}}
 
 
 class Reason(BaseModel):
@@ -139,9 +152,9 @@ class NewSchedule(BaseModel):
 
 
 @router.get("/schedules")
-def list_schedules(s: DbSession = Db):
+def list_schedules(me: Me, s: DbSession = Db):
     last = dict(s.execute(select(Run.schedule_id, func.max(Run.id)).where(Run.schedule_id.is_not(None)).group_by(Run.schedule_id)).all())
-    return [{k: getattr(x, k) for k in ("id", "tool", "params", "weekday", "hour", "minute", "enabled", "next_at", "created_by", "target_id")} | {"target": t, "last_run": last.get(x.id)}
+    return [{k: getattr(x, k) for k in ("id", "tool", "params", "weekday", "hour", "minute", "enabled", "next_at", "created_by", "approved_by", "target_id")} | {"mine": me.user_id is not None and x.created_by_id == me.user_id, "target": t, "last_run": last.get(x.id)}
             for x, t in s.execute(select(Schedule, Target.name).join(Target).order_by(Schedule.enabled.desc(), Schedule.next_at))]
 
 
@@ -150,10 +163,11 @@ def add_schedule(body: NewSchedule, me: Me, s: DbSession = Db):
     tool, target = CONNECTORS.get(body.tool), s.get(Target, body.target_id)
     if tool is None:
         raise HTTPException(404, "unknown tool")
-    params = checked(tool, target, body.params)
+    params = checked(tool, target, body.params, me)
     if not target.approved:
         raise HTTPException(403, "this target is not on the approved list")
-    x = Schedule(project_id=target.project_id, target_id=target.id, tool=tool.name, params=params, weekday=body.weekday, hour=body.hour, minute=body.minute, created_by=me.name,
+    x = Schedule(project_id=target.project_id, target_id=target.id, tool=tool.name, params=params, weekday=body.weekday, hour=body.hour, minute=body.minute, created_by=me.name, created_by_id=me.user_id,
+                 enabled=me.user_id is None, approved_by=me.name if me.user_id is None else "",  # with one local user there is no second person
                  next_at=schedules.following(body.weekday, body.hour, body.minute, datetime.now(timezone.utc)))
     s.add(x)
     s.flush()
@@ -168,6 +182,11 @@ class Switch(BaseModel):
 @router.post("/schedules/{schedule_id}", dependencies=[need("reviewer")])
 def switch_schedule(schedule_id: Annotated[int, Field(ge=1, le=2**31 - 1)], body: Switch, me: Me, s: DbSession = Db):
     x = find(s, Schedule, schedule_id, lock=True)
+    if body.enabled and not x.approved_by:
+        if me.user_id is not None and x.created_by_id == me.user_id:
+            raise HTTPException(409, "its runs will count as evidence, so another reviewer has to approve this schedule")
+        x.approved_by = me.name
+        note(s, me, "schedule.approved", {"schedule": x.id, "added_by": x.created_by}, x.project_id)
     x.enabled = body.enabled
     if body.enabled:  # times that passed while it was off were not planned, so they are not missed
         x.next_at = schedules.following(x.weekday, x.hour, x.minute, datetime.now(timezone.utc))
@@ -315,13 +334,14 @@ def change_user(user_id: Annotated[int, Field(ge=1, le=2**31 - 1)], body: UserSe
         u, wanted = find(db, User, user_id, lock=True), set(body.projects)
         if len(set(db.scalars(select(Project.id).where(Project.id.in_(wanted))))) != len(wanted):
             raise HTTPException(404, "unknown project")
-        u.disabled = body.disabled
+        u.disabled, ended = body.disabled, 0
         db.execute(Member.__table__.delete().where(Member.user_id == u.id))
         db.add_all(Member(user_id=u.id, project_id=p) for p in wanted)
         if body.disabled:
             db.execute(auth.SignIn.__table__.delete().where(auth.SignIn.user_id == u.id))
-        note(db, me, "user.changed", {"name": u.name, "disabled": u.disabled, "projects": sorted(wanted)})
-    return {"id": user_id}
+            ended = db.execute(update(ApiToken).where(ApiToken.created_by_id == u.id, ~ApiToken.revoked).values(revoked=True)).rowcount
+        note(db, me, "user.changed", {"name": u.name, "disabled": u.disabled, "projects": sorted(wanted), "tokens_revoked": ended})
+    return {"id": user_id, "tokens_revoked": ended}
 
 
 class NewToken(BaseModel):
@@ -342,7 +362,7 @@ def add_token(body: NewToken, me: Me):
     secret = "pgt_" + secrets.token_urlsafe(32)
     with Session.begin() as db:
         find(db, Project, body.project_id)
-        db.add(ApiToken(name=body.name.strip(), hash=auth.hashed(secret), project_id=body.project_id, created_by=me.name, expires_at=datetime.now(timezone.utc) + timedelta(days=body.days)))
+        db.add(ApiToken(name=body.name.strip(), hash=auth.hashed(secret), project_id=body.project_id, created_by=me.name, created_by_id=me.user_id, expires_at=datetime.now(timezone.utc) + timedelta(days=body.days)))
         note(db, me, "token.added", {"name": body.name}, body.project_id)
     return {"token": secret}
 

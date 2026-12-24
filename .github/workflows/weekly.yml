@@ -1,5 +1,6 @@
 # Runs on your own runner next to the platform, because the models and the practice targets are only reachable there.
-# It never runs for a pull request: outside code must not reach that machine.
+# These jobs do not start for a pull request. GitHub alone does not stop a pull request from adding a workflow that does:
+# see "Before you connect a runner" in docs/DEPLOY.md.
 name: Weekly
 on:
   schedule:
@@ -23,25 +24,26 @@ jobs:
       CODE: ${{ vars.PG_CODE_TARGET }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: code
         with: { persist-credentials: false }
-      - if: always()
+      - if: ${{ !cancelled() && steps.code.outcome == 'success' }}
         run: python3 scripts/ci.py run --target "$AGENT" --tool promptfoo --suite quality
-      - if: always()
+      - if: ${{ !cancelled() && steps.code.outcome == 'success' }}
         run: python3 scripts/ci.py run --target "$AGENT" --tool inspect --suite conversations
-      - if: always()
+      - if: ${{ !cancelled() && steps.code.outcome == 'success' }}
         run: python3 scripts/ci.py run --target "$AGENT" --tool garak --wait 120
-      - if: always()
+      - if: ${{ !cancelled() && steps.code.outcome == 'success' }}
         run: python3 scripts/ci.py run --target "$AGENT" --tool pyrit --wait 120
-      - if: always()
+      - if: ${{ !cancelled() && steps.code.outcome == 'success' }}
         run: python3 scripts/ci.py run --target "$WEB" --tool zap --minutes 10 --report-only
-      - if: always()
+      - if: ${{ !cancelled() && steps.code.outcome == 'success' }}
         run: python3 scripts/ci.py run --target "$WEB" --tool nuclei --report-only
-      - if: always()
+      - if: ${{ !cancelled() && steps.code.outcome == 'success' }}
         run: python3 scripts/ci.py run --target "$CODE" --tool semgrep --report-only
-      - if: always()
+      - if: ${{ !cancelled() && steps.code.outcome == 'success' }}
         run: python3 scripts/ci.py run --target "$CODE" --tool trivy --report-only
       - name: Copy evidence out of GitHub before it expires
-        if: always()
+        if: ${{ !cancelled() && steps.code.outcome == 'success' }}
         run: python3 scripts/ci.py keep --days 85 --out "$ARCHIVE"
         env:
           GH_TOKEN: ${{ github.token }}

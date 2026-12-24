@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session as DbSession
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import api_admin, auth, evidence, queue, reports, tracing
+from . import api_admin, auth, evidence, gate, queue, reports, tracing
 from .config import ROOT, settings
 from .connectors import CONNECTORS
 from .db import Session
@@ -148,7 +148,7 @@ def start(body: NewRun, me: Me, s: DbSession = Db):
         raise HTTPException(404, "unknown tool")
     if not (h := tool.health()).installed:
         raise HTTPException(409, f"{tool.title} is not installed. {h.message}")
-    params = checked(tool, s.get(Target, body.target_id), body.params)
+    params = checked(tool, s.get(Target, body.target_id), body.params, me)
     run = queue.enqueue(s, target_id=body.target_id, tool=tool.name, category=tool.category_of(params), trigger=me.trigger,
                         actor=me.name, user_id=me.user_id, params=params, timeout_s=body.timeout_s or tool.timeout_s)
     return {"id": run.id}
@@ -163,11 +163,12 @@ def cancel(run_id: Id, me: Me, s: DbSession = Db):
 
 
 @app.get("/api/runs/{run_id}")
-def run_detail(run_id: Id, s: DbSession = Db):
+def run_detail(run_id: Id, me: Me, s: DbSession = Db):
     run = find(s, Run, run_id)
     results = s.scalars(select(Result).where(Result.run_id == run_id).order_by(Result.id).limit(2000))
     files = s.scalars(select(Evidence).where(Evidence.run_id == run_id).order_by(Evidence.id))
-    return run_json(run, s.get(Target, run.target_id)) | {
+    counted, why = gate.counts_as_evidence(run)
+    return run_json(run, s.get(Target, run.target_id)) | {"counts_as_evidence": counted, "why": why, "mine": me.user_id is not None and run.requested_by_id == me.user_id,
         "results": [{k: getattr(r, k) for k in ("id", "case_id", "passed", "detail", "evidence_id")} | {"traces": [
             f"{settings.trace_url}/redirects/traces/{tracing.trace_id(r.id, n)}" for n in range(len(tracing.answers(r.detail)))] if settings.trace_url else []}
             for r in results],

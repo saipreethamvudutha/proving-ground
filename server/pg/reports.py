@@ -28,7 +28,7 @@ router = APIRouter(prefix="/api")
 IMPORT = "sarif-import"
 LEVELS = {"critical": "error", "high": "error", "medium": "warning", "low": "note", "info": "note"}
 BACK = {"error": "high", "warning": "medium", "note": "low", "none": "info"}
-MAX_RESULTS, MAX_PACKAGE_MB = 5000, 500
+MAX_RESULTS, MAX_PACKAGE_MB = 2000, 500  # 2000 results take about ten seconds
 TargetId = Annotated[int | None, Query(ge=1, le=2**31 - 1)]
 # Hints for an auditor, not a claim. The person who audits decides what a control needs.
 SOC2 = [("CC6.1", "Sign-on, roles and project separation", "activity"), ("CC7.1", "Vulnerability scans and their findings", "security runs"),
@@ -187,7 +187,8 @@ def package(s: DbSession, runs: list[Run], me) -> Path:
     except BaseException:
         Path(path).unlink(missing_ok=True)
         raise
-    s.add(Activity(actor=me.name, action="evidence.exported", detail={"runs": len(runs), "sha256": evidence.digest(Path(path))}, project_id=runs[0].project_id if len({r.project_id for r in runs}) == 1 else None))
+    digest = evidence.digest(Path(path))
+    s.add_all(Activity(actor=me.name, action="evidence.exported", detail={"runs": sum(r.project_id == p for r in runs), "sha256": digest}, project_id=p) for p in sorted({r.project_id for r in runs}))
     return Path(path)
 
 
@@ -243,7 +244,8 @@ def read_sarif(data: dict) -> list[dict]:
             title = message if ours else words((about.get("shortDescription") or {}).get("text"), 300) or message or rule
             tags = (about.get("properties") or {}).get("tags") or []
             cwes = sorted({f"CWE-{int(t[-1])}" for t in (str(x).lower().replace("_", "-").split("cwe-") for x in tags if isinstance(x, str)) if len(t) == 2 and t[-1].isascii() and t[-1].isdigit()})
-            out.append({"rule": rule, "file": file, "line": line, "message": message, "tool": tool, "severity": severity, "title": (title.splitlines() or [rule])[0][:300] or rule, "category": category or "imported",
+            known = words((r.get("partialFingerprints") or {}).get("provingGround/v1"), 64) if ours else ""
+            out.append({"known": known, "rule": rule, "file": file, "line": line, "message": message, "tool": tool, "severity": severity, "title": (title.splitlines() or [rule])[0][:300] or rule, "category": category or "imported",
                         "cwe": cwes[:10], "reason": f"Set by {tool}" if ours else f"Reported as {words(level, 20)} by {tool}"})
             if len(out) > MAX_RESULTS:
                 raise ValueError(f"more than {MAX_RESULTS} results. Split the file")
@@ -271,12 +273,14 @@ def import_sarif(target_id: Annotated[int, Query(ge=1, le=2**31 - 1)], me: Me, r
         path = Path(folder) / "imported.sarif"
         path.write_bytes(raw)
         ev = evidence.store(s, run.id, path)
+    # A finding of ours that comes back is the same finding, as long as this target has it.
+    mine = set(s.scalars(select(Finding.key).where(Finding.target_id == target.id, Finding.key.in_({f["known"] for f in found}))))
     for f in found:
         spot = f"{f['file']}:{f['line']}" if f["line"] else f["file"]
         row = Result(run_id=run.id, case_id=f"{f['rule']} {spot}"[:200], passed=False, detail={k: f[k] for k in ("tool", "rule", "file", "line", "message")}, evidence_id=ev.id)
         s.add(row)
         s.flush()
         findings.ingest(s, run, row, {"identity": ["sarif", f["tool"], f["rule"], spot, f["message"]], "rule": f["rule"], "category": f["category"], "title": f["title"], "severity": f["severity"],
-                                      "severity_reason": f["reason"], "location": spot, "refs": {"cwe": f["cwe"]}})
+                                      "severity_reason": f["reason"], "location": spot, "refs": {"cwe": f["cwe"]} if f["cwe"] else {}, **({"key": f["known"]} if f["known"] in mine else {})})
     s.add(Activity(actor=me.name, action="sarif.imported", detail={"run": run.id, "results": len(found)}, project_id=run.project_id))
     return {"id": run.id, "results": len(found)}

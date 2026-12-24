@@ -1,4 +1,4 @@
-"""python -m pg up | api | worker | relay | guard | promptfoo-ui | inspect-ui | phoenix"""
+"""python -m pg up | api | worker | gateway | relay | guard | promptfoo-ui | inspect-ui | phoenix"""
 import logging
 import os
 import runpy
@@ -27,10 +27,13 @@ elif what == "promptfoo-ui":
         "PROMPTFOO_DISABLE_UPDATE": "1", "PROMPTFOO_DISABLE_REMOTE_GENERATION": "true", "PROMPTFOO_DISABLE_SHARING": "1"}
     sys.exit(subprocess.call([shutil.which("node"), "--require", str(ROOT / "tools/promptfoo/local_only.cjs"),
                               str(ENTRY / "dist/src/entrypoint.js"), "view", "--no", "--port", "15500"], env=env))
+elif what == "gateway":
+    from .gateway import serve
+    serve()
 elif what == "relay":
     from .config import read_env
     env = read_env()
-    os.environ |= {"PG_RELAY_TOKEN": env["PG_RELAY_TOKEN"], "MODEL": env["PG_MODEL"]}
+    os.environ |= {"PG_RELAY_TOKEN": env["PG_RELAY_TOKEN"], "MODEL": env["PG_MODEL"], "MODEL_UPSTREAM": f"{settings.gateway_url}/agent/0"}
     sys.argv = ["relay.py", "dial"]
     runpy.run_path(str(ROOT / "targets/agent/relay.py"), run_name="__main__")
 elif what == "guard":
@@ -40,7 +43,7 @@ elif what == "guard":
     from .worker import tool_env
     home = str(settings.tools_dir / "nemo-home")
     os.makedirs(home, exist_ok=True)
-    env = tool_env() | {"PG_MODEL": read_env()["PG_MODEL"], "NEMO_GUARDRAILS_NO_USAGE_STATS": "1", "DO_NOT_TRACK": "1", "PYTHONUTF8": "1",
+    env = tool_env() | {"PG_MODEL": read_env()["PG_MODEL"], "PG_GATEWAY": settings.gateway_url, "NEMO_GUARDRAILS_NO_USAGE_STATS": "1", "DO_NOT_TRACK": "1", "PYTHONUTF8": "1",
                         "USERPROFILE": home, "HOME": home}
     sys.exit(subprocess.call([str(venv_python("nemo")), str(ROOT / "targets/guard/guard.py")], env=env))
 elif what == "inspect-ui":
@@ -68,7 +71,7 @@ elif what == "phoenix":
     sys.exit(subprocess.call([str(venv_python("phoenix")), str(ROOT / "tools/phoenix/serve.py")], env=env))
 elif what == "up":
     # Everything in one window. A service that stops is started again; Ctrl+C stops all.
-    names = ["api", "worker", "relay", "promptfoo-ui"]
+    names = ["api", "worker", "gateway", "relay", "promptfoo-ui"]
     from .connectors.base import venv_python
     names += [name for name, env in (("guard", "nemo"), ("inspect-ui", "inspect"), ("phoenix", "phoenix")) if venv_python(env).is_file()]
     procs = {}
