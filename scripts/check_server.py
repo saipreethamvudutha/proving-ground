@@ -120,6 +120,8 @@ def main(a) -> int:
         t = time.monotonic()
         r = compose("run", "--rm", "tools", *a.tools.split(), capture_output=True, timeout=3000)
         check(f"the tools install on Linux ({time.monotonic() - t:.0f} s): {a.tools}", r.returncode == 0, r.stdout[-600:] + r.stderr[-1500:])
+        if r.returncode:
+            return 1  # Promptfoo and MCP Inspector are already in the image, so they are no valid names here
         compose("restart", "api", "worker", "inspect-ui", "phoenix", capture_output=True)
         for _ in range(60):
             if out.get(f"{APP}/api/health").status_code == 200:
@@ -190,8 +192,11 @@ def main(a) -> int:
     env = {s: compose("exec", "-T", s, "env", capture_output=True).stdout for s in ("api", "worker", "gateway")}
     check("each service holds only its own secrets", all("PASSPHRASE" not in e for e in env.values()) and all(("SLACK" in e) == (s == "worker") and ("OIDC_CLIENT_SECRET" in e) == (s == "api") for s, e in env.items()),
           {s: sorted(re.findall(r"^PG_\w+", e, re.M)) for s, e in env.items()})
-    r = compose("exec", "-T", "worker", "sh", "-c", "for p in /proc/[0-9]*; do tr '\\0' ' ' < $p/cmdline | grep -q 'pg worker' && cat $p/environ; done", capture_output=True)
-    check("a tool can not read the settings of the worker", "PG_DATABASE_URL" not in r.stdout and "denied" in r.stderr, r.stderr[-300:])
+    r = compose("exec", "-T", "worker", "env", "-i", "PATH=/usr/bin:/bin", "sh", "-c", "for p in /proc/[0-9]*; do tr '\\0' ' ' < $p/cmdline | grep -q 'pg worker' && cat $p/environ; done", capture_output=True)
+    check("a tool can not read the settings of the worker", "PG_DATABASE_URL" not in r.stdout and "denied" in r.stderr, "a readable password" if "PG_DATABASE_URL" in r.stdout else r.stderr[-300:])
+    t = time.monotonic()
+    compose("restart", "worker", capture_output=True)
+    check("the worker stops at once when asked", time.monotonic() - t < 8, f"{time.monotonic() - t:.0f} s")
     r = admin.post(f"https://{DOMAIN}:8449/v1/datasets/upload", data={"x": "1"}, headers={"Sec-Fetch-Site": "same-site", "Sec-Fetch-Mode": "navigate"})
     check("a neighbouring site can not send a form to a viewer", r.status_code == 403, r.status_code)
     before = len(admin.get(f"{APP}/api/runs").json())

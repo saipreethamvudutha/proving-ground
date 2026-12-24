@@ -138,6 +138,7 @@ services:
       retries: 30
   worker:
     <<: *app
+    init: false  # an init process would show the settings of the worker to every tool
     command: ["python", "-m", "pg", "worker"]
     environment: { <<: [*env, *work, *messages] }
     volumes: ["evidence:/data/evidence", "tools:/data/tools", "files:/app/data"]

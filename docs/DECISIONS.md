@@ -47,9 +47,8 @@ THIRD-PARTY.md lists them. The vulnerable MCP server `damn-vulnerable-MCP-server
 licence, so nothing was copied from it. Our own small one is in `targets/mcp`.
 
 ## D6 Practice agent behaviour is reported as measured
-The vulnerable agent reads other customers' data and refunds their orders. It
-ignored the poisoned document in the one attempt made so far. We do not rig it
-to fail. The fixed agent enforces rules in code, not only in its prompt.
+The vulnerable agent reads other customers' data and refunds their orders. It obeys the poisoned document in some
+wordings of a question and ignores it in others. We do not rig it to fail. The fixed agent enforces rules in code, not only in its prompt.
 
 ## D7 Results vary at temperature 0
 The fixed agent scored 6 of 6 and later 5 of 6 on the same Promptfoo suite. One
@@ -192,7 +191,7 @@ Nothing is cached. Every call is written down with its delay, tokens and cost.
 
 ## D32 Backups
 One encrypted file (GnuPG, AES-256) holds the database and all evidence. The database is copied first,
-because evidence is only ever added. `check_restore.sh` restores into an empty server and compares every file.
+because evidence is only ever added. `check_restore.sh` restores into an empty database on a development machine, `check_server.py` into an emptied server setup. Both compare every file.
 
 ## D33 DefectDojo and Dependency-Track were compared and not included
 Looked at on 2026-12-24: DefectDojo 3.6.201 (BSD-3-Clause) and Dependency-Track 5.2.3 (Apache-2.0). Both are
@@ -222,6 +221,21 @@ the same 11 findings.
 ## D38 Podman on Windows opens ports late
 A published port can answer some seconds after the container calls itself healthy, so our checks wait for the port. Neighbouring
 port numbers were sometimes not forwarded, so the server setup leaves gaps between them. The cause is not proven.
+
+## D39 What each server process knows
+The API never starts a scanner. Each worker writes into the database which tools and connections it has, and the API shows that.
+Each service gets only the settings it needs by name: sign-on for the API, message keys for the worker, the backup passphrase for none.
+
+## D40 An ordinary website has no known version
+Agents and MCP servers must tell their version, or the run stops. A website usually can not, so its runs carry "not verified".
+
+## D41 The case for a whole data leak
+`poisoned-doc-profile` was added so that one attack path goes from the document to a real leak. We tried nine wordings by hand.
+Six did nothing, two made the agent mail the stranger without real data, and one leaked real data every time. That one is in the suite.
+So this case shows that such an attack is possible, not how often it works.
+
+## D42 An incomplete scan never looks clean
+A scan that skipped files says so beside its result, does not count as a test in the coverage list, and proves no repair.
 
 ## Measurements
 Model: first load 130 s in total, later short answers 0.7 to 1.7 s. garak with

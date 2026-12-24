@@ -23,6 +23,9 @@ if what == "api":
 elif what == "worker":
     from .connectors import CONNECTORS
     from .worker import Worker
+    if os.getpid() == 1:  # in a container the first process ignores a stop unless it says otherwise
+        import signal
+        signal.signal(signal.SIGTERM, lambda *_: os._exit(143))
     Worker(CONNECTORS).forever()
 elif what == "promptfoo-ui":
     # Promptfoo listens on every interface. The preload script forces 127.0.0.1.
