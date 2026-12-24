@@ -36,6 +36,18 @@ def tail(path: Path, size: int = 4000) -> str:
         return clean(f.read().decode("utf-8", "replace"))
 
 
+def folder_size(folder: Path) -> int:
+    """Tools create and delete files while we count, so a missing file is normal."""
+    total = 0
+    for parent, _, names in os.walk(folder):
+        for name in names:
+            try:
+                total += os.stat(os.path.join(parent, name)).st_size
+            except OSError:
+                pass
+    return total
+
+
 class Lease:
     """Renews the lease from its own thread, so slow parsing cannot lose the run."""
 
@@ -178,7 +190,7 @@ class Worker:
                     stop = f"time limit of {run.timeout_s}s exceeded"
                 elif (used := box.memory_mb()) > run.memory_mb:
                     stop = f"memory limit of {run.memory_mb} MB exceeded ({used:.0f} MB used)"
-                elif sum(f.stat().st_size for f in work.rglob("*") if f.is_file()) > settings.max_work_mb * 1048576:
+                elif folder_size(work) > settings.max_work_mb * 1048576:
                     stop = f"output limit of {settings.max_work_mb} MB exceeded"
                 else:
                     time.sleep(min(self.poll_s, 0.5))

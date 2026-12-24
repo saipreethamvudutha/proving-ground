@@ -145,6 +145,12 @@ def files_of(run_id):
         return {e.name for e in db.scalars(select(Evidence).where(Evidence.run_id == run_id))}
 
 
+def test_files_that_vanish_do_not_break_a_run(target):
+    run_id = add(target, "churn")
+    worker().run_once()
+    assert get(run_id).status == "passed"
+
+
 @pytest.mark.parametrize("cancelled", [False, True])
 def test_orphaned_grandchild_dies(target, cancelled):
     run_id = add(target, "orphan")

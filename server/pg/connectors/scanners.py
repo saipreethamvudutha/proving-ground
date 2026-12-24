@@ -22,8 +22,18 @@ def source_folder(target) -> Path:
     return path
 
 
+def vuln_title(pkg: str, title: str) -> str:
+    """Published titles often start with the package name already."""
+    head, _, rest = title.partition(":")
+    return f"{pkg}: {rest.strip()}" if rest and pkg.lower() in head.lower() and len(head) < 40 else f"{pkg}: {title}"
+
+
 def count_files(folder: Path) -> int:
     return sum(p.is_file() for p in folder.rglob("*"))
+
+
+# The same problem under two tools' names, so it becomes one finding. Add a pair only after reading both rules.
+SAME_AS = {"missing-user": ("DS-0002", "infra")}
 
 
 class Scanner(Connector):
@@ -90,10 +100,12 @@ class Semgrep(Scanner):
             cwes = [c.split(":")[0] for c in extra["metadata"].get("cwe", [])] if isinstance(extra["metadata"].get("cwe", []), list) \
                 else [extra["metadata"]["cwe"].split(":")[0]]
             rule = r["check_id"].split(".")[-1]
+            twin = SAME_AS.get(rule)
+            identity = ["infra", file, twin[0]] if twin else ["code", file, line, sorted(cwes)[0] if cwes else rule]
             cases.append(Case(f"{rule} {file}:{line}", False, {
                 "file": file, "line": line, "rule": rule, "message": extra["message"], "severity": extra["severity"]},
                 self.report, finding={
-                    "identity": ["code", file, line, sorted(cwes)[0] if cwes else rule], "rule": rule, "category": "code",
+                    "identity": identity, "rule": rule, "category": twin[1] if twin else "code",
                     "title": rule.replace("-", " ").capitalize(), "severity": LEVEL.get(extra["severity"], "medium"),
                     "severity_reason": f"Rated {extra['severity']} by the Semgrep rule", "location": f"{file}:{line}",
                     "refs": {"cwe": cwes}}))
@@ -165,7 +177,7 @@ class Trivy(Scanner):
                 cases.append(Case(f"{cve} {pkg}", False, {
                     "package": pkg, "installed": v.get("InstalledVersion"), "fixed_in": v.get("FixedVersion") or None, "rule": cve,
                     "message": v.get("Title"), "file": res["Target"], "severity": v["Severity"]}, self.report, finding={
-                    "identity": ["dependency", pkg, cve], "rule": cve, "category": "dependency", "title": f"{pkg}: {v.get('Title') or cve}",
+                    "identity": ["dependency", pkg, cve], "rule": cve, "category": "dependency", "title": vuln_title(pkg, v.get("Title") or cve),
                     "severity": "critical" if more.get("kev") else LEVEL[v["Severity"]], "severity_reason": why,
                     "location": f"{res['Target']}: {pkg} {v.get('InstalledVersion')}",
                     "refs": {"cve": cve, "cwe": v.get("CweIDs") or [], "cvss": score, "cvss_source": source,

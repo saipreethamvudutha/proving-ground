@@ -57,6 +57,10 @@ def compare(base: dict[str, tuple[int, int]], new: dict[str, tuple[int, int]]) -
         cases.append({"case_id": i, "before": list(base[i]), "after": list(new[i]), "p": round(p, 4),
                       "change": "better" if after > before else "worse" if after < before else "same",
                       "could_be_random": p >= 0.05})
+        # The best p-value these totals could ever give. Above 0.05, more tries are needed to prove anything.
+        n_a, n_b = base[i][1], new[i][1]
+        cases[-1]["can_prove"] = min(fisher(0, n_a, n_b, n_b), fisher(n_a, n_a, 0, n_b)) * len(ids) < 0.05
     p_all = overall([(*base[i], *new[i]) for i in ids]) if ids else 1.0
     return {"cases": cases, "p": round(p_all, 4), "could_be_random": p_all >= 0.05,
+            "net": round(sum(c["after"][0] / c["after"][1] - c["before"][0] / c["before"][1] for c in cases), 4),
             "only_before": sorted(base.keys() - new.keys()), "only_after": sorted(new.keys() - base.keys())}

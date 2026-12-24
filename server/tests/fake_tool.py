@@ -7,6 +7,8 @@ from pg.connectors.base import Case, Command, Connector, Health, Outcome
 SCRIPTS = {
     "ok": "open('out.json','w').write('[true,true]')",
     "bad": "open('out.json','w').write('[true,false]')",
+    "churn": "import os,time;end=time.time()+2\nwhile time.time()<end:\n for i in range(50): open(f't{i}','w').close()\n"
+             " for i in range(50): os.remove(f't{i}')\nopen('out.json','w').write('[true]')",
     "vuln": "open('out.json','w').write('[false]')",
     "clean": "open('out.json','w').write('[]')",
     "broken": "open('out.json','w').write('[true]')",

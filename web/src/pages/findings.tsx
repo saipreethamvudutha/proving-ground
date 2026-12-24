@@ -1,0 +1,79 @@
+import { useState } from "react";
+import { message, post, useApi, useStored, type Finding, type FindingDetail, type FindingStatus, type Target } from "../api";
+import { cap, day, due, Fields, Head, Icon, Modal, Out, Panel, Sev, State, Table, Tag, when } from "../ui";
+
+const VIEWS: Record<string, [string, (f: Finding) => boolean]> = {
+  open: ["Open", (f) => !["Closed", "Risk accepted"].includes(f.status)], overdue: ["Overdue", (f) => !["Closed", "Risk accepted"].includes(f.status) && +new Date(f.due_at) < Date.now()],
+  kev: ["Known exploited", (f) => !!f.refs.kev && !["Closed", "Risk accepted"].includes(f.status)], fixed: ["Awaiting retest", (f) => f.status === "Fixed"],
+  accepted: ["Accepted risks", (f) => f.status === "Risk accepted"], closed: ["Closed", (f) => f.status === "Closed"], all: ["All", () => true],
+};
+const tone = (s: FindingStatus) => (s === "Retested" || s === "Closed" ? "good" : s === "New" ? "busy" : s === "Risk accepted" ? "warn" : "wait");
+
+export function Findings({ query }: { query: URLSearchParams }) {
+  const { data, error } = useApi<Finding[]>("/api/findings", 8000);
+  const [saved, setSaved] = useStored<{ name: string; query: string }[]>("views", []);
+  const [name, setName] = useState<string | null>(null);
+  const get = (k: string) => query.get(k) ?? "", view = VIEWS[get("view")] ? get("view") : "open";
+  const set = (k: string, v: string) => { const q = new URLSearchParams(query); if (v) q.set(k, v); else q.delete(k); location.replace(`#/findings?${q}`); };
+  const text = get("q").toLowerCase();
+  const base = (data ?? []).filter((f) => (!get("severity") || f.severity === get("severity")) && (!get("category") || f.category === get("category")) && (!get("target") || f.target === get("target"))
+    && (!get("tool") || f.tools.includes(get("tool"))) && (!text || `${f.title} ${f.location} ${f.owner} ${f.refs.cve ?? ""}`.toLowerCase().includes(text)));
+  const rows = base.filter(VIEWS[view][1]);
+  const pick = (k: string, label: string, options: string[]) => <label>{label}<select value={get(k)} onChange={(e) => set(k, e.target.value)}><option value="">All</option>{options.map((o) => <option key={o} value={o}>{cap(o)}</option>)}</select></label>;
+  const uniq = (f: (x: Finding) => string[]) => [...new Set((data ?? []).flatMap(f))].sort();
+  return <>
+    <Head title="Findings" sub="Problems found by all tools. Duplicates are merged, and every tool that saw one is listed."><button className="btn" onClick={() => setName("")}>Save this view</button></Head>
+    <div className="tabs" role="group" aria-label="Views">{Object.entries(VIEWS).map(([k, [label, f]]) => <button key={k} aria-pressed={view === k} onClick={() => set("view", k)}>{label} <span className="count">{data ? base.filter(f).length : ""}</span></button>)}</div>
+    {saved.length > 0 && <div className="chips" aria-label="Saved views">{saved.map((v) => <span key={v.name} className="chip"><a href={`#/findings?${v.query}`}>{v.name}</a><button aria-label={`Delete view ${v.name}`} onClick={() => setSaved(saved.filter((x) => x !== v))}><Icon name="cross" /></button></span>)}</div>}
+    <div className="filters"><label className="grow">Search<input type="search" value={get("q")} placeholder="Title, file, CVE or owner" onChange={(e) => set("q", e.target.value)} /></label>
+      {pick("severity", "Severity", ["critical", "high", "medium", "low", "info"])}{pick("category", "Type", uniq((f) => [f.category]))}{pick("tool", "Tool", uniq((f) => f.tools))}{pick("target", "Target", uniq((f) => [f.target]))}</div>
+    <Panel title={`${VIEWS[view][0]} findings`} side={data && `${rows.length} shown`} flush><State error={error} loading={!data} empty={rows.length === 0 && "No findings match these filters."}>
+      <Table label="Findings" heads={["Severity", "Finding", "Location", "Found by", "Status", "Owner", "Due"]}>{rows.map((f) => <tr key={f.id}>
+        <td><Sev s={f.severity} /></td><td className="cut"><a href={`#/finding/${f.id}`}>{f.title}</a>{f.refs.kev && <> <Tag tone="bad">Exploited</Tag></>}</td><td className="cut mono">{f.location}</td>
+        <td>{f.tools.join(", ")}</td><td><Tag tone={tone(f.status)}>{f.status}</Tag></td><td>{f.owner}</td><td className={+new Date(f.due_at) < Date.now() ? "late" : ""}>{["Closed", "Risk accepted"].includes(f.status) ? "" : due(f.due_at)}</td></tr>)}</Table></State></Panel>
+    {name !== null && <Modal title="Save this view" onClose={() => setName(null)}><form method="dialog" onSubmit={() => { if (name.trim()) setSaved([...saved.filter((v) => v.name !== name.trim()), { name: name.trim(), query: query.toString() }]); }}>
+      <label>Name<input required maxLength={40} value={name} onChange={(e) => setName(e.target.value)} /></label><div className="buttons"><button className="btn primary">Save view</button></div></form></Modal>}
+  </>;
+}
+
+const VERB: Partial<Record<FindingStatus, string>> = { Confirmed: "Confirm", Assigned: "Assign", Fixed: "Mark as fixed", Closed: "Close", "Risk accepted": "Accept the risk" };
+
+export function FindingPage({ id }: { id: string }) {
+  const { data: f, error, reload } = useApi<FindingDetail>(`/api/findings/${id}`, 4000);
+  const targets = useApi<Target[]>("/api/targets");
+  const [open, setOpen] = useState<FindingStatus | null>(null);
+  const [form, setForm] = useState({ note: "", owner: "", risk_owner: "", expires: "" });
+  const [where, setWhere] = useState("");
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const act = async (work: () => Promise<string>) => { setBusy(true); try { setNote(await work()); setOpen(null); await reload(); } catch (e) { setNote(message(e)); } setBusy(false); };
+  const move = (to: FindingStatus) => act(async () => { await post(`/api/findings/${id}/move`, { to, note: form.note, owner: form.owner, risk_owner: form.risk_owner, expires: form.expires ? new Date(`${form.expires}T23:59:59`).toISOString() : null }); setForm({ note: "", owner: "", risk_owner: "", expires: "" }); return `Status changed to ${to}.`; });
+  if (!f) return <State error={error} loading />;
+  const kind = targets.data?.find((t) => t.id === f.target_id)?.kind, r = f.refs;
+  const field = (k: keyof typeof form, label: string, type = "text") => <label>{label}<input type={type} required={open === "Risk accepted"} value={form[k]} onChange={(e) => setForm({ ...form, [k]: e.target.value })} /></label>;
+  const steps: FindingStatus[] = ["New", "Confirmed", "Assigned", "Fixed", "Retested", "Closed"], at = steps.indexOf(f.status);
+  return <>
+    <Head title={f.title} sub={<><Sev s={f.severity} /> <span>{f.target}</span> <span className="mono">{f.location}</span></>}>{f.moves.map((m) => <button key={m} disabled={busy} className={m === "Risk accepted" || m === "Closed" ? "btn" : "btn primary"} onClick={() => (f.status === "Retested" && m === "Closed") || m === "Confirmed" || m === "Fixed" ? void move(m) : (setNote(""), setOpen(m))}>{f.status === "Closed" ? "Reopen" : VERB[m]}</button>)}</Head>
+    <ol className="steps" aria-label="Workflow">{steps.map((s, i) => <li key={s} className={i < at ? "done" : i === at ? "now" : ""} aria-current={i === at ? "step" : undefined}>{s}</li>)}</ol>
+    {note && <div className="note" role="status">{note}</div>}
+    {f.status === "Closed" && <div className="note">Closed as {f.resolution}.</div>}
+    {f.status === "Risk accepted" && <div className="note warn"><Icon name="warn" /><span>{f.risk_owner} accepted this risk until {f.risk_expires && day(f.risk_expires)}: {f.risk_reason}</span></div>}
+    {f.status === "Fixed" && <Panel title="Prove the repair"><p>A finding counts as fixed only after the check that found it runs again and passes.</p>
+      <form className="filters" onSubmit={(e) => { e.preventDefault(); void act(async () => { const x = await post<{ id: number }>(`/api/findings/${id}/retest`, { target_id: Number(where || f.target_id) }); return `Retest queued as run ${x.id}.`; }); }}>
+        <label>Test this version<select value={where || f.target_id} onChange={(e) => setWhere(e.target.value)}>{targets.data?.filter((t) => t.kind === kind && t.approved).map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select></label><button className="btn primary" disabled={busy}>Run retest</button></form></Panel>}
+    <div className="cols"><div>
+      <Panel title="Why it matters"><p>{f.severity_reason || "The tool gave no reason."}</p></Panel>
+      <Panel title="Evidence" side="Raw tool output, shown as text">{f.sources.map((s, i) => <details key={s.result_id} open={i === 0}><summary>{s.tool} <span className="mono dim">{s.rule}</span></summary><Fields value={s.detail} /><p className="btns"><a href={`#/run/${s.run_id}`}>Run {s.run_id}</a><Out href={`/api/evidence/${s.evidence_id}`}>Open raw evidence</Out></p></details>)}</Panel></div>
+      <aside><Panel title="Details"><dl>
+        <dt>Owner</dt><dd>{f.owner}</dd><dt>Due</dt><dd>{day(f.due_at)}</dd><dt>Found by</dt><dd>{f.tools.join(", ")}</dd><dt>First seen</dt><dd>{when(f.created_at)}</dd><dt>Last seen</dt><dd>{when(f.last_seen_at)}</dd>
+        {f.retest_run_id && <><dt>Proof of repair</dt><dd><a href={`#/run/${f.retest_run_id}`}>Run {f.retest_run_id}</a></dd></>}
+        {r.cve && <><dt>CVE</dt><dd>{r.cve}</dd><dt>CVSS</dt><dd>{r.cvss != null ? `${r.cvss} (${r.cvss_source})` : "Not published"}</dd><dt>EPSS</dt><dd>{r.epss != null ? `${(r.epss * 100).toFixed(1)}% on ${r.epss_date}` : "Not published"}</dd><dt>CISA KEV</dt><dd>{r.kev ? `Listed ${r.kev_added}` : "Not listed"}</dd><dt>Fixed in</dt><dd>{r.fixed_in || "No fix published"}</dd></>}
+        {!!r.cwe?.length && <><dt>CWE</dt><dd>{r.cwe.join(", ")}</dd></>}{r.owasp && <><dt>OWASP LLM</dt><dd>{r.owasp}</dd></>}{r.atlas && <><dt>MITRE ATLAS</dt><dd>{r.atlas}</dd></>}</dl></Panel>
+        <Panel title="History"><ol className="history">{f.events.map((e) => <li key={e.id}><strong>{e.from_status === e.to_status ? e.note || e.to_status : `${e.from_status} to ${e.to_status}`}</strong>{e.from_status !== e.to_status && e.note && <p>{e.note}</p>}<small>{e.actor}, {when(e.at)}{e.run_id && <>, <a href={`#/run/${e.run_id}`}>run {e.run_id}</a></>}</small></li>)}</ol></Panel></aside></div>
+    {open && <Modal title={VERB[open] ?? open} onClose={() => setOpen(null)}><form onSubmit={(e) => { e.preventDefault(); void move(open); }}>
+      {open === "Assigned" && field("owner", "Owner")}{open === "Risk accepted" && <>{field("risk_owner", "Who accepts this risk")}{field("expires", "Expires on", "date")}</>}
+      {open === "Closed" && <p>No passing retest exists, so this is recorded as not an issue, not as fixed.</p>}
+      <label>{open === "Assigned" ? "Note (optional)" : "Reason"}<textarea required={open !== "Assigned"} maxLength={2000} rows={3} value={form.note} onChange={(e) => setForm({ ...form, note: e.target.value })} /></label>
+      {note && <p role="alert" className="late">{note}</p>}<div className="buttons"><button type="button" className="btn" onClick={() => setOpen(null)}>Cancel</button><button className="btn primary" disabled={busy}>{VERB[open]}</button></div></form></Modal>}
+  </>;
+}

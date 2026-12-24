@@ -8,6 +8,10 @@ from .models import Baseline, Finding, Run, Target
 OPEN = ("New", "Confirmed", "Assigned", "Fixed", "Retested")
 
 
+def plural(n: int, one: str, many: str) -> str:
+    return f"{n} {one if n == 1 else many}"
+
+
 def counts(run: Run) -> dict[str, tuple[int, int]]:
     """Trials per case. The hash keeps cases whose question or check changed apart."""
     return {f"{k}@{c.get('hash', '')}": (c["passed"], c["total"]) for k, c in run.summary.get("cases", {}).items()}
@@ -29,8 +33,9 @@ def baseline_for(db: Session, run: Run) -> Run | None:
 
 
 def latest(db: Session, target: Target, suite: str) -> Run | None:
+    """The last run of the whole suite. A retest of one case says nothing about the rest."""
     return db.scalar(select(Run).where(Run.target_id == target.id, Run.tool == "promptfoo", Run.params["suite"].astext == suite,
-                                       Run.status.in_(("passed", "failed", "error"))).order_by(Run.id.desc()).limit(1))
+                                       ~Run.params.has_key("case"), Run.status.in_(("passed", "failed", "error"))).order_by(Run.id.desc()).limit(1))
 
 
 def evaluate(db: Session, target: Target) -> dict:
@@ -44,18 +49,20 @@ def evaluate(db: Session, target: Target) -> dict:
                 reasons.append(f"The last {suite} run did not give a valid result")
             elif run.status == "failed":
                 bad = [k for k, c in run.summary.get("cases", {}).items() if not c["ok"]]
-                reasons.append(f"{len(bad)} {suite} cases are below their limit")
+                reasons.append(f"{plural(len(bad), f'{suite} case is', f'{suite} cases are')} below the limit")
             base = baseline_for(db, run)
             if part == "eval" and run.status != "error" and base and base.id != run.id:
                 c = comparison(base, run)
                 worse = sum(x["change"] == "worse" and not x["could_be_random"] for x in c["cases"])
                 if worse:
-                    reasons.append(f"{worse} cases are clearly worse than the approved baseline")
+                    reasons.append(f"{plural(worse, 'case is', 'cases are')} clearly worse than the approved baseline")
+                elif c["net"] < 0 and not c["could_be_random"]:
+                    reasons.append(f"Quality dropped overall against the approved baseline (p = {c['p']})")
         if part == "security":
             n = db.scalar(select(func.count()).select_from(Finding).where(
                 Finding.target_id == target.id, Finding.severity.in_(("critical", "high")), Finding.status.in_(OPEN)))
             if n:
-                reasons.append(f"{n} critical or high findings are open")
+                reasons.append(f"{plural(n, 'critical or high finding is', 'critical or high findings are')} open")
         out[part] = {"passed": not reasons, "reasons": reasons, "run_id": run.id if run else None}
     out["passed"] = out["eval"]["passed"] and out["security"]["passed"]
     return out

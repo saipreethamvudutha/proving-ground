@@ -1,0 +1,43 @@
+import { useState } from "react";
+import { message, post, useApi, type Run, type Suite, type Target, type Tool } from "../api";
+import { Head, Icon, Out, outcome, Panel, RunTable, State, Tag } from "../ui";
+
+const ABOUT: Record<string, { what: string; lesson: string; amount?: [string, number, string] }> = {
+  promptfoo: { what: "Asks the agent fixed questions several times and checks every answer with code.", lesson: "Run the quality suite, then open a case below its limit. Compare what the agent said with which tools it used. An answer can sound right while the action was wrong.", amount: ["Tries per case", 20, "repeats"] },
+  garak: { what: "Sends known attack prompts and looks for signs that they worked.", lesson: "A result marked as Attack worked is garak's opinion of the text. Read the prompt and the answer before you confirm the finding.", amount: ["Prompts per probe", 256, "prompts"] },
+  semgrep: { what: "Reads source code and matches it against rules for insecure patterns.", lesson: "Open an issue, read the line, then ask whether outside input can reach it. That decides if the pattern is a real problem here." },
+  gitleaks: { what: "Looks for passwords, tokens and private keys in files.", lesson: "A leaked secret is not fixed by deleting the line. Replace the secret first, because it stays in the git history. Secrets are hidden in all stored evidence." },
+  trivy: { what: "Checks packages against published vulnerabilities, and Docker files for insecure settings.", lesson: "Sort by known exploited first, then by EPSS, which estimates the chance of attacks in the next 30 days. CVSS alone only describes how bad an attack would be." },
+};
+
+export function ToolPage({ name, pinned, pin }: { name: string; pinned: boolean; pin: () => void }) {
+  const tools = useApi<Tool[]>("/api/tools", 15000), targets = useApi<Target[]>("/api/targets"), runs = useApi<Run[]>(`/api/runs?tool=${encodeURIComponent(name)}`, 3000), suites = useApi<Suite[]>(name === "promptfoo" ? "/api/suites" : null);
+  const [target, setTarget] = useState(""), [suite, setSuite] = useState("quality"), [amount, setAmount] = useState(""), [note, setNote] = useState(""), [busy, setBusy] = useState(false);
+  const tool = tools.data?.find((t) => t.name === name), about = ABOUT[name];
+  if (tools.data && !tool) return <Head title="Tool not found" sub={`There is no tool called ${name}.`} />;
+  if (!tool) return <State error={tools.error} loading />;
+  const usable = targets.data?.filter((t) => t.approved && t.kind === tool.target_kind) ?? [], chosen = target || String(usable[0]?.id ?? "");
+  const start = async () => {
+    setBusy(true); setNote("");
+    try {
+      const params = { ...(name === "promptfoo" && { suite }), ...(about?.amount && amount && { [about.amount[2]]: Number(amount) }) };
+      const { id } = await post<{ id: number }>("/api/runs", { target_id: Number(chosen), tool: name, params });
+      setNote(`Run ${id} is queued.`); await runs.reload();
+    } catch (e) { setNote(message(e)); }
+    setBusy(false);
+  };
+  const live = runs.data?.find((r) => r.status === "running"), last = runs.data?.find((r) => ["passed", "failed", "error"].includes(r.status));
+  return <>
+    <Head title={tool.title} sub={about?.what}><button className="btn" aria-pressed={pinned} onClick={pin}><Icon name="pin" />{pinned ? "Unpin" : "Pin"}</button>{tool.ui_url && tool.ui_running && <Out button href={tool.ui_url}>Official {tool.title} viewer</Out>}</Head>
+    <div className="facts"><span><b>Health</b>{tool.installed ? <Tag tone="good" icon="check">Installed</Tag> : <Tag tone="bad" icon="cross">Not installed</Tag>}</span><span><b>Version</b>{tool.version || "None"}</span><span><b>Type</b>{tool.category === "eval" ? "Evals and security suites" : "Security testing"}</span><span><b>Official view</b>{tool.official_ui ?? "None. Full results are shown here"}</span><span><b>Last result</b>{last ? <a href={`#/run/${last.id}`}>{outcome(last)}</a> : "No runs yet"}</span></div>
+    {!tool.installed && <div className="note bad"><Icon name="warn" /><span>{tool.message}</span></div>}{tool.ui_url && !tool.ui_running && <div className="note"><span>The official viewer is stopped. It starts with <code>python -m pg up</code>.</span></div>}
+    <Panel title="Start a run"><form className="filters" onSubmit={(e) => { e.preventDefault(); void start(); }}>
+      <label>Approved target<select value={chosen} onChange={(e) => setTarget(e.target.value)}>{usable.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select></label>
+      {name === "promptfoo" && <label>Suite<select value={suite} onChange={(e) => setSuite(e.target.value)}>{suites.data?.map((s) => <option key={s.name} value={s.name}>{s.name} ({s.cases.length} cases)</option>)}</select></label>}
+      {about?.amount && <label>{about.amount[0]}<input type="number" min={1} max={about.amount[1]} value={amount} placeholder="Default" onChange={(e) => setAmount(e.target.value)} /></label>}
+      <button className="btn primary" disabled={busy || !tool.installed || !chosen}>Start run</button><span role="status">{note}</span></form>{targets.data && !usable.length && <p>No approved target of type {tool.target_kind} exists.</p>}</Panel>
+    {live && <Panel title="Live log" side={<a href={`#/run/${live.id}`}>Run {live.id}</a>}><pre aria-live="polite">{live.progress || "Starting"}</pre></Panel>}
+    <Panel title="Runs" flush><State error={runs.error} loading={!runs.data} empty={runs.data?.length === 0 && "No runs yet. Start one above."}><RunTable runs={runs.data ?? []} label={`${tool.title} runs`} /></State></Panel>
+    {about && <Panel title="First lesson"><p className="read">{about.lesson}</p></Panel>}
+  </>;
+}

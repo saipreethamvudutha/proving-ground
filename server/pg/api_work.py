@@ -114,7 +114,7 @@ def retest(finding_id: Id, body: Retest, s: DbSession = Db):
         raise HTTPException(409, "retest on the same target or another version of it")
     params = {k: v for k, v in old.params.items() if k != "retest_finding"} | {"retest_finding": f.id}
     if old.tool == "promptfoo":
-        params["repeats"] = 5  # one lucky pass is not proof
+        params |= {"case": source.rule, "repeats": 10}  # one lucky pass is not proof
     try:
         run = queue.enqueue(s, target_id=target.id, tool=old.tool, category=old.category, trigger="Dashboard", actor=ACTOR, params=params,
                             timeout_s=old.timeout_s)
@@ -162,8 +162,8 @@ class NewBaseline(BaseModel):
 @router.post("/baselines", status_code=201)
 def approve_baseline(body: NewBaseline, s: DbSession = Db):
     run = find(s, Run, body.run_id)
-    if run.status != "passed" or not run.summary.get("cases"):
-        raise HTTPException(409, "only a passed suite run can become the baseline")
+    if run.status != "passed" or not run.summary.get("cases") or "case" in run.params:
+        raise HTTPException(409, "only a passed run of a whole suite can become the baseline")
     b = Baseline(run_id=run.id, approved_by=ACTOR, note=body.note)
     s.add_all([b, Activity(actor=ACTOR, action="baseline.approved", detail={"run": run.id})])
     s.flush()
@@ -235,7 +235,7 @@ def status(s: DbSession = Db):
     is_open = Finding.status.in_(gate.OPEN)
     by_severity = dict(s.execute(select(Finding.severity, func.count()).where(is_open).group_by(Finding.severity)).all())
     history = s.execute(select(Run.id, Run.tool, Run.category, Run.target_id, Target.name, Run.summary, Run.finished_at, Run.params)
-                        .join(Target).where(Run.status.in_(("passed", "failed"))).order_by(Run.id.desc()).limit(400)).all()
+                        .join(Target).where(Run.status.in_(("passed", "failed")), ~Run.params.has_key("case")).order_by(Run.id.desc()).limit(400)).all()
     trends: dict[tuple, list] = {}
     for rid, tool, category, tid, name, summary, at, params in history:
         suite = params.get("suite", "")

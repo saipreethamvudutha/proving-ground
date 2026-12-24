@@ -1,7 +1,13 @@
 import { defineConfig } from "@playwright/test";
 
-// Runs against the real local stack: database, API, worker, relay and practice agents.
+// Started by scripts/e2e.py, which provides a clean database, API and worker.
+if (!process.env.PG_BASE) throw new Error("Run scripts/e2e.py instead, so tests never touch real data");
+const use = { baseURL: process.env.PG_BASE, channel: process.env.PG_BROWSER ?? "msedge", screenshot: "only-on-failure" as const };
 export default defineConfig({
-  testDir: "e2e", fullyParallel: true, workers: 3, timeout: 45_000, reporter: "list",
-  use: { baseURL: "http://127.0.0.1:8100", channel: process.env.PG_BROWSER ?? "msedge", screenshot: "only-on-failure" },
+  testDir: "e2e", fullyParallel: true, workers: 4, timeout: 60_000, reporter: "list", use,
+  projects: [
+    { name: "empty", testMatch: "empty.spec.ts" },
+    { name: "data", testMatch: "data.setup.ts", dependencies: ["empty"], timeout: 170_000 },
+    { name: "app", testMatch: "app.spec.ts", dependencies: ["data"] },
+  ],
 });

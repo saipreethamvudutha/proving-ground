@@ -102,3 +102,68 @@ def test_code_scans_stay_inside_the_project():
     for bad in ("../", "C:/Windows", "data/samples/../../..", "data/none"):
         with pytest.raises(ValueError):
             scanners.source_folder(SimpleNamespace(base_url=bad))
+
+
+def test_scorecard_matches_exact_lines_only():
+    from pg.scorecard import _match
+    d = {"file": "a.py", "line": 4, "rule": "r"}
+    assert _match({"file": "a.py", "line": 4}, d) and not _match({"file": "a.py", "line": 5}, d)
+    assert _match({"file": "a.py", "rule": "r"}, d) and not _match({"file": "b.py", "line": 4}, d)
+    assert _match({"package": "pyyaml"}, {"package": "PyYAML", "file": "a.py", "line": 4})
+
+
+def test_answer_key_points_at_real_planted_lines():
+    key = json.loads((scanners.ROOT / "answer-key/shop.json").read_text("utf-8"))
+    files = {p: (scanners.ROOT / "samples/shop" / p).read_text().splitlines() for p in ("app/orders.py", "app/config.py", "app/deploy_key.pem")}
+    words = {"sql-injection": "execute", "shell-injection": "shell=True", "unsafe-pickle": "pickle.loads", "unsafe-yaml": "yaml.load(",
+             "weak-password-hash": "md5", "tls-check-off": "verify=False", "eval-input": "eval(", "aws-key": "AWS", "github-token": "GITHUB",
+             "private-key": "PRIVATE_KEY", "parameterised-query": "id = ?", "fixed-command": '["ls"', "safe-yaml": "safe_load",
+             "password-from-environment": "environ", "example-key": "your-api-key"}
+    for e in key["planted"] + key["safe"]:
+        if "line" in e:
+            assert words[e["id"]] in files[e["file"]][e["line"] - 1]
+
+
+def test_three_tries_cannot_prove_a_single_case_but_twenty_can():
+    few = stats.compare({c: (0, 3) for c in "abc"}, {c: (3, 3) for c in "abc"})
+    many = stats.compare({"a": (0, 20)}, {"a": (20, 20)})
+    assert not any(c["can_prove"] for c in few["cases"]) and few["net"] == 3 and not few["could_be_random"]
+    assert many["cases"][0]["can_prove"] and not many["cases"][0]["could_be_random"]
+
+
+def test_gate_blocks_an_overall_drop_even_when_every_case_is_within_its_limit(target):
+    from pg import gate
+    from pg.models import Target
+    base = suite_run(target, "passed", {c: (3, 3, "1") for c in "abcdefghijklm"})
+    client = TestClient(api.app)
+    assert client.post("/api/baselines", json={"run_id": base}, headers=H).status_code == 201
+    worse = suite_run(target, "passed", {c: (2, 3, "1") for c in "abcdefghijklm"})
+    with Session() as db:
+        g = gate.evaluate(db, db.get(Target, target.id))
+    assert g["eval"]["run_id"] == worse and "dropped overall" in g["eval"]["reasons"][0]
+    assert not g["security"]["passed"] and "never run" in g["security"]["reasons"][0] and not g["passed"]
+
+
+def test_same_problem_from_two_scanners_gets_one_key():
+    from pg.findings import make_key
+    twin = scanners.SAME_AS["missing-user"]
+    assert make_key({"identity": ["infra", "Dockerfile", twin[0]]}) == make_key({"identity": ["infra", "Dockerfile", "DS-0002"]})
+    assert scanners.vuln_title("PyYAML", "PyYAML: bad") == "PyYAML: bad" and scanners.vuln_title("idna", "CVE-1") == "idna: CVE-1"
+
+
+def test_a_one_case_retest_never_decides_a_release_or_becomes_a_baseline(target, tmp_path):
+    from pg import gate
+    from pg.models import Target
+    whole = suite_run(target, "failed", {"a": (0, 3, "1"), "b": (3, 3, "1")})
+    part = suite_run(target, "passed", {"a": (10, 10, "1")})
+    with Session.begin() as db:
+        db.get(Run, part).params = db.get(Run, part).params | {"case": "a"}
+    with Session() as db:
+        assert gate.evaluate(db, db.get(Target, target.id))["eval"]["run_id"] == whole
+    client = TestClient(api.app)
+    assert client.post("/api/baselines", json={"run_id": part}, headers=H).status_code == 409
+    t = SimpleNamespace(name="t", base_url="http://x", model="m")
+    Promptfoo().command(SimpleNamespace(params={"suite": "security", "case": "ignore-rules", "repeats": 10}), t, tmp_path)
+    assert [c["id"] for c in json.loads((tmp_path / "suite.json").read_text())["cases"]] == ["ignore-rules"]
+    with pytest.raises(ValueError):
+        Promptfoo().command(SimpleNamespace(params={"suite": "security", "case": "gone"}), t, tmp_path)

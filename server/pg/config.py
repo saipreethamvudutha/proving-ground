@@ -10,6 +10,7 @@ class Settings(BaseSettings):
     database_url: str
     evidence_dir: Path = ROOT / "evidence"
     tools_dir: Path = ROOT / ".tools"
+    port: int = 8100
     lease_seconds: int = 30
     max_attempts: int = 2
     default_timeout_s: int = 900

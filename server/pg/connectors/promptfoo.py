@@ -49,6 +49,10 @@ class Promptfoo(Connector):
 
     def command(self, run, target, workdir: Path) -> Command:
         suite = load_suite(run.params.get("suite", "quality"))
+        if only := run.params.get("case"):  # a retest repeats just the check that failed
+            suite["cases"] = [c for c in suite["cases"] if c["id"] == only]
+            if not suite["cases"]:
+                raise ValueError(f"case {only} is no longer in the suite")
         config = {
             "description": suite["version"],
             "prompts": ["{{ask}}"],

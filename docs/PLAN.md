@@ -50,7 +50,8 @@ met by something that was actually run. Results are recorded in STATUS.md.
 | 3.1 | Inspect AI benchmark and PyRIT attack each complete against the agent |
 | 3.2 | NeMo Guardrails runs in front of the agent; on/off comparison shows attack success, task success, false blocks and added delay |
 | 3.3 | An attack path (poisoned document > agent > email tool > data leak) is built from recorded evidence |
-| 3.4 | Tracing tool chosen, running, and linked from runs |
+| 3.4 | A hidden test set exists, is never shown in the dashboard and is reported only as totals |
+| 3.5 | Tracing tool chosen, running, and linked from runs |
 
 ## M4 Remaining tools
 
@@ -61,7 +62,8 @@ met by something that was actually run. Results are recorded in STATUS.md.
 | 4.3 | ZAP and Nuclei scan a local Juice Shop only |
 | 4.4 | MCP Inspector and an MCP scanner run against a vulnerable MCP server |
 | 4.5 | OSV-Scanner, Syft, ModelScan and Promptfoo red teaming complete real runs |
-| 4.6 | Coverage page lists what is tested, untested, and needs a person |
+| 4.6 | DefectDojo and Dependency-Track were evaluated and the decision recorded |
+| 4.7 | Coverage page lists what is tested, untested, and needs a person |
 
 ## M5 Enterprise
 
@@ -73,6 +75,9 @@ met by something that was actually run. Results are recorded in STATUS.md.
 | 5.4 | SARIF round trip, PDF and CSV reports, hashed evidence export |
 | 5.5 | GitHub Actions for pull request, daily, weekly and release, pinned to commits |
 | 5.6 | The release gate requires evals and security to pass separately |
+| 5.7 | Schedules start runs, and a missed run is shown on the command center |
+| 5.8 | Emergency stop cancels everything and blocks new runs; rate limits per target are enforced |
+| 5.9 | Dashboard runs need a reviewer before they count as evidence; Tool UI runs never count |
 
 ## M6 Hardening
 

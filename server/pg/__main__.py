@@ -13,7 +13,7 @@ logging.basicConfig(level="INFO", format="%(asctime)s %(levelname)s %(name)s %(m
 what = sys.argv[1] if len(sys.argv) > 1 else ""
 if what == "api":
     import uvicorn
-    uvicorn.run("pg.api:app", host="127.0.0.1", port=8100)
+    uvicorn.run("pg.api:app", host="127.0.0.1", port=settings.port)
 elif what == "worker":
     from .connectors import CONNECTORS
     from .worker import Worker

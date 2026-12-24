@@ -1,26 +1,63 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 export type Status = "queued" | "running" | "passed" | "failed" | "error" | "cancelled";
+export type Severity = "critical" | "high" | "medium" | "low" | "info";
+export type FindingStatus = "New" | "Confirmed" | "Assigned" | "Fixed" | "Retested" | "Closed" | "Risk accepted";
+export type Category = "eval" | "security";
+export interface CaseRate { passed: number; total: number; low: number; high: number; need: number; critical: boolean; group: string; ok: boolean }
+export interface Summary {
+  passed?: number; total?: number; checked?: number; files?: number; tokens?: number; median_latency_ms?: number | null;
+  tokens_per_success?: number | null; not_tested?: number; cases?: Record<string, CaseRate>; cases_ok?: number; cases_total?: number;
+}
 export interface Run {
-  id: number; tool: string; category: "eval" | "security"; trigger: string; status: Status;
-  summary: { passed?: number; total?: number; tokens?: number; median_latency_ms?: number; attack_successes?: number };
-  progress: string; error: string; tool_version: string; dataset_version: string; target_version: string;
-  attempts: number; cancel_requested: boolean; created_at: string; started_at: string | null;
-  finished_at: string | null; target: string; target_id: number; timeout_s: number;
+  id: number; tool: string; category: Category; trigger: string; status: Status; summary: Summary; progress: string; error: string;
+  tool_version: string; dataset_version: string; target_version: string; model_version: string; attempts: number; cancel_requested: boolean;
+  created_at: string; started_at: string | null; finished_at: string | null; target: string; target_id: number; timeout_s: number;
+  params: { suite?: string; case?: string; retest_finding?: number };
 }
 export interface Result { id: number; case_id: string; passed: boolean; evidence_id: number; detail: Record<string, unknown> }
 export interface EvidenceFile { id: number; name: string; sha256: string; size: number; intact: boolean }
 export interface RunDetail extends Run { results: Result[]; evidence: EvidenceFile[] }
-export interface Tool { name: string; title: string; category: "eval" | "security"; official_ui: string | null; ui_url: string | null; ui_running: boolean; installed: boolean; version: string; message: string }
+export interface Tool {
+  name: string; title: string; category: Category; official_ui: string | null; ui_url: string | null; ui_running: boolean;
+  target_kind: string; installed: boolean; version: string; message: string;
+}
 export interface Target { id: number; name: string; kind: string; base_url: string; version: string; approved: boolean }
 export interface Overview { live: Run[]; eval: Run[]; security: Run[] }
 export interface ActivityRow { id: number; at: string; actor: string; action: string; detail: Record<string, unknown> }
+export interface GatePart { passed: boolean; reasons: string[]; run_id: number | null }
+export interface Gate { target: string; target_id: number; version: string; eval: GatePart; security: GatePart; passed: boolean }
+export interface Trend { tool: string; category: Category; suite: string; target_id: number; target: string; points: { run: number; at: string; passed: number; total: number }[] }
+export interface PlatformStatus { open: Record<Severity, number>; overdue: number; accepted: number; kev: number; gates: Gate[]; trends: Trend[] }
+export interface Finding {
+  id: number; title: string; category: string; severity: Severity; severity_reason: string; location: string; status: FindingStatus; resolution: string;
+  owner: string; due_at: string; risk_owner: string; risk_reason: string; risk_expires: string | null; retest_run_id: number | null; created_at: string;
+  last_seen_at: string; target_id: number; target: string; tools: string[]; moves: FindingStatus[];
+  refs: { cve?: string; cwe?: string[]; owasp?: string; atlas?: string; cvss?: number | null; cvss_source?: string | null; epss?: number; epss_date?: string; kev?: boolean; kev_added?: string | null; fixed_in?: string | null; url?: string | null };
+}
+export interface FindingDetail extends Finding {
+  sources: { run_id: number; tool: string; rule: string; result_id: number; evidence_id: number; detail: Record<string, unknown> }[];
+  events: { id: number; at: string; actor: string; from_status: string; to_status: string; note: string; run_id: number | null }[];
+}
+export interface Card {
+  target: string; tool: string; run_id: number | null; key_version: string; tool_version?: string; found?: string[]; missed?: string[]; bonus?: string[];
+  wrong?: { id: string; result_id: number; case_id: string }[]; unlisted?: { result_id: number; case_id: string }[];
+}
+export interface Suite { name: string; version: string; description: string; category: Category; repeats: number; cases: { id: string; group: string | null; ask: string; check: string; critical: boolean | null; min_rate: number | null }[] }
+interface Side { id: number; target: string; version: string; model: string; dataset: string; latency_ms: number | null; tokens_per_success: number | null }
+export interface Comparison {
+  base: Side; new: Side; p: number; could_be_random: boolean; only_before: string[]; only_after: string[];
+  cases: { case_id: string; before: [number, number]; after: [number, number]; p: number; change: "better" | "worse" | "same"; could_be_random: boolean; can_prove: boolean }[];
+}
+export interface BaselineRow { id: number; run_id: number; suite: string; category: Category; target: string; version: string; approved_by: string; note: string; at: string }
+export interface Regression { case_id: string; suite: string; ask: string; check: string; run_id: number; created_by: string; at: string }
 
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
   const r = await fetch(path, init);
   if (!r.ok) {
     const body = await r.json().catch(() => null);
-    throw new Error(typeof body?.detail === "string" ? body.detail : `The server answered ${r.status}`);
+    const d = body?.detail;
+    throw new Error(typeof d === "string" ? d : Array.isArray(d) ? d.map((x) => x.msg).join(". ") : `The server answered ${r.status}`);
   }
   return r.json();
 }
@@ -28,19 +65,35 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
 export const post = <T,>(path: string, body: unknown = {}) =>
   call<T>(path, { method: "POST", headers: { "Content-Type": "application/json", "X-PG-Request": "1" }, body: JSON.stringify(body) });
 
-export function useApi<T>(path: string, everyMs = 0) {
-  const [data, setData] = useState<T>();
-  const [error, setError] = useState("");
+export const message = (e: unknown) => (e instanceof Error ? e.message : "The request failed");
+
+export function useApi<T>(path: string | null, everyMs = 0) {
+  const [state, setState] = useState<{ path: string | null; data?: T; error: string }>({ path, error: "" });
+  const current = useRef(path);
+  current.current = path;
   const load = useCallback(async () => {
-    try { setData(await call<T>(path)); setError(""); }
-    catch (e) { setError(e instanceof Error ? e.message : "The request failed"); }
+    if (!path) return;
+    try {
+      const data = await call<T>(path);
+      if (current.current === path) setState({ path, data, error: "" });
+    } catch (e) {
+      if (current.current === path) setState((s) => ({ path, data: s.path === path ? s.data : undefined, error: message(e) }));
+    }
   }, [path]);
   useEffect(() => {
-    setData(undefined);
     void load();
     if (!everyMs) return;
     const t = setInterval(() => { if (!document.hidden) void load(); }, everyMs);
     return () => clearInterval(t);
   }, [load, everyMs]);
-  return { data, error, reload: load };
+  const fresh = state.path === path;
+  return { data: fresh ? state.data : undefined, error: fresh ? state.error : "", reload: load };
+}
+
+export function useStored<T>(key: string, first: T) {
+  const [value, setValue] = useState<T>(() => {
+    try { return JSON.parse(localStorage.getItem(`pg.${key}`) ?? "null") ?? first; } catch { return first; }
+  });
+  useEffect(() => localStorage.setItem(`pg.${key}`, JSON.stringify(value)), [key, value]);
+  return [value, setValue] as const;
 }

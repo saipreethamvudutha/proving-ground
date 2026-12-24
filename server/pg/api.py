@@ -1,5 +1,7 @@
 """HTTP API. Requests only read data or change the queue. They never run a tool."""
 import socket
+import threading
+from contextlib import asynccontextmanager
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
@@ -18,7 +20,14 @@ from .api_work import router
 from .db import Session
 from .models import Activity, Evidence, Result, Run, Target
 
-app = FastAPI(title="Proving Ground API", version="0.1.0")
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    # Version checks start each tool once. Do it early, so the first page load is not slow.
+    threading.Thread(target=lambda: [c.health() for c in CONNECTORS.values()], daemon=True).start()
+    yield
+
+
+app = FastAPI(title="Proving Ground API", version="0.1.0", lifespan=lifespan)
 # Sign-on arrives in M5. Until then the API is local only, and these two checks
 # stop other websites in the user's browser from driving it.
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"])
@@ -99,7 +108,7 @@ def tools():
 @app.get("/api/overview")
 def overview(s: DbSession = Db):
     """Latest finished run per tool and target. Scores of different tools are never combined."""
-    latest = (select(func.max(Run.id)).where(Run.status.in_(("passed", "failed", "error")))
+    latest = (select(func.max(Run.id)).where(Run.status.in_(("passed", "failed", "error")), ~Run.params.has_key("case"))
               .group_by(Run.tool, Run.target_id, Run.category))
     rows = s.execute(select(Run, Target).join(Target).where(Run.id.in_(latest)).order_by(Run.tool, Target.id)).all()
     live = s.execute(select(Run, Target).join(Target).where(Run.status.in_(("queued", "running"))).order_by(Run.id)).all()

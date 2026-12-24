@@ -16,7 +16,7 @@ def _match(entry: dict, d: dict) -> bool:
         return str(d.get("package", "")).lower() == entry["package"]
     if d.get("package") or d.get("file") != entry["file"]:
         return False
-    return d.get("rule") == entry["rule"] if "rule" in entry else abs((d.get("line") or 0) - entry["line"]) <= 1
+    return d.get("rule") == entry["rule"] if "rule" in entry else d.get("line") == entry["line"]
 
 
 def build(db: Session) -> list[dict]:

@@ -83,6 +83,37 @@ garak marks an attempt as finished even when the target gave no answer. Those
 attempts now make the run an error. A run also stops with an error when the
 target reports a different version from the registered one.
 
+## D12 One scanner per job
+Semgrep reads code, Gitleaks looks for secrets, Trivy covers packages and
+container settings. Trivy's secret scan and Semgrep's secret rules stay off, so
+the same check is not paid for twice. Where two tools still report one problem
+(missing container user), `SAME_AS` in `scanners.py` merges it after both rules
+were read. Semgrep's rules use the Semgrep Rules License, which limits reuse in
+competing services. They are downloaded for local use and never shipped here.
+Have this licence reviewed before offering the platform to others.
+
+## D13 How changes between versions are judged
+Each case is compared with Fisher's exact test, corrected with Holm. The overall
+change uses a permutation test within cases. With 3 tries per case, a single
+case can never reach significance, so the page says "Too few tries to tell"
+instead of "random". The gate also blocks a significant overall drop.
+
+## D14 A retest repeats one check, ten times
+Only the case that found the problem runs again. Such a run can never decide a
+release, set a trend or become a baseline, because it says nothing about the
+other cases. A repaired version may be a different target, for example the fixed
+agent. If the old version is scanned again, the finding reopens.
+
+## D15 Mappings come from the official lists, checked on 2026-12-24
+OWASP Top 10 for LLM Applications 2025, MITRE ATLAS 5.6.0 and the MITRE CWE
+service. CWE entries that MITRE marks as discouraged for mapping are not used.
+Cases without a clear match have no mapping.
+
+## D16 Smart App Control can block new unsigned tools
+Windows blocked a freshly installed Semgrep file once and allowed it on the next
+start. The installer checks that every tool starts and reports a block. We do
+not turn the control off or work around it.
+
 ## Measurements
 Model: first load 130 s in total, later short answers 0.7 to 1.7 s. garak with
 10 prompts: 15 to 23 s. Promptfoo with 6 cases: 7 to 13 s.
