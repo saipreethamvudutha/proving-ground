@@ -6,6 +6,7 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 TS = TIMESTAMP(timezone=True)
 RUN_STATES = ("queued", "running", "passed", "failed", "error", "cancelled")
 ENVIRONMENTS = ("practice", "development", "staging", "production")
+FIX_STATES = ("drafting", "checking", "ready", "approved", "open", "merged", "done", "rejected", "failed")
 TRIGGERS = ("CI/CD", "Scheduled", "Dashboard", "Tool UI")
 
 
@@ -354,10 +355,10 @@ class WorkerSeen(Base):
 class Outbox(Base):
     """Messages for other systems. `unknown` means it may have arrived, so it is never sent again by itself."""
     __tablename__ = "outbox"
-    __table_args__ = (CheckConstraint("channel IN ('slack', 'email', 'jira', 'github')", name="ck_outbox_channel"),
+    __table_args__ = (CheckConstraint("channel IN ('slack', 'email', 'jira', 'github', 'webhook')", name="ck_outbox_channel"),
                       CheckConstraint("state IN ('waiting', 'sending', 'sent', 'failed', 'unknown')", name="ck_outbox_state"))
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
-    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"))
+    project_id: Mapped[int | None] = mapped_column(ForeignKey("projects.id"))
     channel: Mapped[str] = mapped_column(String(10))
     subject: Mapped[str] = mapped_column(String(300))
     body: Mapped[str] = mapped_column(Text)
@@ -369,6 +370,70 @@ class Outbox(Base):
     link: Mapped[str] = mapped_column(Text, server_default="")
     created_by: Mapped[str] = mapped_column(String(100))
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class Decoy(Base):
+    """A planted key that opens nothing. Whoever uses it found it where no key should be."""
+    __tablename__ = "decoys"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"))
+    name: Mapped[str] = mapped_column(String(100))
+    place: Mapped[str] = mapped_column(String(100))
+    hash: Mapped[str] = mapped_column(String(64), unique=True)
+    created_by: Mapped[str] = mapped_column(String(100))
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    retired_at: Mapped[datetime | None]
+
+
+class Alarm(Base):
+    __tablename__ = "alarms"
+    __table_args__ = (CheckConstraint("kind IN ('decoy', 'sandbox', 'sign-in')", name="ck_alarms_kind"),)
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    project_id: Mapped[int | None] = mapped_column(ForeignKey("projects.id"))
+    run_id: Mapped[int | None] = mapped_column(ForeignKey("runs.id"))
+    decoy_id: Mapped[int | None] = mapped_column(ForeignKey("decoys.id"), index=True)
+    kind: Mapped[str] = mapped_column(String(10))
+    title: Mapped[str] = mapped_column(String(300))
+    detail: Mapped[dict] = mapped_column(server_default="{}")
+    at: Mapped[datetime] = mapped_column(server_default=func.now())
+    told_at: Mapped[datetime | None]
+    sent_to: Mapped[int] = mapped_column(server_default="0")  # to how many connections. 0 means that none is set up
+    seen_at: Mapped[datetime | None]
+    seen_by: Mapped[str] = mapped_column(String(100), server_default="")
+    seen_note: Mapped[str] = mapped_column(Text, server_default="")
+
+
+class Fix(Base):
+    """A suggested change for one finding, see fixes.py. `first` and `last` are lines of the file, `sha256` is of the file it was written for."""
+    __tablename__ = "fixes"
+    __table_args__ = (CheckConstraint(_in("state", FIX_STATES), name="ck_fixes_state"), CheckConstraint("source IN ('rule', 'model', 'person')", name="ck_fixes_source"),
+                      CheckConstraint("state NOT IN ('approved', 'open', 'merged', 'done') OR decided_by <> ''", name="ck_fixes_approved"))
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"))
+    finding_id: Mapped[int] = mapped_column(ForeignKey("findings.id"), index=True)
+    state: Mapped[str] = mapped_column(String(10))
+    source: Mapped[str] = mapped_column(String(10))
+    file: Mapped[str] = mapped_column(String(400), server_default="")
+    first: Mapped[int] = mapped_column(server_default="0")
+    last: Mapped[int] = mapped_column(server_default="0")
+    old: Mapped[str] = mapped_column(Text, server_default="")
+    new: Mapped[str] = mapped_column(Text, server_default="")
+    why: Mapped[str] = mapped_column(Text, server_default="")
+    sha256: Mapped[str] = mapped_column(String(64), server_default="")
+    note: Mapped[str] = mapped_column(Text, server_default="")
+    draft_run_id: Mapped[int | None] = mapped_column(ForeignKey("runs.id"))
+    check_run_id: Mapped[int | None] = mapped_column(ForeignKey("runs.id"))
+    retest_run_id: Mapped[int | None] = mapped_column(ForeignKey("runs.id"))
+    number: Mapped[int] = mapped_column(server_default="0")  # of the pull request
+    link: Mapped[str] = mapped_column(String(500), server_default="")
+    commit: Mapped[str] = mapped_column(String(40), server_default="")
+    tries: Mapped[int] = mapped_column(server_default="0")
+    created_by: Mapped[str] = mapped_column(String(100))
+    created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    decided_by: Mapped[str] = mapped_column(String(100), server_default="")
+    decided_at: Mapped[datetime | None]
+    next_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
 
 class ModelCall(Base):

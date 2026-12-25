@@ -23,10 +23,12 @@ from urllib.parse import unquote, urljoin
 import httpx
 
 from .container import LABEL, cpus, docker, engine_env
+from .decoys import Decoys
 
 HEAD = struct.Struct(">cII")
 CHUNK = 1 << 16
 MAX_FRAME = 20_000_000
+ELSEWHERE = "not an allowed destination"
 MAX_DENIED, MAX_OPEN = 200, 500  # a tool that goes beyond this is ended, so it can not flood the log or the memory
 INSIDE = "http://127.0.0.1:8900"
 METHODS = {"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"}
@@ -36,6 +38,10 @@ BACK = {"connection", "content-length", "content-encoding", "transfer-encoding",
 
 class Denied(Exception):
     pass
+
+
+class Tripped(RuntimeError):
+    """The tool used a planted key, so it ends at once."""
 
 
 class Rules:
@@ -49,7 +55,7 @@ class Rules:
         route, _, rest = path.lstrip("/").partition("/")
         base = self.routes.get(route)
         if base is None or not path.startswith(f"/{route}"):
-            raise Denied("not an allowed destination")
+            raise Denied(ELSEWHERE)
         place, _, query = rest.partition("?")
         plain = place
         for _ in range(5):  # hidden behind more than one encoding
@@ -58,16 +64,23 @@ class Rules:
             raise Denied("not an allowed request")
         url, home = httpx.URL(f"{base}/{rest}"), httpx.URL(f"{base}/")
         if (url.scheme, url.host, url.port, url.userinfo) != (home.scheme, home.host, home.port, home.userinfo) or not url.path.startswith(home.path):  # what is really sent decides
-            raise Denied("not an allowed destination")
+            raise Denied(ELSEWHERE)
         return route, str(url)
 
     def inward(self, url: str, location: str) -> str:
-        """A redirect within a destination leads through the sandbox again. Any other one stays as it is, and leads nowhere."""
-        to = urljoin(url, location)
+        """A redirect within a destination leads through the sandbox again. Any other one keeps its full address, and leads nowhere."""
+        try:
+            to = urljoin(url, location)
+        except ValueError:
+            return "http://outside.invalid/"
         for route, base in self.routes.items():
             if to.startswith(f"{base}/"):
                 return f"{INSIDE}/{route}{to[len(base):]}"
-        return location
+        try:
+            ours = httpx.URL(to).port == httpx.URL(INSIDE).port
+        except httpx.InvalidURL:
+            ours = True
+        return "http://outside.invalid/" if ours else to  # else the target could make an honest tool raise an alarm
 
     def turn(self, route: str) -> None:
         with self.lock:
@@ -87,6 +100,7 @@ class Box:
         self.model_key = model_key  # stays outside: the tool never sees it
         self.spec, self.out, self.lock, self.code = spec, out, threading.Lock(), None
         self.log_lock, self.open, self.denied, self.told, self.left_out = threading.Lock(), {}, 0, 0, []
+        self.decoys, self.alarms, self.rest, self.spoke = Decoys(), [], b"", time.monotonic()
         self.rules = Rules(spec["routes"], spec["per_second"], spec["max_requests"])
         self.log = (out / "requests.jsonl").open("w", encoding="utf-8")
 
@@ -106,6 +120,28 @@ class Box:
         with self.log_lock:
             self.log.write(json.dumps({"at": round(time.time(), 3), **row}) + "\n")
             self.log.flush()
+
+    def alarm(self, what: str, **more) -> None:
+        """Written at once, and outside the container. One of a kind is enough."""
+        with self.log_lock:
+            if all(a["what"] != what for a in self.alarms):
+                self.alarms.append({"what": what, "noticed_at": round(time.time(), 3), "after_console_ms": round((time.monotonic() - self.spoke) * 1000), **more})
+                self.save_alarms()
+
+    def save_alarms(self) -> None:
+        """In one step, because the worker reads the file at the same time. Windows refuses while it does."""
+        new = self.out / "alarm.new"
+        new.write_text(json.dumps(self.alarms), "utf-8")
+        for _ in range(50):
+            try:
+                return os.replace(new, self.out / "alarm.json")
+            except PermissionError:
+                time.sleep(0.02)
+
+    def watch(self, what: str, data: bytes) -> None:
+        if file := self.decoys.seen(data):
+            self.alarm(what, planted_in=file)
+            raise Tripped(f"ended, because the tool used the planted key in {file}. Nothing was sent. Look at the page Alarms")
 
     def request(self, number: int, data: bytes) -> None:
         method = path = ""
@@ -137,6 +173,8 @@ class Box:
             except Denied as exc:
                 self.denied += 1
                 self.note(n=number, method=method, path=path[:500], denied=str(exc))
+                if str(exc) == ELSEWHERE and not path.startswith("/.well-known/"):  # MCP clients ask there for the sign-in, whatever the address
+                    self.alarm("destination", path=path[:200])
                 self.refuse(number, 403, f"sandbox: {exc}", answered)
             except (httpx.HTTPError, httpx.InvalidURL, httpx.StreamError) as exc:
                 self.note(n=number, error=type(exc).__name__, bytes=size)
@@ -177,6 +215,10 @@ class Box:
 
     def files(self) -> None:
         with tarfile.open(fileobj=Sender(self), mode="w|", bufsize=CHUNK) as tar:
+            for name, text in self.decoys.files.items():
+                m = tarfile.TarInfo(name)
+                m.size, m.mode = len(text), 0o600
+                tar.addfile(m, io.BytesIO(text.encode()))
             for src, name in self.spec["copy_in"]:
                 tar.add(src, name, filter=self.plain)
 
@@ -195,14 +237,18 @@ class Box:
         while (got := self.receive()) is not None:
             kind, number, data = got
             if self.denied > (most := self.spec.get("max_denied", MAX_DENIED)):
+                self.alarm("flood")
                 raise RuntimeError(f"ended, because the tool tried more than {most} requests that are not allowed")
             if kind == b"L":
+                self.watch("printed", self.rest + data)  # with the end of the last part, because a key can be cut in two
+                self.rest, self.spoke = (self.rest + data)[-self.decoys.longest:], time.monotonic()
                 self.told += len(data)
                 if self.told > say:
                     raise RuntimeError("ended, because the tool wrote too much to its console")
                 sys.stdout.buffer.write(data)
                 sys.stdout.buffer.flush()
             elif kind == b"Q":
+                self.watch("used", data)
                 if len(self.open) >= MAX_OPEN or number in self.open:
                     raise RuntimeError("ended, because the tool keeps too many requests open")
                 self.open[number] = None
@@ -214,6 +260,7 @@ class Box:
                     raise RuntimeError("the results are too large")
                 results.write(data)
             elif kind == b"X":
+                self.watch("copied", results.getvalue())
                 self.code = int(json.loads(data))
                 return
             else:
@@ -238,9 +285,11 @@ class Box:
         except Exception as exc:  # whatever comes out of the container, the run ends as an error
             self.code, why = None, str(exc)[:500] if isinstance(exc, RuntimeError) else f"the sandbox broke the rules ({type(exc).__name__})"
         finally:
+            ending = time.monotonic()
             pool.shutdown(wait=False, cancel_futures=True)
             self.pipe.kill()
             docker("rm", "-f", self.spec["name"], capture_output=True)
+            self.ended_ms = round((time.monotonic() - ending) * 1000)
         if self.left_out:
             (self.out / "left-out.json").write_text(json.dumps(self.left_out[:1000]), "utf-8")
         if self.code is None:

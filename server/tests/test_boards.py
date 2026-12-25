@@ -72,7 +72,7 @@ def test_board_addresses():
 
 
 def test_every_tool_has_a_board():
-    assert {n for n in CONNECTORS if n != "fake"} <= set(boards.BUILD)
+    assert {n for n in CONNECTORS if n != "fake" and not CONNECTORS[n].internal} <= set(boards.BUILD)
 
 
 def test_rejected_runs_and_single_retests_are_not_the_newest_result(target, monkeypatch):

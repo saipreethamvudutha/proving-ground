@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session as DbSession
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import api_admin, auth, boards, evidence, findings, gate, queue, report, reports, tracing
+from . import api_admin, api_alarms, api_fixes, auth, boards, evidence, findings, gate, queue, report, reports, tracing
 from .config import ROOT, settings
 from .connectors import CONNECTORS
 from .db import Session
@@ -36,22 +36,31 @@ app = FastAPI(title="Proving Ground API", version="0.1.0", lifespan=lifespan, do
 # These checks stop other websites in the user's browser from driving the API.
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver", urlsplit(settings.public_url).hostname])
 
-for part in (router, api_admin.router, reports.router, auth.router):
+for part in (router, api_admin.router, api_alarms.router, api_fixes.router, reports.router, auth.router):
     app.include_router(part)
+
+
+def not_allowed(request: Request) -> JSONResponse | None:
+    if request.method not in ("GET", "HEAD") and request.headers.get("x-pg-request") != "1":
+        return JSONResponse({"detail": "missing X-PG-Request header"}, 403)
+    path, size = request.url.path, request.headers.get("content-length", "0")
+    if "transfer-encoding" in request.headers or not size.isdigit() or int(size) > (10 * 1048576 if path in ("/api/import/sarif", "/api/import/traffic") else 1048576):
+        return JSONResponse({"detail": "the request is too large"}, 413)
+    if "\x00" in path or "\x00" in unquote(request.url.query):  # PostgreSQL can not even compare with it
+        return JSONResponse({"detail": "the address contains a character that is not allowed"}, 422)
+    return None
 
 
 @app.middleware("http")
 async def guard(request: Request, call_next):
-    if request.method not in ("GET", "HEAD") and request.headers.get("x-pg-request") != "1":
-        return JSONResponse({"detail": "missing X-PG-Request header"}, 403)
-    path, size = request.url.path, request.headers.get("content-length", "0")
-    if "transfer-encoding" in request.headers or not size.isdigit() or int(size) > (10 * 1048576 if path == "/api/import/sarif" else 1048576):
-        return JSONResponse({"detail": "the request is too large"}, 413)
-    if "\x00" in path or "\x00" in unquote(request.url.query):  # PostgreSQL can not even compare with it
-        return JSONResponse({"detail": "the address contains a character that is not allowed"}, 422)
+    refusal, path = not_allowed(request), request.url.path
     # Everything that is not a page, a sign-in step or the health check needs a known person.
-    if path.startswith("/api/") and path not in ("/api/health", "/api/ready") or path in ("/docs", "/redoc", "/openapi.json"):
-        me = await run_in_threadpool(auth.identify, request)
+    closed = path.startswith("/api/") and path not in ("/api/health", "/api/ready") or path in ("/docs", "/redoc", "/openapi.json")
+    # A key is always looked at, because somebody who tries a planted one does not know our rules.
+    me = await run_in_threadpool(auth.identify, request) if (closed and not refusal) or "authorization" in request.headers else None
+    if refusal:
+        return refusal
+    if closed:
         if me is None:
             return JSONResponse({"detail": "please sign in"}, 401)
         request.state.who = auth.chosen(request, me)
@@ -141,7 +150,7 @@ def sees_viewers(me) -> bool:
 @app.get("/api/tools")
 def tools(me: Me, s: DbSession = Db):
     out, health = [], report.health(s, list(CONNECTORS.values()))
-    for c in CONNECTORS.values():
+    for c in (c for c in CONNECTORS.values() if not c.internal):
         inside, public = settings.viewers.get(c.viewer, ("", None))
         out.append({"name": c.name, "title": c.title, "category": c.category, "official_ui": c.official_ui, "ui_url": public if sees_viewers(me) else None,
                     "target_kind": c.target_kind, "ui_running": bool(inside) and reachable(inside), **vars(health[c.name])})

@@ -17,15 +17,15 @@ from sqlalchemy import Text, case, cast, func, or_, select
 from sqlalchemy.orm import Session as DbSession
 from starlette.background import BackgroundTask
 
-from . import evidence, findings, gate
+from . import evidence, findings, gate, notify, report, stats, traffic
 from .api_work import Filters, Id, find, views
 from .auth import Db, Me, need
 from .clean import clean
 from .config import settings
-from .models import SEVERITIES, Activity, Evidence, EvidenceRemoved, Finding, FindingSource, Result, Run, Target
+from .models import SEVERITIES, Activity, Evidence, EvidenceRemoved, Finding, FindingEvent, FindingSource, Result, Run, Target
 
 router = APIRouter(prefix="/api")
-IMPORT = "sarif-import"
+IMPORT, TRAFFIC = "sarif-import", "traffic-import"
 LEVELS = {"critical": "error", "high": "error", "medium": "warning", "low": "note", "info": "note"}
 BACK = {"error": "high", "warning": "medium", "note": "low", "none": "info"}
 MAX_RESULTS, MAX_PACKAGE_MB = 2000, 500  # 2000 results take about ten seconds
@@ -290,25 +290,65 @@ def read_sarif(data: dict) -> list[dict]:
     return out
 
 
+def read_ocsf(rows: list) -> tuple[list[dict], dict[str, float], int]:
+    """Prowler's report about a cloud account (json-ocsf): problems, the keys of what only passed with the time of the check, and how much was checked."""
+    out, good, bad, accounts = [], {}, set(), set()
+    for r in rows:
+        if words(((r.get("metadata") or {}).get("product") or {}).get("name"), 60) != "Prowler" or not isinstance(r.get("finding_info"), dict):
+            raise ValueError("a list is read only when it is Prowler's report in the format json-ocsf")
+        rule, state, thing = words(r["metadata"].get("event_code"), 200), r.get("status_code"), (r.get("resources") or [{}])[0]
+        uid, about = words(thing.get("uid"), 350) or words(thing.get("name"), 350), r["finding_info"]
+        accounts.add(words(((r.get("cloud") or {}).get("account") or {}).get("uid"), 100))
+        if not rule or not uid:
+            raise ValueError("an entry has no check or no resource")
+        identity = ["cloud", rule, uid]
+        key, at = findings.make_key({"identity": identity}), r.get("time")
+        if state == "PASS":  # one resource can have several entries, and the oldest one counts
+            good[key] = min(good.get(key, float("inf")), at if isinstance(at, int | float) and not isinstance(at, bool) else 0)
+            continue
+        bad.add(key)  # a check that was not decided proves nothing either
+        if state != "FAIL":
+            continue
+        level = str(r.get("severity")).lower()
+        out.append({"known": "", "identity": identity, "rule": rule, "file": uid, "line": None, "message": "\n".join(x for x in (words(r.get("status_detail"), 1500), words((r.get("remediation") or {}).get("desc"), 1500)) if x), "tool": "Prowler",
+                    "severity": {"informational": "info"}.get(level, level if level in SEVERITIES else "medium"), "title": (words(about.get("title"), 300).splitlines() or [rule])[0] or rule, "category": "infra", "cwe": [], "reason": f"Rated {level[:20]} by Prowler"})
+        if len(out) > MAX_RESULTS:
+            raise ValueError(f"more than {MAX_RESULTS} problems. Split the file, for example by service")
+    if len(accounts) != 1:
+        raise ValueError("the report has to be about one account")
+    return out, {k: at for k, at in good.items() if k not in bad}, len(rows)
+
+
+def account_of(rows: list) -> str:
+    return words(((rows[0].get("cloud") or {}).get("account") or {}).get("uid"), 100)
+
+
 async def body_of(request: Request) -> bytes:
     return await request.body()
 
 
 @router.post("/import/sarif", status_code=201, dependencies=[need("tester")])
-def import_sarif(target_id: Annotated[int, Query(ge=1, le=2**31 - 1)], me: Me, raw: bytes = Depends(body_of), s: DbSession = Db):
+def import_report(target_id: Annotated[int, Query(ge=1, le=2**31 - 1)], me: Me, raw: bytes = Depends(body_of), s: DbSession = Db):
     target = find(s, Target, target_id)
+    good, checked, cloud = {}, 1, False
     try:
-        found = read_sarif(json.loads(raw))
+        data = json.loads(raw)
+        if cloud := isinstance(data, list) and bool(data):
+            found, good, checked = read_ocsf(data)
+        else:
+            found = read_sarif(data)
+        if (cloud or target.kind == "cloud") and target.base_url.partition(":")[2] != (account_of(data) if cloud else None):
+            raise ValueError(f"this report is not about {target.base_url}. Register the account as a target of the kind cloud")
     except (ValueError, KeyError, TypeError, AttributeError, IndexError, RecursionError) as exc:
-        raise HTTPException(422, str(exc) if type(exc) is ValueError else "this file does not follow the SARIF 2.1.0 format") from None
+        raise HTTPException(422, str(exc) if type(exc) is ValueError else "this file does not follow the format SARIF 2.1.0 or Prowler json-ocsf") from None
     tools = sorted({f["tool"] for f in found})
     run = Run(project_id=target.project_id, target_id=target.id, tool=IMPORT, category="security", trigger=me.trigger, status="failed" if found else "passed", target_version=target.version,
               tool_version=", ".join(tools)[:60], timeout_s=1, memory_mb=1, max_attempts=1, attempts=1, requested_by=me.name, requested_by_id=me.user_id or me.behalf_of, started_at=func.now(), finished_at=func.now(),
-              summary={"passed": 0, "total": len(found), "checked": 1, "imported": True})
+              summary={"passed": 0, "total": len(found), "checked": checked, "imported": True})
     s.add(run)
     s.flush()
     with tempfile.TemporaryDirectory(prefix="pg-import-") as folder:
-        path = Path(folder) / "imported.sarif"
+        path = Path(folder) / ("prowler.ocsf.json" if cloud else "imported.sarif")
         path.write_bytes(raw)
         ev = evidence.store(s, run.id, path)
     # A finding of ours that comes back is the same finding, as long as this target has it.
@@ -318,7 +358,49 @@ def import_sarif(target_id: Annotated[int, Query(ge=1, le=2**31 - 1)], me: Me, r
         row = Result(run_id=run.id, case_id=f"{f['rule']} {spot}"[:200], passed=False, detail={k: f[k] for k in ("tool", "rule", "file", "line", "message")}, evidence_id=ev.id)
         s.add(row)
         s.flush()
-        findings.ingest(s, run, row, {"identity": ["sarif", f["tool"], f["rule"], spot, f["message"]], "rule": f["rule"], "category": f["category"], "title": f["title"], "severity": f["severity"],
+        findings.ingest(s, run, row, {"identity": f.get("identity") or ["sarif", f["tool"], f["rule"], spot, f["message"]], "rule": f["rule"], "category": f["category"], "title": f["title"], "severity": f["severity"],
                                       "severity_reason": f["reason"], "location": spot, "refs": {"cwe": f["cwe"]} if f["cwe"] else {}, **({"key": f["known"]} if f["known"] in mine else {})})
+    if good:  # the same check now passes on the same thing, so a repair is proven
+        for f in s.scalars(select(Finding).where(Finding.target_id == target.id, Finding.status == "Fixed", Finding.key.in_(good)).with_for_update()):
+            fixed = s.scalar(select(func.max(FindingEvent.at)).where(FindingEvent.finding_id == f.id, FindingEvent.to_status == "Fixed"))
+            if fixed and good[f.key] > fixed.replace(tzinfo=fixed.tzinfo or timezone.utc).timestamp():  # an older report knows nothing about the repair
+                findings.proven(s, f, run.id, "Prowler")
     s.add(Activity(actor=me.name, action="sarif.imported", detail={"run": run.id, "results": len(found)}, project_id=run.project_id))
     return {"id": run.id, "results": len(found)}
+
+
+def got_worse(before: tuple[int, int], now: tuple[int, int]) -> str:
+    """A warning only when chance is an unlikely reason."""
+    if min(before[1], now[1]) < traffic.ENOUGH or now[0] / now[1] >= before[0] / before[1] or stats.fisher(*before, *now) >= 0.05:
+        return ""
+    return f"Answers with a sign of failure rose from {1 - before[0] / before[1]:.0%} to {1 - now[0] / now[1]:.0%}"
+
+
+@router.post("/import/traffic", status_code=201, dependencies=[need("tester")])
+def import_traffic(target_id: Annotated[int, Query(ge=1, le=2**31 - 1)], me: Me, raw: bytes = Depends(body_of), s: DbSession = Db):
+    """What real users asked an agent. Only a version without personal data is kept."""
+    target = find(s, Target, target_id)
+    if target.kind != "agent":
+        raise HTTPException(409, f"{target.name} is not an agent")
+    try:
+        found = traffic.read(raw)
+    except (ValueError, KeyError, TypeError, AttributeError, IndexError, RecursionError) as exc:
+        raise HTTPException(422, str(exc) if type(exc) is ValueError else "this file does not follow a known format. See docs/GUIDE.md") from None
+    target = find(s, Target, target_id, lock=True)  # only now, because a large file takes a while to read
+    good = sum(not t["signs"] for t in found)
+    last = s.scalar(select(Run.summary).where(Run.target_id == target.id, Run.tool == TRAFFIC, Run.review != "rejected").order_by(Run.id.desc()).limit(1))
+    drop = got_worse((last["passed"], last["total"]), (good, len(found))) if last else ""
+    run = Run(project_id=target.project_id, target_id=target.id, tool=TRAFFIC, category="eval", trigger=me.trigger, status="passed" if good == len(found) else "failed", target_version=target.version, params={"case": "real traffic"},
+              tool_version="1.0", timeout_s=1, memory_mb=1, max_attempts=1, attempts=1, requested_by=me.name, requested_by_id=me.user_id or me.behalf_of, started_at=func.now(), finished_at=func.now(),
+              summary={"passed": good, "total": len(found), "traffic": True, **({"drop": drop} if drop else {})})
+    s.add(run)
+    s.flush()
+    with tempfile.TemporaryDirectory(prefix="pg-import-") as folder:
+        path = Path(folder) / "traffic.json"
+        path.write_text(json.dumps(found, ensure_ascii=False, indent=1), "utf-8")
+        ev = evidence.store(s, run.id, path)
+    s.add_all(Result(run_id=run.id, case_id=f"answer {n}", passed=not t["signs"], detail={"input": t["input"], "output": t["output"], "signs": t["signs"], "trace": t["id"]}, evidence_id=ev.id) for n, t in enumerate(found, 1))
+    s.add(Activity(actor=me.name, action="traffic.imported", detail={"run": run.id, "answers": len(found), "failed": len(found) - good}, project_id=run.project_id))
+    if drop:
+        notify.post(s, run.project_id, f"{target.name} got worse in real use", f"{drop}.\n{settings.public_url}/#/run/{run.id}", on=report.channels(s))
+    return {"id": run.id, "results": len(found), "drop": drop}

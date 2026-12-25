@@ -156,7 +156,7 @@ def test_an_auditor_cannot_change_anything(issuer):
     assert client.get("/api/users").status_code == 403
 
 
-ROLE_OF = {"/api/runs": "tester", "/api/import/sarif": "tester", "/api/baselines": "reviewer", "/api/stop": "reviewer", "/api/schedules": "reviewer", "/api/release": "admin", "/api/projects": "admin",
+ROLE_OF = {"/api/runs": "tester", "/api/import/sarif": "tester", "/api/import/traffic": "tester", "/api/baselines": "reviewer", "/api/stop": "reviewer", "/api/schedules": "reviewer", "/api/release": "admin", "/api/projects": "admin",
            "/api/targets": "admin", "/api/tokens": "admin", "/api/integrations/test": "admin", "/api/runs/1/review": "reviewer", "/api/results/1/label": "reviewer", "/api/users/1": "admin", "/api/own-suites": "reviewer", "/api/own-suites/1/approve": "reviewer", "/api/regressions/1/retire": "reviewer", "/api/findings/1/rate": "reviewer", "/api/projects/1": "admin"}
 
 
@@ -883,7 +883,7 @@ def test_the_api_of_a_server_asks_the_workers(two, issuer, monkeypatch):
         schedules.seen(db, "w", 5)  # a later sign of life keeps the report
     assert start().status_code == 202
     assert next(t for t in c.get("/api/tools").json() if t["name"] == "fake")["version"] == "9"
-    assert c.get("/api/system").json()["channels"] == {"slack": False, "email": False, "jira": True, "github": False}
+    assert c.get("/api/system").json()["channels"] == {"slack": False, "email": False, "jira": True, "github": False, "webhook": False}
     assert c.post(f"/api/findings/{two[0].finding}/ticket", json={"channel": "jira"}, headers=H).status_code == 202
     with Session.begin() as db:
         assert report.channels(db)["jira"] and not notify.channels()["jira"]

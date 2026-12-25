@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { may, message, post, useApi, useOlder, type BaselineRow, type Comparison, type Regression, type Run, type Suite } from "../api";
+import { may, message, post, useApi, useOlder, type BaselineRow, type Comparison, type Regression, type Run, type Suite, type Target } from "../api";
+import { Import } from "./findings";
 import { OwnTests } from "./own";
 import { Head, Icon, Modal, Older, Panel, pct, RunTable, State, Table, Tag, when } from "../ui";
 
@@ -23,11 +24,13 @@ function Compare({ runs, query, go }: { runs: Run[]; query: URLSearchParams; go:
 export function Evals({ query }: { query: URLSearchParams }) {
   const runs = useApi<Run[]>("/api/runs?suites=true&limit=200", 5000), suites = useApi<Suite[]>("/api/suites"), base = useApi<BaselineRow[]>("/api/baselines", 8000), reg = useApi<Regression[]>("/api/regressions", 8000);
   const all = useOlder("/api/runs?suites=true&limit=200", runs.data, 200), [gone, setGone] = useState<{ r: Regression; reason: string; bad: string } | null>(null);
+  const targets = useApi<Target[]>("/api/targets"), [load, setLoad] = useState(false);
   const retire = async () => { if (!gone) return; try { await post(`/api/regressions/${gone.r.id}/retire`, { reason: gone.reason }); setGone(null); await Promise.all([reg.reload(), suites.reload()]); } catch (e) { setGone({ ...gone, bad: message(e) }); } };
   const tab = (query.get("tab") ?? "runs") as keyof typeof TABS;
   const go = (k: string, v: string) => { const q = new URLSearchParams(query); if (v) q.set(k, v); else q.delete(k); location.replace(`#/evals?${q}`); };
   return <>
-    <Head title="Evals" sub="Repeated tests of quality and tool use. Answers are checked by code, not by another AI."><a className="btn primary" href="#/tool/promptfoo">Start a run</a></Head>
+    <Head title="Evals" sub="Repeated tests of quality and tool use. Answers are checked by code, not by another AI.">{may("tester") && <button className="btn" onClick={() => setLoad(true)}>Import real traffic</button>}<a className="btn primary" href="#/tool/promptfoo">Start a run</a></Head>
+    {load && <Import title="Import real traffic" path="/api/import/traffic" accept=".json,.jsonl,.ndjson" targets={targets.data?.filter((t) => t.kind === "agent") ?? []} close={() => setLoad(false)} about="Reads traces in OpenTelemetry JSON, spans from Phoenix, or JSON lines with input and output. Email addresses, phone, card and account numbers and keys are taken out before anything is stored. Names stay. The file itself is not kept." />}
     <div className="tabs" role="group" aria-label="Eval sections">{Object.entries(TABS).map(([k, v]) => <button key={k} aria-pressed={tab === k} onClick={() => go("tab", k)}>{v}</button>)}</div>
     {tab === "runs" && <Panel title="Suite runs" flush><State error={runs.error} loading={!runs.data} empty={runs.data?.length === 0 && "No suites have run yet."}><RunTable runs={all.rows ?? []} label="Suite runs" /><Older list={all} /></State></Panel>}
     {tab === "compare" && <Panel title="Compare versions"><State error={runs.error} loading={!runs.data}><Compare runs={all.rows ?? []} query={query} go={go} /><Older list={all} /></State></Panel>}

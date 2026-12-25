@@ -25,6 +25,8 @@ are not part of this repository. Licences were read from the packages or reposit
 | Syft | 1.58.0 | Apache-2.0 | separate process |
 | ModelScan | 0.8.8 | Apache-2.0 | separate process |
 | ZAP | 2.17.1 | Apache-2.0 | container |
+| Kubescape | 4.0.23 | Apache-2.0 | separate process |
+| Kubescape regolibrary | 2.0.39 | Apache-2.0 | data, the rules of Kubescape |
 | Schemathesis | 4.36.5 | MIT | separate process |
 | Nuclei and its templates | 3.11.1 | MIT | container and downloaded data |
 

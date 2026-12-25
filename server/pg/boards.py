@@ -165,8 +165,8 @@ def inventory(db, runs):
     return {"tables": tables, "bars": bars}
 
 
-BUILD = {"promptfoo": suites, "inspect": suites, "garak": garak, "pyrit": pyrit, "deepeval": judge, "mcp-inspector": servers, "mcpscan": servers, "zap": website, "nuclei": website, "schemathesis": website,
-         "semgrep": code, "gitleaks": code, "gitleaks-history": code, "modelscan": code, "trivy": packages, "trivy-image": packages, "osv": packages, "syft": inventory}
+BUILD = {"promptfoo": suites, "inspect": suites, "garak": garak, "pyrit": pyrit, "deepeval": judge, "mcp-inspector": servers, "mcpscan": servers, "mcp-access": servers, "agent-users": website, "drill": servers, "zap": website, "nuclei": website, "schemathesis": website, "access": website,
+         "semgrep": code, "gitleaks": code, "gitleaks-history": code, "modelscan": code, "kubescape": code, "trivy": packages, "trivy-image": packages, "osv": packages, "syft": inventory}
 
 
 def reports(db: Session, tool: str | None = None) -> list[dict]:

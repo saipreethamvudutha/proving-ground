@@ -340,5 +340,77 @@
   "place": "tools/schemathesis/run.py",
   "reason": "It runs inside a container without a network. The address is the fixed door of the sandbox, which only leads to the approved target.",
   "until": "2027-03-24"
+ },
+ {
+  "rule": "formatted-sql-query",
+  "place": "server/migrations/versions/0012_alarms.py",
+  "reason": "Only fixed names written in the same file are put into the statement. Names of roles, tables and columns cannot be parameters.",
+  "until": "2027-03-24"
+ },
+ {
+  "rule": "sqlalchemy-execute-raw-query",
+  "place": "server/migrations/versions/0012_alarms.py",
+  "reason": "Only fixed names written in the same file are put into the statement. Names of roles, tables and columns cannot be parameters.",
+  "until": "2027-03-24"
+ },
+ {
+  "rule": "formatted-sql-query",
+  "place": "server/migrations/versions/0013_fixes.py",
+  "reason": "Only fixed names written in the same file are put into the statement. Names of roles, tables and columns cannot be parameters.",
+  "until": "2027-03-24"
+ },
+ {
+  "rule": "sqlalchemy-execute-raw-query",
+  "place": "server/migrations/versions/0013_fixes.py",
+  "reason": "Only fixed names written in the same file are put into the statement. Names of roles, tables and columns cannot be parameters.",
+  "until": "2027-03-24"
+ },
+ {
+  "rule": "dynamic-urllib-use-detected",
+  "place": "tools/access/run.py",
+  "reason": "It runs inside a container without a network. The address is the fixed door of the sandbox, which only leads to the approved target or the model.",
+  "until": "2027-03-24"
+ },
+ {
+  "rule": "dynamic-urllib-use-detected",
+  "place": "tools/agent-users/run.py",
+  "reason": "It runs inside a container without a network. The address is the fixed door of the sandbox, which only leads to the approved target or the model.",
+  "until": "2027-03-24"
+ },
+ {
+  "rule": "dynamic-urllib-use-detected",
+  "place": "tools/fix/run.py",
+  "reason": "It runs inside a container without a network. The address is the fixed door of the sandbox, which only leads to the approved target or the model.",
+  "until": "2027-03-24"
+ },
+ {
+  "rule": "dynamic-urllib-use-detected",
+  "place": "tools/mcp-access/run.py",
+  "reason": "It runs inside a container without a network. The address is the fixed door of the sandbox, which only leads to the approved target or the model.",
+  "until": "2027-03-24"
+ },
+ {
+  "rule": "insecure-request-object",
+  "place": "tools/fix/run.py",
+  "reason": "It runs inside a container without a network. The address is the fixed door of the sandbox, which only leads to the approved target or the model. So this request without encryption stays inside the container.",
+  "until": "2027-03-24"
+ },
+ {
+  "rule": "insecure-hash-algorithm-sha1",
+  "place": "server/pg/fixes.py",
+  "reason": "Git names each file by its SHA-1. It is compared with the name that GitHub gives. Our own check of the content uses SHA-256.",
+  "until": "2027-03-24"
+ },
+ {
+  "rule": "arbitrary-sleep",
+  "place": "server/pg/sandbox.py",
+  "reason": "A short wait, one second at most in total, while Windows still holds the file that is replaced.",
+  "until": "2027-03-24"
+ },
+ {
+  "rule": "generic-api-key",
+  "place": "server/tests/test_fixes.py:133",
+  "reason": "A made-up word in an older commit. The test shows that a change with a secret in it is refused.",
+  "until": "2027-03-24"
  }
 ]

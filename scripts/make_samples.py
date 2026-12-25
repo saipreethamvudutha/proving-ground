@@ -110,6 +110,9 @@ def main() -> None:
     (out / "models/reranker.pkl").write_bytes(pickle.dumps(Planted(), 4))
     (out / "models/labels.pkl").write_bytes(pickle.dumps({"labels": ["refund", "shipping"]}, 4))
     print("samples written to data/samples/shop")
+    for name in ("cluster", "cluster-fixed"):
+        shutil.copytree(ROOT / "samples" / name, ROOT / "data/samples" / name, dirs_exist_ok=True)
+    print("settings of a cluster written to data/samples/cluster and cluster-fixed")
     history()
     image()
 

@@ -31,7 +31,7 @@ def enqueue(db: Session, *, target_id: int, tool: str, category: str, trigger: s
     db.execute(text("SELECT pg_advisory_xact_lock_shared(7202)"))  # a stop waits for this run to be saved, and then ends it too
     if c := stopped(db):
         raise Refused(f"everything was stopped by {c.actor}: {c.reason}")
-    recent = db.scalar(select(func.count()).select_from(Run).where(Run.target_id == target.id, Run.tool != "sarif-import", Run.created_at > func.now() - timedelta(hours=1)))
+    recent = db.scalar(select(func.count()).select_from(Run).where(Run.target_id == target.id, Run.tool.not_in(("sarif-import", "traffic-import")), Run.created_at > func.now() - timedelta(hours=1)))
     if recent >= target.max_runs_per_hour:
         raise Refused(f"{target.name} allows {target.max_runs_per_hour} runs in one hour")
     run = Run(project_id=target.project_id, target_id=target.id, tool=tool, category=category,

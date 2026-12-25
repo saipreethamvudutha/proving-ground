@@ -92,6 +92,7 @@ install_osv() {
     mv "$TOOLS/osv/db/all.tmp" "$TOOLS/osv/db/osv-scalibr/$e/all.zip"
   done
 }
+install_kubescape() { sandbox kubescape 4.0.23; }
 install_syft() { sandbox syft 1.58.0; }
 install_deepeval() { sandbox deepeval "$(pin deepeval)" python-tool; }
 install_schemathesis() { sandbox schemathesis "$(pin schemathesis)" python-tool; }
@@ -123,7 +124,7 @@ install_feeds() { # Change daily, so they cannot be pinned. Each finding stores 
 }
 install_promptfoo() { (cd tools/promptfoo && npm ci --no-audit --no-fund --silent) || { echo "The copy for the viewer was not installed. Stop the platform and try again, because a running viewer locks its files" >&2; FAILED=1; }; sandbox promptfoo "$(pin_node promptfoo promptfoo)" node-tool; }  # the first copy is for the viewer
 
-BOXED=(gitleaks trivy semgrep promptfoo garak inspect pyrit syft deepeval modelscan mcpscan mcp_inspector schemathesis zap nuclei osv)
+BOXED=(gitleaks trivy semgrep promptfoo garak inspect pyrit syft deepeval modelscan mcpscan mcp_inspector schemathesis kubescape zap nuclei osv)
 make_image() {
   case $1 in
     gitleaks) sandbox gitleaks 8.30.1 gitleaks 3 ;; trivy) sandbox trivy 0.77.0 ;; semgrep) sandbox semgrep "$(pin semgrep)" ;;
@@ -143,7 +144,7 @@ if [ "${1:-}" = images ]; then
   exit 0
 fi
 
-ALL=(gitleaks trivy feeds semgrep promptfoo garak inspect pyrit nemo phoenix osv syft deepeval modelscan mcpscan mcp_inspector schemathesis zap nuclei)
+ALL=(gitleaks trivy feeds semgrep promptfoo garak inspect pyrit nemo phoenix osv syft deepeval modelscan mcpscan mcp_inspector schemathesis kubescape zap nuclei)
 for t in "${@:-${ALL[@]}}"; do
   t=${t//-/_}
   declare -F "install_$t" >/dev/null || { echo "Unknown tool: $t. Choose from: ${ALL[*]}" >&2; exit 1; }

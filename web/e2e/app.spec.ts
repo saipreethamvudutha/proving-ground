@@ -229,8 +229,8 @@ test("findings never show rows of another filter as the answer", async ({ page }
 test("errors are shown, and stale data stays visible", async ({ page }) => {
   await page.goto("/"); await expect(page.getByRole("heading", { name: "Trends" })).toBeVisible();
   await page.route("**/api/status", (r) => r.fulfill({ status: 500, body: "{}" }));
-  await expect(page.getByRole("alert").first()).toContainText("Showing older data", { timeout: 9_000 });
-  await page.reload(); await expect(page.getByRole("alert").first()).toContainText("Could not load");
+  await expect(page.getByRole("alert").filter({ hasText: "Showing older data" }).first()).toBeVisible({ timeout: 9_000 });
+  await page.reload(); await expect(page.getByRole("alert").filter({ hasText: "Could not load" }).first()).toBeVisible();
 });
 
 test("a run started by hand needs a review before it counts", async ({ page, request }) => {
@@ -263,7 +263,7 @@ test("SARIF goes out, comes back in and never repeats a finding", async ({ page,
   const shop = await targetId(request, "Juice Shop"), count = async () => (await (await request.get(`/api/findings?target_id=${shop}`)).json()).length as number;
   let after = 0;
   for (const _ of [1, 2]) {
-    await page.goto("/#/findings"); await page.getByRole("button", { name: "Import SARIF" }).click();
+    await page.goto("/#/findings"); await page.getByRole("button", { name: "Import a report" }).click();
     const dialog = page.getByRole("dialog");
     await dialog.getByLabel("Target").selectOption({ label: "Juice Shop" }); await dialog.getByLabel(/^File/).setInputFiles(await sarif.path().then(async (p) => ({ name: "x.sarif", mimeType: "application/json", buffer: (await import("node:fs")).readFileSync(p) })));
     await dialog.getByRole("button", { name: "Import file" }).click();
@@ -300,7 +300,7 @@ test("coverage names what was not tested", async ({ page }) => {
 });
 
 // In halves, so that the workers share the long ones evenly.
-const paths = (run: number, other: number) => ["/", "/#/findings", "/#/finding/1", `/#/run/${run}`, `/#/evals?tab=compare&base=${run}&new=${other}`, "/#/evals?tab=datasets", "/#/defence", "/#/paths", "/#/scorecard", "/#/tool/promptfoo", "/#/tool/inspect", "/#/tool/zap", "/#/tool/mcp-inspector", "/#/tool/trivy", "/#/tool/deepeval", "/#/dashboards", "/#/coverage", "/#/schedules", "/#/system", "/#/admin", "/#/activity"];
+const paths = (run: number, other: number) => ["/", "/#/findings", "/#/finding/1", `/#/run/${run}`, `/#/evals?tab=compare&base=${run}&new=${other}`, "/#/evals?tab=datasets", "/#/defence", "/#/paths", "/#/scorecard", "/#/tool/promptfoo", "/#/tool/inspect", "/#/tool/zap", "/#/tool/mcp-inspector", "/#/tool/trivy", "/#/tool/deepeval", "/#/dashboards", "/#/coverage", "/#/schedules", "/#/system", "/#/admin", "/#/activity", "/#/alarms"];
 for (const colorScheme of ["light", "dark"] as const) for (const width of [1440, 390]) for (const half of [0, 1]) {
   test(`accessible in ${colorScheme} at ${width}px without sideways scrolling, half ${half + 1}`, async ({ browser, baseURL, request }) => {
     test.setTimeout(150_000);

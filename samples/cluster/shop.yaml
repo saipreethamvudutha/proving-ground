@@ -1,0 +1,44 @@
+# Planted: the container can take over its node, and the whole disk of the node is inside it.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: shop
+  namespace: shop
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: shop}
+  template:
+    metadata:
+      labels: {app: shop}
+    spec:
+      hostNetwork: true
+      containers:
+        - name: shop
+          image: registry.example.com/shop:1.0
+          securityContext:
+            privileged: true
+          volumeMounts:
+            - {name: node, mountPath: /node}
+      volumes:
+        - name: node
+          hostPath: {path: /}
+---
+# Planted: whoever holds this account may do everything in the cluster.
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: shop, namespace: shop}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: shop-everything}
+rules:
+  - {apiGroups: ["*"], resources: ["*"], verbs: ["*"]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: shop-admin
+subjects:
+  - {kind: ServiceAccount, name: shop, namespace: shop}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: shop-everything}

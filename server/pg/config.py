@@ -1,6 +1,6 @@
 import os
 from pathlib import Path
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -17,7 +17,16 @@ class SignIn(BaseModel):
     check: str  # an address that only answers after signing in
     expect: str = ""  # a text that this address shows only then. Empty means that others are refused there
     register_path: str = ""  # makes the account first, with the same name and password. For a test site that forgets its accounts
+    second_body: dict[str, str] = {}  # name and password of another customer, for the test with two accounts
     pages: list[str] = []  # addresses behind the sign-in that a spider would not find
+
+
+class Repo(BaseModel):
+    """Where the code of a target lives, so an approved change can become a pull request."""
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(pattern=r"^[A-Za-z0-9][\w.-]*/[A-Za-z0-9_][\w.-]*$")  # owner/name
+    branch: str = Field(default="main", pattern=r"^[A-Za-z0-9_][\w./-]*$")
+    folder: str = Field(default="", pattern=r"^[\w./ -]*$")  # the part of the repository that the target is
 
 
 class Settings(BaseSettings):
@@ -49,6 +58,8 @@ class Settings(BaseSettings):
     session_hours: int = 8
     # Connections to other systems. Each one is off until its settings are filled in.
     slack_webhook: str = ""
+    webhook_url: str = ""  # any other system. Each message is signed with the secret, see docs/DEPLOY.md
+    webhook_secret: str = ""
     smtp_host: str = ""
     smtp_port: int = 587
     smtp_tls: bool = True
@@ -63,11 +74,13 @@ class Settings(BaseSettings):
     github_api: str = "https://api.github.com"
     github_repo: str = ""
     github_token: str = ""
+    repos: dict[str, Repo] = {}  # exact address of a code target -> its repository. Only the worker needs it
     model_url: str = "http://127.0.0.1:11434"
     model_key: str = ""  # for a model server that asks for one. Only the gateway needs it, and sends it as "Authorization: Bearer"
     # Keys of the targets under test: exact address -> header. Only the worker needs them, see keys.py.
     target_keys: dict[str, str] = {}
     sign_ins: dict[str, SignIn] = {}  # exact address -> test account of a website or API. Only the worker needs them
+    agent_users: dict[str, tuple[str, str]] = {}  # exact address of an agent -> the header lines of two test users. Only the worker needs them
     practice_password: str = ""  # of the test accounts at the practice website and API
     # Every model call goes through the gateway, which keeps these limits. 0 means no limit.
     gateway_url: str = "http://127.0.0.1:8195"

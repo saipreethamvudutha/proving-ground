@@ -8,16 +8,25 @@ was the problem really repaired.
 **Status: work in progress.** What was tested, and what was not, is in
 [docs/STATUS.md](docs/STATUS.md).
 
+![The command center](docs/images/center.png)
+
 ## What it does
 - **Runs the tools for you.** Promptfoo, garak, PyRIT, Inspect AI, DeepEval, NeMo Guardrails,
   MCP Inspector, Cisco MCP Scanner, Semgrep, Gitleaks, Trivy, OSV-Scanner, Syft, ModelScan,
-  ZAP, Nuclei and Schemathesis, with limits on time, memory and output.
+  ZAP, Nuclei, Kubescape and Schemathesis, with limits on time, memory and output.
 - **Keeps evals and security apart.** A release has to pass both. Scores of different tools
   are never averaged.
 - **Proves repairs.** A finding becomes "Retested" only when the check that found it was
   repeated and passed.
+- **Suggests repairs.** A local model drafts a small change, the scanner tests it on a copy, and a person approves it before it
+  becomes a pull request.
+- **Learns from real use.** Import the traces of your agent, turn a failed answer into a permanent test, and hear about it when
+  quality drops. Personal data that fixed rules can find is taken out first.
+- **Asks who is asking.** Can one customer read the data of another, in an API, in the memory of an agent, or on an MCP server?
 - **Measures defences and scanners.** It compares the same attacks with a guard on and off,
   and compares what each scanner found with a list of planted flaws.
+- **Notices thieves.** Each sandbox holds planted keys, and you can put more wherever you like. Using one
+  raises an alarm and ends the tool.
 - **Keeps evidence.** Files are hashed, never changed, and exported with a manifest. Runs that
   a person starts count only after somebody else reviewed them.
 - **Fits into a company.** OpenID Connect sign-on, four roles, separate projects, schedules,
@@ -30,31 +39,19 @@ when one job runs at a time.
 
 ```bash
 git clone https://github.com/saipreethamvudutha/proving-ground && cd proving-ground
-python -m venv .venv
-.venv/bin/python -m pip install --require-hashes --no-deps -r server/requirements.txt   # Windows: .venv/Scripts/python
-.venv/bin/python scripts/init_env.py          # writes .env with random passwords
-ollama pull ibm/granite4:tiny-h
-bash scripts/install_tools.sh gitleaks trivy feeds semgrep promptfoo   # or no names for all tools (many GB)
-.venv/bin/python scripts/make_samples.py      # sample code with planted flaws
-.venv/bin/python scripts/make_holdout.py      # a hidden test set that only this machine has
-(cd web && npm ci && npm run build)
-docker compose --env-file .env -f deploy/compose.yml up -d --wait
-docker compose --env-file .env -f targets/compose.yml up -d --build   # vulnerable on purpose, this machine only
-cd server && ../.venv/bin/alembic upgrade head && ../.venv/bin/python -m pg.seed && ../.venv/bin/python -m pg up
+bash scripts/start.sh          # a few tools to begin with. Add --all for every tool (many GB)
 ```
-With Podman, build the practice images first and start them without building, because Compose cannot build there:
-```bash
-podman build -t localhost/pg-agent:1.3 targets/agent && podman build -t localhost/pg-mcp:1.0 targets/mcp && podman build -t localhost/pg-api:1.0 targets/api
-docker compose --env-file .env -f targets/compose.yml up -d --no-build
-```
-On Windows, use Git Bash and write `.venv/Scripts/` instead of `.venv/bin/`. With Podman, also run
-`export DOCKER_HOST=npipe:////./pipe/docker_engine`.
+The first start takes a while, because it downloads tools and the model. Later ones skip what is up to date.
+On Windows, run it in Git Bash. The script says what is missing on your machine, installs the rest into this folder, and starts
+practice agents, an API and a website that are vulnerable on purpose and reachable from this machine only.
+The single steps are in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 Open http://127.0.0.1:8100. Without sign-on it listens on this machine only and has one local user.
 
 ## Read more
 | | |
 |---|---|
+| **[User guide](docs/GUIDE.md)** | How to use everything, with pictures |
 | [Deployment guide](docs/DEPLOY.md) | Run it on a server, with sign-on, HTTPS, backups and updates |
 | [Your own agent](docs/AGENTS.md) | What it has to offer, and how to write its tests |
 | [Threat model](docs/THREAT-MODEL.md) | What could go wrong, what prevents it, what remains |

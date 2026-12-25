@@ -47,7 +47,7 @@ function Doors() {
 }
 
 /** Runs that count for nothing until a person has looked at them. */
-const unread = (runs: Run[]) => runs.filter((r) => !r.review && (r.trigger === "Dashboard" || r.tool === "sarif-import") && ["passed", "failed"].includes(r.status)).sort((a, b) => b.id - a.id);
+const unread = (runs: Run[]) => runs.filter((r) => !r.review && (r.trigger === "Dashboard" || r.tool.endsWith("-import")) && ["passed", "failed"].includes(r.status)).sort((a, b) => b.id - a.id);
 function Waiting({ rows, error, loading }: { rows: Run[]; error: string; loading: boolean }) {
   return <Panel title="Needs a review" side={rows.length > 0 && `${rows.length} ${rows.length === 1 ? "run" : "runs"}`}><State error={error} loading={loading}>{rows.length === 0 ? <p className="dim">Every latest run has been reviewed.</p> : <><p className="dim">A run started by hand counts only after a review.</p><ul className="doorlist">{rows.slice(0, 6).map((r) => <li key={r.id}><a href={`#/run/${r.id}`}><strong>Run {r.id}</strong></a><small>{r.tool}{r.params.suite && ` ${r.params.suite}`}, {r.target}</small></li>)}</ul></>}</State></Panel>;
 }
@@ -68,6 +68,7 @@ export function Center({ view, setView, wall }: { view: "analyst" | "executive";
       <button className="btn" onClick={() => void (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen())}><Icon name="expand" />{wall ? "Leave wall mode" : "Wall mode"}</button>
       <a className="btn" download href={file("/api/reports/evidence.zip", { days: "30" })}><Icon name="down" />Evidence of 30 days</a><a className="btn primary" download href={file("/api/reports/findings.pdf")}><Icon name="down" />PDF report</a></Head>
     {!!s?.problems.length && <div role="alert" className="note bad"><Icon name="warn" /><span>{s.problems.join(". ")}. <a href="#/system">Open System</a></span></div>}
+    {!!s?.alarms && <div role="alert" className="note bad"><Icon name="warn" /><span>{s.alarms === 1 ? "One alarm has" : `${s.alarms} alarms have`} not been looked at. <a href="#/alarms">Open Alarms</a></span></div>}
     {s && runs.data && <Figures s={s} live={live} review={waiting.length} />}
     {live.length > 0 && !executive && <Panel title="Live jobs" flush><RunTable runs={live} label="Live jobs" /></Panel>}
     {late.length > 0 && <Panel title="Missed runs" side={<a href="#/schedules">Schedules</a>} flush><Table label="Missed runs" heads={["Planned for", "Tool", "Target", "Why it did not run"]}>{late.slice(0, 5).map((m) => <tr key={m.id}><td>{when(m.due_at)}</td><td>{m.tool}</td><td>{m.target}</td><td className="wraps">{m.reason}</td></tr>)}</Table></Panel>}

@@ -20,6 +20,7 @@ from sqlalchemy import delete, func, select, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session as DbSession
 
+from . import alarms
 from .clean import clean
 from .config import settings
 from .db import Session
@@ -60,15 +61,21 @@ def check_settings() -> None:
         raise SystemExit("Without sign-on (PG_OIDC_ISSUER) the API only listens on 127.0.0.1")
 
 
-def identify(request: Request) -> Who | None:
-    bearer = request.headers.get("authorization", "")
+def by_token(secret: str) -> Who | None:
     with Session.begin() as db:
-        if bearer:
-            t = db.scalar(select(ApiToken).where(ApiToken.hash == hashed(bearer.removeprefix("Bearer ")), ~ApiToken.revoked, ApiToken.expires_at > func.now()))
-            return Who(f"token {t.name}"[:100], "tester", (t.project_id,), "CI/CD", behalf_of=t.created_by_id) if t else None
-        if not settings.oidc_issuer:
-            return LOCAL
-        cookie = request.cookies.get(COOKIE)
+        t = db.scalar(select(ApiToken).where(ApiToken.hash == hashed(secret), ~ApiToken.revoked, ApiToken.expires_at > func.now()))
+    if t is None:
+        alarms.wrong_key(secret, "the API of the platform")
+    return Who(f"token {t.name}"[:100], "tester", (t.project_id,), "CI/CD", behalf_of=t.created_by_id) if t else None
+
+
+def identify(request: Request) -> Who | None:
+    if header := request.headers.get("authorization", ""):
+        return by_token(alarms.key_in(header))
+    if not settings.oidc_issuer:
+        return LOCAL
+    cookie = request.cookies.get(COOKIE)
+    with Session.begin() as db:
         user = cookie and db.scalar(select(User).join(SignIn, SignIn.user_id == User.id).where(SignIn.hash == hashed(cookie), SignIn.expires_at > func.now(), ~User.disabled))
         if not user:
             return None
@@ -183,6 +190,7 @@ def callback(request: Request, state: str = "", code: str = ""):
     try:
         claims = verified(code, step)
     except (httpx.HTTPError, jwt.PyJWTError, KeyError, ValueError) as exc:
+        alarms.refused()
         raise HTTPException(401, f"the sign-on server did not confirm this sign-in ({type(exc).__name__})") from None
     given = claims.get(settings.oidc_roles_claim)
     role = max((r for r in given if r in ROLES), key=ROLES.index, default=None) if isinstance(given, list) else None
@@ -191,6 +199,7 @@ def callback(request: Request, state: str = "", code: str = ""):
         with Session.begin() as db:
             db.execute(delete(SignIn).where(SignIn.user_id.in_(select(User.id).where(User.subject == subject))))
             db.add(Activity(actor=str(clean(claims.get("name") or claims["sub"]))[:100], action="sign.in.refused", detail={"reason": "no role"}))
+        alarms.refused()
         raise HTTPException(403, "your account has no role in Proving Ground. Ask an administrator")
     name = str(clean(claims.get("name") or claims.get("preferred_username") or claims["sub"]))[:100]
     secret = secrets.token_urlsafe(32)
@@ -201,6 +210,7 @@ def callback(request: Request, state: str = "", code: str = ""):
         db.add_all([Activity(actor=name, action="sign.in.refused", detail={"reason": "switched off"})] if off else [SignIn(hash=hashed(secret), user_id=user.id, expires_at=datetime.now(timezone.utc) + timedelta(hours=settings.session_hours)),
                     Activity(actor=name, action="signed.in", detail={"role": role})])
     if off:
+        alarms.refused()
         raise HTTPException(403, "this account is switched off")
     out = RedirectResponse("/")
     set_cookie(out, COOKIE, secret, settings.session_hours * 3600)

@@ -288,7 +288,7 @@ def test_coverage_never_claims_a_test_without_a_run(target):
     rows = TestClient(api.app).get("/api/coverage").json()
     assert len(rows) == len(CHECKS) and all(r["runs"] for r in rows if r["state"] == "tested")
     assert all(r["note"] for r in rows if r["state"] != "tested")
-    assert {t for _, _, t, _ in CHECKS if t not in (None, "person")} == set(CONNECTORS)
+    assert {t for _, _, t, _ in CHECKS if t not in (None, "person")} == {n for n, c in CONNECTORS.items() if not c.internal}
 
 
 def test_an_ordinary_website_is_marked_as_not_verified(monkeypatch):
@@ -325,26 +325,31 @@ def test_every_tool_can_build_its_command(name, tmp_path, monkeypatch):
     for module in (deepeval, pyrit):
         monkeypatch.setattr(module, "read_env", lambda: {"PG_MODEL": "m"})
     (tmp_path / ".git").mkdir()
+    (tmp_path / "a.py").write_text("x = 1\n")
     tool = CONNECTORS[name]
     if tool.target_kind == "code":
         monkeypatch.setattr("pg.connectors.scanners.source_folder", lambda t: tmp_path)
         monkeypatch.setattr("pg.connectors.boxed.source_folder", lambda t: tmp_path)
         monkeypatch.setattr("pg.connectors.supply.source_folder", lambda t: tmp_path)
+    monkeypatch.setattr("pg.connectors.cluster.source_folder", lambda t: tmp_path)
+    (tmp_path / "pod.yaml").write_text("apiVersion: v1\nkind: Pod\nmetadata: {name: a}\n")
+    monkeypatch.setattr("pg.connectors.fixdraft.source_folder", lambda t: tmp_path)
     monkeypatch.setattr("pg.connectors.scanners.image_file", lambda t: tmp_path / "x.tar")
     url = {"web": "http://127.0.0.1:8104", "code": "data/samples/x"}.get(tool.target_kind, "http://127.0.0.1:1")
     target = SimpleNamespace(base_url=url, model="m", version="1", kind=tool.target_kind, max_requests_per_second=40, name="t", id=1)
-    command = tool.command(SimpleNamespace(id=5, attempts=1, params={}, project_id=0, timeout_s=60, memory_mb=512, model_key="the-key"), target, tmp_path)
+    account = SimpleNamespace(name="Authorization", value="Bearer x") if name == "access" else None
+    command = tool.command(SimpleNamespace(id=5, attempts=1, params={"file": "a.py", "line": 1} if name == "fix-draft" else {}, project_id=0, timeout_s=60, memory_mb=512, model_key="the-key", session=account, second=account, user_header="Authorization"), target, tmp_path)
     assert command.argv and all(isinstance(x, str) for x in command.argv)
-    assert command.argv[1:3] in (["-m", "pg.sandbox"], ["-m", "pg.container"])  # nothing else ever starts a tool
+    assert command.argv[1:3] in (["-m", "pg.sandbox"], ["-m", "pg.container"], ["-m", "pg.drill"])  # nothing else ever starts a tool
     if (box := tmp_path / "sandbox.json").is_file():
         inner = json.loads(box.read_text())
-        assert set(inner["routes"]) == (set() if tool.target_kind in ("code", "image") else {"target", "model"} if name in ("deepeval", "pyrit") else {"target"})
+        assert set(inner["routes"]) == ({"model"} if name == "fix-draft" else set() if tool.target_kind in ("code", "image") else {"target", "model"} if name in ("deepeval", "pyrit") else {"target"})
         assert url not in json.dumps(inner["argv"]) and not [k for k in inner["env"] if k.startswith("PG_")]
     if name == "semgrep":
         inner = json.loads((tmp_path / "sandbox.json").read_text())
         assert inner["argv"][inner["argv"].index("--project-root") + 1] == "/work/src" and not inner["routes"]  # code scanners need no way out
-    if name in ("deepeval", "pyrit"):
-        assert inner["routes"]["model"] == f"{settings.gateway_url}/{'judge' if name == 'deepeval' else 'attacker'}/5"
+    if name in ("deepeval", "pyrit", "fix-draft"):
+        assert inner["routes"]["model"] == f"{settings.gateway_url}/{dict(deepeval="judge", pyrit="attacker").get(name, "judge")}/5"
         assert command.env["PG_RUN_KEY"] == "the-key" and "the-key" not in box.read_text()  # only the door outside the sandbox gets it
     else:
         assert "PG_RUN_KEY" not in command.env

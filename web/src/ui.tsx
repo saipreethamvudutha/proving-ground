@@ -50,6 +50,7 @@ function result(r: Run) {
   if (r.status === "error") return "No valid result";
   if (r.status === "cancelled") return "Stopped before it finished";
   if (r.summary.hidden) return `${passed} of ${total} hidden cases passed`;
+  if (r.summary.traffic) return `${total - passed} of ${some(total, "answer")} with a sign of failure`;
   if (r.summary.imported) return `${some(total, "issue")} imported`;
   if (r.summary.inventory) return `${some(total, "package")} listed`;
   if (r.summary.judged) return `Judge accepted ${passed} of ${total}, not validated`;
@@ -88,7 +89,7 @@ export function RunTable({ runs, label }: { runs: Run[]; label: string }) {
   return (
     <Table label={label} heads={["Run", "Target", "Status", "Result", "Started by", "Finished"]}>
       {runs.map((r) => <tr key={r.id}>
-        <td><a href={`#/run/${r.id}`}>Run {r.id}</a><small className="under">{r.tool === "sarif-import" ? "Imported SARIF" : r.tool}{r.params.suite && `, ${r.params.suite}`}</small></td><td className="cut">{r.target}<small className="under mono">{r.target_version}</small></td>
+        <td><a href={`#/run/${r.id}`}>Run {r.id}</a><small className="under">{r.tool === "traffic-import" ? "Imported traffic" : r.tool === "sarif-import" ? "Imported report" : r.tool}{r.params.suite && `, ${r.params.suite}`}</small></td><td className="cut">{r.target}<small className="under mono">{r.target_version}</small></td>
         <td><RunTag s={r.status} /></td><td className="cut"><a href={`#/run/${r.id}`}>{outcome(r)}</a>{r.summary.cases_total ? <Strip ok={r.summary.cases_ok ?? 0} total={r.summary.cases_total} /> : null}</td><td>{r.trigger} <Proof r={r} /></td><td>{when(r.finished_at)}<small className="under num">{took(r)}</small></td></tr>)}
     </Table>);
 }

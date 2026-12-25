@@ -82,6 +82,7 @@ class Connector(ABC):
     target_kind: str = "agent"
     timeout_s: int = 900  # used when nobody asks for another limit
     boxed: bool = False  # runs in a container that has to be removed after the job
+    internal: bool = False  # started by the platform itself, so nobody can pick it from a list
     practice_only: bool = False  # its questions ask about the shop of the practice agent
     only_product: str = ""  # the one product that its tests are written for
     own_kind: str = ""  # the kind of tests that a team can write for its own agent instead

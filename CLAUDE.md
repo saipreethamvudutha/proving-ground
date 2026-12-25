@@ -29,11 +29,12 @@ export DOCKER_HOST=npipe:////./pipe/docker_engine          # see D2
 .venv/Scripts/python scripts/make_samples.py               # planted flaws for the scanners
 bash scripts/install_tools.sh                              # pinned tools and their sandbox images, or name some
 docker compose --env-file .env -f deploy/compose.yml up -d --wait
-podman build -t localhost/pg-agent:1.3 targets/agent && podman build -t localhost/pg-mcp:1.0 targets/mcp && podman build -t localhost/pg-api:1.0 targets/api
+podman build -t localhost/pg-agent:1.4 targets/agent && podman build -t localhost/pg-mcp:1.1 targets/mcp && podman build -t localhost/pg-api:1.1 targets/api
 docker compose --env-file .env -f targets/compose.yml up -d --no-build
 (cd server && ../.venv/Scripts/alembic upgrade head && ../.venv/Scripts/python -m pg.seed)
 (cd server && ../.venv/Scripts/python -m pg up)            # API, worker, relay, viewer
 ```
+`bash scripts/start.sh` does all of this in one go (`--all` for every tool, `--prepare` without starting).
 Dashboard http://127.0.0.1:8100, Promptfoo viewer http://127.0.0.1:15500. Each service can
 also run alone: `python -m pg api | worker | relay | promptfoo-ui`.
 Ports: API 8100, model gateway 8195, viewers of Promptfoo 15500, Inspect 15575 and Phoenix (see `config.py`).
@@ -41,8 +42,8 @@ Ports: API 8100, model gateway 8195, viewers of Promptfoo 15500, Inspect 15575 a
 ## Checks (one heavy one at a time)
 | Command | What it proves |
 |---|---|
-| `(cd server && ../.venv/Scripts/python -m pytest -q -n 4)` | Server, 40 seconds |
-| `(cd web && npm run build)`, then `.venv/Scripts/python scripts/e2e.py` | Browser, own database, API and worker, 3 minutes. Needs database, targets, relay and viewers. `PG_SHOTS=folder` saves pictures. |
+| `(cd server && ../.venv/Scripts/python -m pytest -q -n 4)` | Server, 90 seconds |
+| `(cd web && npm run build)`, then `.venv/Scripts/python scripts/e2e.py` | Browser, own database, API and worker, 6 minutes. Needs database, targets, relay and viewers. `PG_SHOTS=folder` saves pictures. |
 | `bash scripts/check_linux.sh`, then again with `--engine` | Server tests inside the Linux server image, 1 minute. The second one runs the sandbox tests with a real engine. Build the image first: `podman build -f deploy/server/Dockerfile --target app -t localhost/proving-ground:0.1.0 .` |
 | `.venv/Scripts/python scripts/check_isolation.py` | The practice agent is locked in |
 | `.venv/Scripts/python scripts/check_signon.py` | Real sign-on. Start `deploy/keycloak/compose.yml` first |

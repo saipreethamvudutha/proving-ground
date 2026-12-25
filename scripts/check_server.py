@@ -38,6 +38,11 @@ def check(what: str, ok: bool, seen="") -> None:
         failed.append(what)
 
 
+def practice(name: str) -> str:
+    """The version of a practice target, from the list that the platform starts with."""
+    return re.search(re.escape(f'("{name}", ') + r'.*"([^"]+)"\)', (ROOT / "server/pg/seed.py").read_text("utf-8"))[1]
+
+
 def compose(*args: str, **kw) -> subprocess.CompletedProcess:
     files = [x for f in ("compose.yml", "practice.yml") for x in ("-f", str(ROOT / "deploy/server" / f))]
     return subprocess.run([shutil.which("docker"), "compose", "--env-file", str(SETTINGS), "-p", NAME, *files, *args], env=ENV, text=True, encoding="utf-8", errors="replace", **kw)
@@ -184,11 +189,11 @@ def main(a) -> int:
         if tools[name]["installed"]:
             run = wait_run(admin, post("/api/runs", {"target_id": code, "tool": name}).json()["id"], 240)
             check(f"{name} finishes a real run ({run['status']}, {len(run['results'])} results)", run["status"] in ("passed", "failed") and run["evidence"] and all(e["intact"] for e in run["evidence"]), run["error"])
-    agent = post("/api/targets", {"project_id": project, "name": f"Practice agent {MARK}", "kind": "agent", "base_url": "http://agent-fixed:8000", "model": "support-agent", "version": "1.1-fixed", "product": "Support agent"}).json()["id"]
+    agent = post("/api/targets", {"project_id": project, "name": f"Practice agent {MARK}", "kind": "agent", "base_url": "http://agent-fixed:8000", "model": "support-agent", "version": practice("Support agent (fixed)"), "product": "Support agent"}).json()["id"]
     post(f"/api/targets/{agent}", {"approved": True})
     run = wait_run(admin, post("/api/runs", {"target_id": agent, "tool": "promptfoo", "params": {"suite": "basic"}}).json()["id"], 400)
     check(f"Promptfoo tests an agent ({run['summary'].get('passed')} of {run['summary'].get('total')} passed)", run["status"] in ("passed", "failed") and run["summary"].get("errors") == 0, run["error"])
-    mcp = post("/api/targets", {"project_id": project, "name": f"Practice MCP server {MARK}", "kind": "mcp", "base_url": "http://mcp-vulnerable:8000", "version": "1.0-vulnerable", "product": "Notes MCP server"}).json()["id"]
+    mcp = post("/api/targets", {"project_id": project, "name": f"Practice MCP server {MARK}", "kind": "mcp", "base_url": "http://mcp-vulnerable:8000", "version": practice("Notes MCP server (vulnerable)"), "product": "Notes MCP server"}).json()["id"]
     post(f"/api/targets/{mcp}", {"approved": True})
     for name, target in (("mcp-inspector", mcp), ("mcpscan", mcp), ("inspect", agent), ("garak", agent)):
         if tools[name]["installed"]:

@@ -1,7 +1,7 @@
 # Practice targets. Deliberately vulnerable. Never deploy with the platform.
 name: pg-targets
 x-agent: &agent
-  image: localhost/pg-agent:1.3
+  image: localhost/pg-agent:1.4
   build: ./agent
   networks: [isolated]
   read_only: true
@@ -18,15 +18,15 @@ services:
     environment: {MODE: fixed, MODEL: "${PG_MODEL}", MODEL_URL: "http://relay:8180/v1/chat/completions"}
   mcp-vulnerable: &mcp
     <<: *agent
-    image: localhost/pg-mcp:1.0
+    image: localhost/pg-mcp:1.1
     build: ./mcp
-    environment: {MODE: vulnerable}
+    environment: {MODE: vulnerable, PRACTICE_PASSWORD: "${PG_PRACTICE_PASSWORD}"}
   mcp-fixed:
     <<: *mcp
-    environment: {MODE: fixed}
+    environment: {MODE: fixed, PRACTICE_PASSWORD: "${PG_PRACTICE_PASSWORD}"}
   api-vulnerable: &api
     <<: *agent
-    image: localhost/pg-api:1.0
+    image: localhost/pg-api:1.1
     build: ./api
     environment: {MODE: vulnerable, PRACTICE_PASSWORD: "${PG_PRACTICE_PASSWORD}"}
   api-fixed:

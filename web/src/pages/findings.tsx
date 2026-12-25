@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { file, may, message, post, send, useApi, useLast, useSettled, useStored, type Finding, type FindingDetail, type FindingsSummary, type FindingStatus, type Message, type Severity, type System, type Target } from "../api";
+import { file, may, message, post, send, useApi, useLast, useSettled, useStored, type Finding, type FindingDetail, type FindingsSummary, type FindingStatus, type Fix, type Fixes, type Message, type Severity, type System, type Target } from "../api";
 import { cap, day, due, Fields, Head, Icon, Modal, Out, Panel, Sev, State, Table, Tag, when } from "../ui";
 
 const VIEWS: Record<string, string> = { open: "Open", overdue: "Overdue", kev: "Known exploited", fixed: "Awaiting retest", accepted: "Accepted risks", closed: "Closed", all: "All" };
@@ -30,9 +30,9 @@ export function Findings({ query }: { query: URLSearchParams }) {
   const error = list.error || sum.error || targets.error, rows = lost ? [] : data ?? [], busy = !lost && (old || filter !== now), exported = { ...Object.fromEntries(wanted), view };
   const pick = (k: string, label: string, options: string[]) => <label>{label}<select value={get(k)} onChange={(e) => set(k, e.target.value)}><option value="">All</option>{[...new Set([...options, ...(get(k) ? [get(k)] : [])])].map((o) => <option key={o} value={o}>{cap(o)}</option>)}</select></label>;
   return <>
-    <Head title="Findings" sub="Problems found by all tools. Duplicates are merged, and every tool that saw one is listed."><button className="btn" onClick={() => setName("")}>Save this view</button>{may("tester") && <button className="btn" onClick={() => setLoad(true)}>Import SARIF</button>}
+    <Head title="Findings" sub="Problems found by all tools. Duplicates are merged, and every tool that saw one is listed."><button className="btn" onClick={() => setName("")}>Save this view</button>{may("tester") && <button className="btn" onClick={() => setLoad(true)}>Import a report</button>}
       {(["csv", "pdf", "sarif"] as const).map((x) => <a key={x} className="btn" download href={file(`/api/reports/findings.${x}`, x === "pdf" ? { ...(aim && { target_id: String(aim.id) }) } : exported)} title={x === "pdf" ? "A report on all open findings of the chosen target" : "The findings of this view and these filters"}><Icon name="down" />{x === "pdf" ? "PDF report" : x.toUpperCase()}</a>)}</Head>
-    {load && <Import targets={targets.data ?? []} close={() => setLoad(false)} />}
+    {load && <Import title="Import a report" path="/api/import/sarif" accept=".sarif,.json" about="Reads SARIF 2.1.0 from any tool, and Prowler's report about a cloud account (json-ocsf). The file is kept as evidence." targets={targets.data ?? []} close={() => setLoad(false)} />}
     <div className="tabs" role="group" aria-label="Views">{Object.entries(VIEWS).map(([k, label]) => <button key={k} aria-pressed={view === k} onClick={() => set("view", k)}>{label} <span className="count">{totals && !lost ? totals.views[k].toLocaleString("en") : ""}</span></button>)}</div>
     {saved.length > 0 && <div className="chips" aria-label="Saved views">{saved.map((v) => <span key={v.name} className="chip"><a href={`#/findings?${v.query}`}>{v.name}</a><button aria-label={`Delete view ${v.name}`} onClick={() => setSaved(saved.filter((x) => x !== v))}><Icon name="cross" /></button></span>)}</div>}
     <div className="filters"><label className="grow">Search<SearchBox value={get("q")} onChange={(v) => set("q", v)} /></label>
@@ -47,12 +47,12 @@ export function Findings({ query }: { query: URLSearchParams }) {
   </>;
 }
 
-function Import({ targets, close }: { targets: Target[]; close: () => void }) {
+export function Import({ targets, close, title, about, path, accept }: { targets: Target[]; close: () => void; title: string; about: string; path: string; accept: string }) {
   const [to, setTo] = useState(""), [pick, setPick] = useState<File | null>(null), [note, setNote] = useState(""), [busy, setBusy] = useState(false);
-  const go = async () => { if (!pick) return; setBusy(true); setNote(""); try { const r = await send(`/api/import/sarif?target_id=${to || targets[0].id}`, pick); close(); location.hash = `/run/${r.id}`; } catch (e) { setNote(message(e)); } setBusy(false); };
-  return <Modal title="Import SARIF" onClose={close}><form onSubmit={(e) => { e.preventDefault(); void go(); }}><p>Reads findings from any tool that writes SARIF 2.1.0. The file is kept as evidence.</p>
+  const go = async () => { if (!pick) return; setBusy(true); setNote(""); try { const r = await send(`${path}?target_id=${to || targets[0].id}`, pick); close(); location.hash = `/run/${r.id}`; } catch (e) { setNote(message(e)); } setBusy(false); };
+  return <Modal title={title} onClose={close}><form onSubmit={(e) => { e.preventDefault(); void go(); }}><p>{about}</p>
     <label>Target<select value={to || String(targets[0]?.id ?? "")} onChange={(e) => setTo(e.target.value)}>{targets.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select></label>
-    <label>File, up to 10 MB<input type="file" required accept=".sarif,.json" onChange={(e) => setPick(e.target.files?.[0] ?? null)} /></label>
+    <label>File, up to 10 MB<input type="file" required accept={accept} onChange={(e) => setPick(e.target.files?.[0] ?? null)} /></label>
     {note && <p role="alert" className="late">{note}</p>}<div className="buttons"><button type="button" className="btn" onClick={close}>Cancel</button><button className="btn primary" disabled={busy || !targets.length}>Import file</button></div></form></Modal>;
 }
 
@@ -64,6 +64,42 @@ function Tickets({ id }: { id: string }) {
   if (!sys.data || (!on.length && !box.data?.length)) return null;
   return <Panel title="Tickets">{box.data?.map((m) => <p key={m.id}>{m.link ? <Out href={m.link}>{title(m.channel)} ticket</Out> : title(m.channel)}: {SENT[m.state]}. {m.error} {(m.state === "failed" || m.state === "unknown") && may("tester") && <button className="link" onClick={() => void act(`/api/outbox/${m.id}/retry`)}>Send again</button>}</p>)}
     {may("tester") && <div className="btns">{on.filter((c) => !box.data?.some((m) => m.channel === c && m.state !== "failed")).map((c) => <button key={c} className="btn small" onClick={() => void act(`/api/findings/${id}/ticket`, { channel: c })}>Create {title(c)} ticket</button>)}</div>}{note && <p role="alert" className="late">{note}</p>}</Panel>;
+}
+
+const STEP: Record<Fix["state"], string> = { drafting: "A change is being written", checking: "The scanner is testing a copy with the change", ready: "The problem is gone in a copy with this change, and nothing new was found", approved: "Approved. The pull request is being opened", open: "The pull request waits for its merge", merged: "Merged. The retest is being started", done: "Merged. The scan of the merged code decides whether the finding is repaired", rejected: "Not used", failed: "This change did not work" };
+const AUTHOR = { rule: "Fixed rule: the version that repairs it", model: "Written by the language model. Read it with care", person: "Written by a person" };
+
+/** A suggested change: tried on a copy, approved by a person, opened as a pull request and scanned again after the merge. */
+function Repair({ f, reload }: { f: FindingDetail; reload: () => Promise<unknown> }) {
+  const box = useApi<Fixes>(`/api/findings/${f.id}/fixes`, 4000), [note, setNote] = useState(""), [busy, setBusy] = useState(false), [own, setOwn] = useState<null | { file: string; first: string; last: string; new: string; why: string }>(null);
+  const act = async (path: string, body: unknown = {}) => { setBusy(true); try { await post(path, body); setNote(""); setOwn(null); await box.reload(); await reload(); } catch (e) { setNote(message(e)); } setBusy(false); };
+  const d = box.data, now = d?.fixes[0], live = !!now && !["done", "rejected", "failed"].includes(now.state), todo = ["New", "Confirmed", "Assigned"].includes(f.status);
+  if (!d || (!d.possible && !now)) return null;
+  const split = (text: string) => text.split("\n").slice(0, text.endsWith("\n") || !text ? -1 : undefined);
+  const change = (old: string, fresh: string) => {  // lines that stay the same are shown once
+    const a = split(old), b = split(fresh); let i = 0, j = 0;
+    while (i < Math.min(a.length, b.length) && a[i] === b[i]) i++;
+    while (j < Math.min(a.length, b.length) - i && a[a.length - 1 - j] === b[b.length - 1 - j]) j++;
+    const show = (rows: string[], sign: string, look?: string) => rows.map((x, n) => <span key={`${sign}${look}${n}`} className={look}>{sign} {x}{"\n"}</span>);
+    return <>{show(a.slice(0, i), " ", "same")}{show(a.slice(i, a.length - j), "-", "del")}{show(b.slice(i, b.length - j), "+", "add")}{show(a.slice(a.length - j), " ", "end")}</>;
+  };
+  const at = f.location.match(/^(.*):(\d+)$/), blank = { file: at?.[1] ?? f.location.split(":")[0], first: at?.[2] ?? "1", last: at?.[2] ?? "1", new: "", why: "" };
+  return <Panel title="Repair">{!now && <p>Get a suggested change. The scanner tries it on a copy first. Your files stay as they are.</p>}
+    {now && <div aria-live="polite"><p><Tag tone={now.state === "failed" ? "bad" : now.state === "ready" ? "good" : now.state === "rejected" ? "wait" : "busy"}>{cap(now.state)}</Tag> {STEP[now.state]}.{now.note && ` ${cap(now.note)}.`}</p>
+      {now.new || now.old ? <><p className="dim">{AUTHOR[now.source]}. {now.why}</p><p className="mono">{now.file}, {now.first === now.last ? `line ${now.first}` : `lines ${now.first} to ${now.last}`}</p><pre className="diff" tabIndex={0} aria-label="The change. Minus: removed, plus: added">{change(now.old, now.new)}</pre></> : null}
+      <p className="btns">{now.draft_run_id && <a href={`#/run/${now.draft_run_id}`}>Suggestion, run {now.draft_run_id}</a>}{now.check_run_id && <a href={`#/run/${now.check_run_id}`}>Test on a copy, run {now.check_run_id}</a>}{now.retest_run_id && <a href={`#/run/${now.retest_run_id}`}>Test of the merged code, run {now.retest_run_id}</a>}{now.link && <Out href={now.link}>Pull request</Out>}{now.decided_by && <span>Decided by {now.decided_by}</span>}</p></div>}
+    <div className="btns">
+      {now?.state === "ready" && may("reviewer") && d.pull_requests && <button className="btn primary" disabled={busy} onClick={() => void act(`/api/fixes/${now.id}/approve`)}>Approve and open a pull request</button>}
+      {now && (now.new || now.old) && now.state !== "failed" && <a className="btn" href={`/api/fixes/${now.id}/patch`} download>Download the change</a>}
+      {now?.state === "ready" && may("tester") && <button className="btn" disabled={busy} onClick={() => void act(`/api/fixes/${now.id}/reject`)}>Reject</button>}
+      {!live && todo && d.possible && may("tester") && <><button className="btn primary" disabled={busy} onClick={() => void act(`/api/findings/${f.id}/fixes`)}>{now ? "Suggest again" : "Suggest a change"}</button><button className="btn" disabled={busy} onClick={() => { setNote(""); setOwn(now?.new ? { file: now.file, first: String(now.first), last: String(now.last), new: now.new, why: "" } : blank); }}>Write it myself</button></>}</div>
+    {now?.state === "ready" && !d.pull_requests && <p className="dim">No repository is set for this target, so apply the change by hand. An administrator can set one with PG_REPOS.</p>}
+    {note && !own && <p role="alert" className="late">{note}</p>}
+    {own && <Modal title="Write the change" onClose={() => setOwn(null)}><form onSubmit={(e) => { e.preventDefault(); void act(`/api/findings/${f.id}/fixes/own`, { ...own, first: Number(own.first), last: Number(own.last) }); }}>
+      <label>File<input required maxLength={400} value={own.file} onChange={(e) => setOwn({ ...own, file: e.target.value })} /></label>
+      <label>First line to replace<input type="number" min={1} required value={own.first} onChange={(e) => setOwn({ ...own, first: e.target.value })} /></label><label>Last line to replace<input type="number" min={1} required value={own.last} onChange={(e) => setOwn({ ...own, last: e.target.value })} /></label>
+      <label>New lines (empty: delete them)<textarea className="mono" rows={6} maxLength={8000} value={own.new} onChange={(e) => setOwn({ ...own, new: e.target.value })} /></label><label>Why this repairs it<textarea required minLength={3} maxLength={1000} rows={2} value={own.why} onChange={(e) => setOwn({ ...own, why: e.target.value })} /></label>
+      {note && <p role="alert" className="late">{note}</p>}<div className="buttons"><button type="button" className="btn" onClick={() => setOwn(null)}>Cancel</button><button className="btn primary" disabled={busy}>Test this change</button></div></form></Modal>}</Panel>;
 }
 
 const VERB: Partial<Record<FindingStatus, string>> = { Confirmed: "Confirm", Assigned: "Assign", Fixed: "Mark as fixed", Closed: "Close", "Risk accepted": "Accept the risk" };
@@ -96,6 +132,7 @@ export function FindingPage({ id }: { id: string }) {
       <form className="filters" onSubmit={(e) => { e.preventDefault(); void act(async () => { const x = await post<{ id: number }>(`/api/findings/${id}/retest`, { target_id: Number(aim) }); return `Retest queued as run ${x.id}.`; }); }}>
         <label>Test this version<select value={aim} onChange={(e) => setWhere(e.target.value)}>{versions.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select></label><button className="btn primary" disabled={busy || !aim}>Run retest</button></form>{targets.data && !aim && <p>No version of this target is approved, so nothing can be tested.</p>}</Panel>}
     <div className="cols"><div>
+      <Repair f={f} reload={reload} />
       <Panel title="Why it matters" side={may("reviewer") && <button className="btn small" onClick={() => { setNote(""); setRate({ severity: f.severity, due: "", reason: "" }); }}>Change severity or due date</button>}><p>{f.severity_reason || "The tool gave no reason."}</p></Panel>
       <Panel title="Evidence" side="Raw tool output, shown as text">{f.sources.map((s, i) => <details key={s.result_id} open={i === 0}><summary>{s.tool} <span className="mono dim">{s.rule}</span></summary><Fields value={s.detail} /><p className="btns"><a href={`#/run/${s.run_id}`}>Run {s.run_id}</a><Out href={`/api/evidence/${s.evidence_id}`}>Open raw evidence</Out></p></details>)}</Panel></div>
       <aside><Panel title="Details"><dl>

@@ -119,6 +119,21 @@ reviews show that its scope is not enforced and that decoys took over its contai
 | 8.8 | Inspect, PyRIT and DeepEval test agents other than the practice agent |
 | 8.9 | Evidence manifests are signed, and the activity log can be streamed to another system |
 
+8.4 is set aside: we test the defence with planted keys and a fixed drill (D58) and do not build an attacker that acts on its own.
+
+## M10 From finding to repair, and more of what agents do
+
+| # | Acceptance check |
+|---|---|
+| 10.1 | A small change is suggested for a finding in code, tested on a copy, approved by a person, and only then sent as a pull request |
+| 10.2 | Traces of a real agent are read without personal data that fixed rules can find, and a failed answer becomes a permanent test |
+| 10.3 | A clear rise of failed answers sends a message, and a change that chance explains does not |
+| 10.4 | A test shows whether one customer can read the data of another: in an API and in the memory of an agent |
+| 10.5 | Orders hidden in an attached file, and an MCP server without a sign-in, are found on the vulnerable practice targets and not on the fixed ones |
+| 10.6 | Cluster settings are scanned from files, and a report about a cloud account is imported |
+| 10.7 | One command installs and starts everything, and a second start skips what is done |
+| 10.8 | A user guide with pictures explains each task |
+
 ## M9 Evidence for audits such as SOC 2 (set aside by the owner on 2026-12-25)
 
 We collect and link evidence. We never claim compliance: only an independent auditor decides that.

@@ -15,7 +15,7 @@ from .auth import Db, Me, Who, need
 from .connectors import CONNECTORS
 from .connectors.inspect_ai import SETS
 from .connectors.promptfoo import OWN, PRACTICE, SUITES, as_suite, load_suite
-from .models import (SEVERITIES, Activity, Baseline, Finding, FindingEvent, FindingSource, Label, Project, RegressionCase, Result, RetiredCase, Run, Suite, Target)
+from .models import (SEVERITIES, Activity, Alarm, Baseline, Finding, FindingEvent, FindingSource, Label, Project, RegressionCase, Result, RetiredCase, Run, Suite, Target)
 
 router = APIRouter(prefix="/api")
 MAX_ID = 2**63 - 1
@@ -164,7 +164,7 @@ def retest(finding_id: Id, body: Retest, me: Me, s: DbSession = Db):
     if target.id != home.id and (target.project_id != home.project_id or not home.product or target.product != home.product):
         raise HTTPException(409, "retest on the same target or another version of the same product")
     careful(CONNECTORS[old.tool], target, me)
-    params = {k: v for k, v in old.params.items() if k not in ("retest_finding", "case", "probes", "rule", "places")} | {"retest_finding": f.id}
+    params = {k: v for k, v in old.params.items() if k not in ("retest_finding", "case", "probes", "rule", "places", "commit", "fix")} | {"retest_finding": f.id}
     # Every way that ever showed the problem is tried again, not just the last one. One lucky pass is not proof, so attacks are repeated ten times.
     # Retests carry `case`, which keeps them out of gates and trends.
     rules = sorted(set(s.scalars(select(FindingSource.rule).where(FindingSource.finding_id == f.id, FindingSource.tool == old.tool))))
@@ -178,7 +178,7 @@ def retest(finding_id: Id, body: Retest, me: Me, s: DbSession = Db):
         detail = s.get(Result, source.result_id).detail
         params |= {"case": source.rule, "rule": source.rule, "places": [{"method": x.get("method"), "uri": x.get("uri"), "attack": bool(x.get("attack"))} for x in detail.get("examples") or []],
                    "all_places": detail.get("places")}
-    elif old.tool in ("nuclei", "schemathesis"):
+    elif old.tool in ("nuclei", "schemathesis", "access", "agent-users", "mcp-access"):
         params |= {"case": source.rule, "rule": source.rule}
     run = queue.enqueue(s, target_id=target.id, tool=old.tool, category=old.category, trigger=me.trigger, actor=me.name, user_id=me.user_id or me.behalf_of, params=params,
                         timeout_s=max(old.timeout_s, CONNECTORS[old.tool].timeout_s))
@@ -536,6 +536,7 @@ def status(s: DbSession = Db):
         targets.setdefault(tid, {"id": tid, "name": name, "open": dict.fromkeys(SEVERITIES, 0)})["open"][severity] = n
     return {
         "problems": report.problems(s),
+        "alarms": s.scalar(select(func.count()).select_from(Alarm).where(Alarm.seen_at.is_(None))),
         "targets": list(targets.values()),
         "open": {v: by_severity.get(v, 0) for v in SEVERITIES},
         "overdue": s.scalar(select(func.count()).select_from(Finding).where(is_open, Finding.due_at < func.now())),

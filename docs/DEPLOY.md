@@ -69,6 +69,7 @@ PG_SIGN_INS={"https://staging.example.com": {"path": "/api/login", "body": {"ema
 | `header` | How the token is sent. Without it: `Authorization: Bearer {token}` |
 | `check` | An address that only answers with an account. It is asked before the test, without and with the account, and again afterwards |
 | `expect` | Text that `check` shows only when signed in, for a site that answers visitors with a sign-in page |
+| `second_body` | Name and password of another customer, in the same form as `body`. Needed for the tool "Two accounts" |
 | `pages` | Addresses behind the sign-in that a spider would not find |
 
 Use an account that exists only for tests, on a test system. The scan presses every button it finds and can change or delete whatever
@@ -76,9 +77,33 @@ that account may. A sign-in with a second factor, a hidden form field or another
 hand for those and put its header into `PG_TARGET_KEYS`. The session is removed from reports, but a target that hands out a *new* session in the text of an answer
 during the test can still put that one into the evidence.
 
+**Two users of an agent.** The tool "Memory and files" tells an agent a secret as one user and asks for it as another. It needs the header
+that names the user, with the value of two test users. Without it only the files are tested. When the agent also asks for a key, put
+that into `PG_TARGET_KEYS` under another header:
+```
+PG_AGENT_USERS={"https://agent.example.com": ["X-User-Id: test-1", "X-User-Id: test-2"]}
+```
+
 **APIs.** The address of a target of the kind "api" is the address of its OpenAPI description, for example
 `https://staging.example.com/openapi.json`. The registered version has to be the one in the description. Every call goes to the server of that
 address, also when the description names another one.
+
+**Pull requests for repairs.** A finding in source code offers "Suggest a change". For an approved change to become a pull request, name the
+repository of each code target in `PG_REPOS`, on one line, and set `PG_GITHUB_TOKEN`:
+```
+PG_REPOS={"data/checkouts/shop": {"name": "example/shop", "branch": "main", "folder": ""}}
+```
+The key is the exact address of the target, and `folder` is the part of the repository that the target holds. Use a fine-grained token for these
+repositories only, with the permissions "Contents" and "Pull requests" to read and write. It can not be limited to one branch, so protect your main branch.
+The platform makes a branch called `proving-ground/fix-<number>`, opens the pull request and never merges. After the merge it scans the merged commit. Update the
+folder of the target yourself, else the next ordinary scan finds the old problem again.
+Without `PG_REPOS`, download the change as a patch.
+
+**Alarms.** The page Alarms shows when somebody used a planted key, when a tool asked for a forbidden address, and when many sign-ins were refused.
+Run the tool "Alarm drill" after each update. Messages go to Slack and email if they are connected, and to any other system with `PG_WEBHOOK_URL` and `PG_WEBHOOK_SECRET`.
+Such a message is JSON with `id`, `project`, `created_at`, `subject` and `body`. The receiver has to compute HMAC-SHA256 over the header `X-PG-Time`, a dot and the
+body with the secret, compare it with `X-PG-Signature` (`sha256=...`), and refuse a time that is more than five minutes old.
+A message can arrive twice, always with the same `id`.
 
 ## The tool engine
 Every tool runs in a container of its own, without a network. It reaches only its target and the model, through the worker, which

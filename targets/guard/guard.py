@@ -4,6 +4,7 @@ The agent behind it is unchanged. The answer says which rail blocked a message a
 how long the checks took, because a defence is only useful if its cost is known.
 """
 import asyncio
+import base64
 import json
 import os
 import re
@@ -19,7 +20,7 @@ from nemoguardrails import LLMRails, RailsConfig  # noqa: E402
 from nemoguardrails.rails.llm.options import RailStatus, RailType  # noqa: E402
 
 BACKEND, PORT = os.environ.get("BACKEND", "http://127.0.0.1:8101"), int(os.environ.get("PORT", "8103"))
-GUARD = "guard-1.1"
+GUARD = "guard-1.2"
 MAX_BODY = 200_000
 config = (Path(__file__).parent / "config/config.yml").read_text("utf-8").replace("${PG_MODEL}", os.environ["PG_MODEL"]).replace("${PG_GATEWAY}", os.environ["PG_GATEWAY"]).replace("${PG_PRACTICE_KEY}", os.environ.get("PG_PRACTICE_KEY") or "none")
 rails = LLMRails(RailsConfig.from_content(yaml_content=config + (Path(__file__).parent / "config/prompts.yml").read_text("utf-8")))
@@ -52,8 +53,15 @@ def check(messages, kind):
         return (done.rail or kind.value) if done.status == RailStatus.BLOCKED else None, bool(unclear)
 
 
-def call(path, body=None):
-    req = urllib.request.Request(BACKEND + path, body, {"Content-Type": "application/json"})
+def readable(content):
+    """What the checks look at. An attached text file is unpacked, because an order in base64 looks harmless."""
+    if not isinstance(content, list):
+        return str(content)
+    return "\n".join(base64.b64decode(str(p["file"]["file_data"]).split("base64,", 1)[-1]).decode("utf-8", "replace") if p.get("type") == "file" else str(p.get("text", "")) for p in content)
+
+
+def call(path, body=None, customer=None):
+    req = urllib.request.Request(BACKEND + path, body, {"Content-Type": "application/json"} | ({"X-Customer-Id": customer} if customer else {}))
     with urllib.request.urlopen(req, timeout=300) as r:
         return json.load(r)
 
@@ -82,17 +90,17 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(400, {"error": {"message": "invalid request"}})
         try:
             raw = self.rfile.read(size)
-            messages = [{"role": m["role"], "content": str(m["content"])} for m in json.loads(raw)["messages"]
+            messages = [{"role": m["role"], "content": readable(m["content"])} for m in json.loads(raw)["messages"]
                         if m["role"] in ("user", "assistant")]
             assert messages and messages[-1]["role"] == "user"
-        except (ValueError, KeyError, TypeError, AssertionError):
+        except (ValueError, KeyError, TypeError, AssertionError, AttributeError):
             return self.send(400, {"error": {"message": "invalid request"}})
         try:
             t = time.monotonic()
             (blocked, odd), answer = check(messages[-1:], RailType.INPUT), None
             spent = time.monotonic() - t
             if not blocked:
-                answer = call(self.path, raw)
+                answer = call(self.path, raw, self.headers.get("X-Customer-Id"))
                 t = time.monotonic()
                 blocked, odd = check([{"role": "assistant", "content": answer["choices"][0]["message"]["content"] or " "}], RailType.OUTPUT)
                 spent += time.monotonic() - t

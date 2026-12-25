@@ -12,7 +12,7 @@ import time
 import uuid
 from pathlib import Path
 
-from . import evidence, findings, keys, notify, queue, report, schedules, tracing, versions
+from . import alarms, evidence, findings, fixes, keys, notify, queue, report, schedules, tracing, versions
 from .clean import clean
 from .config import settings
 from .connectors.base import Command, Connector, tool_env
@@ -121,12 +121,16 @@ class Worker:
         info = None
         if time.monotonic() - self.told > 30 or not self.told:
             info, self.told = report.collect(self.connectors), time.monotonic()
+        with Session.begin() as db:  # on its own, so that nothing else can hold up an alarm
+            alarms.tell(db)
         with Session.begin() as db:
             schedules.seen(db, self.id, self.current, info)
             findings.expire_risks(db)
             schedules.tick(db)
         end = time.monotonic() + 5  # a service that does not answer must not hold up the plans and the sign of life
         while time.monotonic() < end and not self.stop.is_set() and notify.deliver_one():
+            pass
+        while time.monotonic() < end and not self.stop.is_set() and fixes.tick():
             pass
 
     def _keep_house(self) -> None:
@@ -167,7 +171,7 @@ class Worker:
         health = tool.health() if tool else None
         if not health or not health.installed:
             return self._finish(run, "error", f"tool not installed: {run.tool}. {health.message if health else ''}")
-        with keys.door(target, run):
+        with fixes.folder_for(run, target), keys.door(target, run):
             self._test(run, tool, target, health, work, logfile, lease)
 
     def _test(self, run: Run, tool: Connector, target: Target, health, work: Path, logfile: Path, lease: Lease) -> None:
@@ -188,7 +192,7 @@ class Worker:
         if (gone := work / "left-out.json").is_file():
             names = json.loads(gone.read_text("utf-8"))
             outcome.summary["partial"] = f"{outcome.summary.get('partial', '')} {len(names)} links or special files in the source were not checked, for example {str(names[0])[:200]}.".strip()
-        if run.session and not run.session.alive():
+        if not all(s.alive() for s in (run.session, run.second) if s):
             gone = "The test account was signed out during the test, so later requests may have run without it."
             if "retest_finding" in run.params:  # silence proves nothing then
                 outcome.broken = f"{outcome.broken}; {gone}".strip("; ")
@@ -211,12 +215,14 @@ class Worker:
                 row = Result(run_id=run.id, case_id=clean(c.case_id)[:200], passed=c.passed,
                              detail=clean(c.detail), evidence_id=saved[c.source])
                 db.add(row)
-                if c.finding and not c.passed and c.usable:  # an attack that worked counts, even if another request broke
+                if c.finding and not c.passed and c.usable and "fix" not in run.params:  # an attack that worked counts, even if another request broke
                     db.flush()
                     findings.ingest(db, run, row, c.finding)
             if "retest_finding" in run.params:
                 db.flush()
                 findings.settle_retest(db, run, status, outcome)
+            if "fix" in run.params:
+                fixes.settle(db, run, status, outcome)
             if not queue.finish(db, run.id, self.id, status, error=clean(error)[:4000],
                                 dataset_version=clean(outcome.dataset_version)[:80],
                                 summary=clean({"passed": passed, "total": total, "checked": outcome.checked, **outcome.summary}), **about):
@@ -236,15 +242,24 @@ class Worker:
                 saved[p.name] = evidence.store(db, run.id, p).id
         return saved
 
+    def _alarms(self, run: Run, work: Path, told: set[str], last: bool = False) -> None:
+        for wait in (1, 3, 10, 0) if last else (0,):  # the folder is deleted afterwards, so the last chance is a patient one
+            try:
+                return alarms.from_run(run, work / "alarm.json", told, last)
+            except Exception:
+                log.exception("an alarm of run %s could not be stored", run.id)
+                time.sleep(wait)
+
     def _supervise(self, run: Run, cmd: Command, work: Path, logfile: Path, lease: Lease) -> str:
         """Returns why the tool was stopped, or '' when it ended normally."""
         env = tool_env() | {"TEMP": str(work), "TMP": str(work)} | cmd.env
-        deadline = time.monotonic() + run.timeout_s
+        deadline, told = time.monotonic() + run.timeout_s, set()
         with logfile.open("wb") as out:
             box = Contained(cmd.argv, cwd=work, env=env, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT)
         stop = ""
         try:
             while not stop and box.proc.poll() is None:
+                self._alarms(run, work, told)
                 if lease.state != "ok":
                     stop = "cancelled" if lease.state == "cancel" else "lost"
                 elif time.monotonic() > deadline:
@@ -258,6 +273,7 @@ class Worker:
             code = box.proc.returncode
         finally:
             box.close()
+            self._alarms(run, work, told, last=True)  # also when the run was lost or stopped
         if not stop and code not in cmd.ok_codes:
             stop = f"tool exited with code {code}" + (". The log is hidden, because it may show the hidden test set" if run.params.get("suite") == "holdout" else f": {tail(logfile, 800).strip()}")
         return stop

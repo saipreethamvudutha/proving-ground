@@ -1,4 +1,5 @@
 """People, projects, targets, schedules, run review, emergency stop and connections to other systems."""
+import re
 import secrets
 import shutil
 import time
@@ -42,6 +43,8 @@ def checked(tool: Connector, target: Target | None, params: Params, me: auth.Who
     """The settings of a run, or a clear refusal. Used for runs and for schedules."""
     if target is None:
         raise HTTPException(404, "unknown target")
+    if tool.internal:
+        raise HTTPException(409, "suggestions start from a finding")
     if target.kind != tool.target_kind:
         raise HTTPException(409, f"{tool.title} tests targets of type {tool.target_kind}, not {target.kind}")
     careful(tool, target, me)
@@ -53,6 +56,8 @@ def checked(tool: Connector, target: Target | None, params: Params, me: auth.Who
             raise HTTPException(409, f"the hidden test set asks about the shop of the practice agent, so it says nothing about {target.product}")
         if not own_suite(object_session(target), tool.own_kind, target.project_id, target.product):
             raise HTTPException(409, f"{target.product} has no {tool.own_kind} of its own for {tool.title} yet. Write them under Evals, Datasets")
+    if tool.name == "access" and target.base_url.rstrip("/") not in report.sign_ins(object_session(target)):
+        raise HTTPException(409, f"{target.name} has no test accounts. Add two of them to PG_SIGN_INS, see docs/DEPLOY.md")
     if allowed:
         if out.setdefault("suite", allowed[0]) not in allowed:
             raise HTTPException(422, f"{tool.title} has no suite called {out['suite']}")
@@ -287,6 +292,9 @@ def right_place(kind: str, base_url: str) -> str:
     if kind == "image":
         if not base_url.startswith(("data/images/", "data/samples/")) or ".." in base_url or not base_url.endswith(".tar"):
             raise HTTPException(422, "an image has to be a .tar file in data/images, made with docker save")
+    elif kind == "cloud":
+        if not re.fullmatch(r"[a-z0-9]{2,20}:[\w.-]{1,100}", base_url):
+            raise HTTPException(422, "a cloud account is written as provider and number, for example aws:123456789012")
     elif kind != "code":
         parts = urlsplit(base_url)
         if parts.scheme not in ("http", "https") or not parts.hostname or parts.username or parts.password or parts.query or parts.fragment:
@@ -302,7 +310,7 @@ Place = Annotated[str, Field(min_length=3, max_length=500, pattern=r"^[^\x00-\x2
 class NewTarget(BaseModel):
     project_id: Small
     name: Filled
-    kind: Literal["agent", "web", "api", "mcp", "code", "image"]
+    kind: Literal["agent", "web", "api", "mcp", "code", "image", "cloud"]
     base_url: Place
     model: Name = ""
     version: Annotated[str, Field(min_length=1, max_length=50, pattern=r"^[^\x00-\x1f]+$")]
@@ -436,7 +444,7 @@ def revoke_token(token_id: Annotated[int, Field(ge=1, le=2**31 - 1)], me: Me):
 
 
 class Channel(BaseModel):
-    channel: Literal["slack", "email", "jira", "github"]
+    channel: Literal["slack", "email", "jira", "github", "webhook"]
     project_id: Small
 
 
