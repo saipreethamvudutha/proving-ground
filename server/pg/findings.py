@@ -61,13 +61,13 @@ def ingest(db: Session, run: Run, result: Result, info: dict) -> Finding:
         if run.tool == db.scalar(select(FindingSource.tool).where(FindingSource.finding_id == f.id).order_by(FindingSource.id).limit(1)):
             f.title = clean(info["title"])[:300]
         f.refs = {**f.refs, **{k: v for k, v in refs.items() if v is not None}}  # newer facts win, for example a new KEV entry
-        if SEVERITIES.index(severity) < SEVERITIES.index(f.severity):
+        if not f.rated_by and SEVERITIES.index(severity) < SEVERITIES.index(f.severity):
             db.add(FindingEvent(finding_id=f.id, actor=run.tool, from_status=f.status, to_status=f.status,
                                 note=f"Severity raised from {f.severity} to {severity}", run_id=run.id))
             f.severity, f.severity_reason, f.due_at = severity, why, min(f.due_at, due)
         # A repaired problem that returns is open again. "Not an issue" and accepted risks stay as decided.
         if f.status == "Retested" or (f.status == "Closed" and f.resolution == "fixed"):
-            f.resolution, f.retest_run_id, f.due_at = "", None, due
+            f.resolution, f.retest_run_id, f.due_at = "", None, now + timedelta(days=DUE_DAYS[f.severity]) if f.rated_by else due
             _move(db, f, "Confirmed", run.tool, "The problem came back", run.id)
     db.add(FindingSource(finding_id=f.id, run_id=run.id, result_id=result.id, tool=run.tool, rule=clean(info["rule"])[:200]))
     return f
@@ -100,6 +100,21 @@ def transition(db: Session, f: Finding, to: str, actor: str, *, note: str = "", 
     if to in ("Confirmed", "Assigned"):
         f.resolution, f.retest_run_id = "", None
     _move(db, f, to, actor, note)
+
+
+def due_after(due: datetime, before: str, severity: str) -> datetime:
+    """A milder finding gets the extra days. A more serious one gets its full time from today, but never more than it had."""
+    if DUE_DAYS[severity] >= DUE_DAYS[before]:
+        return due + timedelta(days=DUE_DAYS[severity] - DUE_DAYS[before])
+    return min(due, datetime.now(timezone.utc) + timedelta(days=DUE_DAYS[severity]))
+
+
+def rate(db: Session, f: Finding, severity: str, actor: str, reason: str, due: datetime | None = None) -> None:
+    """A person knows more about the setting than a tool. From now on tools leave the severity of this finding alone."""
+    before, note = f.severity, f"Severity set from {f.severity} to {severity}: {clean(reason).strip()}"
+    f.severity, f.rated_by, f.severity_reason = severity, actor, f"Set by {actor}: {clean(reason).strip()}"
+    f.due_at = due or due_after(f.due_at, before, severity)
+    db.add(FindingEvent(finding_id=f.id, actor=actor, from_status=f.status, to_status=f.status, note=note))
 
 
 def expire_risks(db: Session) -> None:

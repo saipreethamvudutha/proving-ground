@@ -1,10 +1,10 @@
 # Runs on your own runner next to the platform, because the models and the practice targets are only reachable there.
 # These jobs do not start for a pull request. GitHub alone does not stop a pull request from adding a workflow that does:
 # see "Before you connect a runner" in docs/DEPLOY.md.
-name: Release
+name: Agent release
 on:
   push:
-    tags: ["v*"]
+    tags: ["agent-v*"]  # agent-v1.4 releases version 1.4 of the agent. Versions of the platform itself have tags like v0.1.0
   workflow_dispatch:
 permissions:
   contents: read
@@ -12,6 +12,7 @@ concurrency:
   group: platform  # one model-heavy job at a time
 jobs:
   test:
+    if: github.event_name != 'push' || vars.PG_RUNNER == 'on' # without a runner it would wait for a day and then fail
     runs-on: [self-hosted, proving-ground]
     timeout-minutes: 120
     environment: proving-ground

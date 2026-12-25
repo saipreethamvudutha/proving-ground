@@ -73,7 +73,7 @@ def do_gate(a) -> int:
             print(f"  - {reason}")
         if g[part]["run_id"]:
             save(g[part]["run_id"], Path(a.out))
-    if a.version and a.version.removeprefix("v") != g["version"]:
+    if a.version and a.version.removeprefix("agent-").removeprefix("v") != g["version"]:
         print(f"BLOCKED: this release is {a.version}, but the target runs version {g['version']}")
         return 1
     return 0 if g["passed"] else 1

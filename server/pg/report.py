@@ -1,4 +1,5 @@
 """What the workers can do. On a server the API neither runs tools nor holds the keys to other systems, so the workers tell it through the database."""
+import shutil
 from datetime import timedelta
 
 from sqlalchemy import func, select
@@ -7,7 +8,9 @@ from sqlalchemy.orm import Session
 from . import notify
 from .config import settings
 from .connectors.base import Connector, Health
-from .models import WorkerSeen
+from .models import Control, Run, Schedule, WorkerSeen
+
+LOW_DISK = 5 * 2**30
 
 
 def collect(connectors: dict[str, Connector]) -> dict:
@@ -26,7 +29,23 @@ def health(db: Session, tools: list[Connector]) -> dict[str, Health]:
     for t in tools:
         told = [i["tools"][t.name] for i in living if t.name in i.get("tools", {})]
         best = next((x for x in told if x["installed"]), told[0] if told else None)
-        out[t.name] = Health(**best) if best else Health(False, message="No worker has reported yet. Look at System and access")
+        out[t.name] = Health(**best) if best else Health(False, message="No worker has reported yet. Look at the System page")
+    return out
+
+
+def problems(db: Session) -> list[str]:
+    """What stops the platform from doing its work, in words. Empty means healthy. No names or numbers of projects, because monitoring reads it too."""
+    out, folder = [], settings.evidence_dir if settings.evidence_dir.is_dir() else settings.evidence_dir.parent
+    ago = lambda **t: func.now() - timedelta(**t)  # noqa: E731
+    if not db.scalar(select(func.count()).select_from(WorkerSeen).where(WorkerSeen.seen_at > ago(seconds=90))):
+        out.append("No worker is running, so no job will start")
+    if shutil.disk_usage(folder).free < LOW_DISK:
+        out.append("The disk for evidence is almost full")
+    if not (c := db.get(Control, 1)) or not c.stopped:
+        if db.scalar(select(func.count()).select_from(Run).where(Run.status == "queued", Run.created_at < ago(hours=1))) and not db.scalar(select(func.count()).select_from(Run).where(Run.status == "running")):
+            out.append("Jobs have been waiting for more than an hour")
+    if db.scalar(select(func.count()).select_from(Schedule).where(Schedule.enabled, Schedule.approved_by != "", Schedule.next_at < ago(minutes=10))):
+        out.append("A planned run did not start on time")
     return out
 
 

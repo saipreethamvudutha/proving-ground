@@ -38,50 +38,73 @@ Open the ports 443 and, for administrators, 8445 (Promptfoo), 8447 (Inspect) and
 
 ## 3. First steps in the dashboard
 1. An administrator signs in. "First project" is empty.
-2. System and access: add a target, look at it again, then approve it. Give people access to the project.
+2. Administration: add a target, look at it again, then approve it. Give people access to the project.
 3. Source code goes into the `files` volume below `checkouts/`, for example with
    `docker compose --env-file server.env cp ./my-code worker:/app/data/checkouts/`.
-4. Start a run, let somebody else review it, and add schedules.
+4. For your own agent, write its tests under Evals, Datasets. See [AGENTS.md](AGENTS.md).
+5. Start a run, let somebody else review it, and add schedules.
+
+**Keys.** If your model server asks for a key, put it into `PG_MODEL_KEY`. Only the gateway gets it. If an agent or MCP
+server under test asks for one, put it into `PG_TARGET_KEYS` as `{"https://agent.example.com": "Authorization: Bearer abc"}`.
+The address must be exactly the address of the target. Only the worker gets these keys. Tools talk to a small door
+inside the worker that adds the key, so it never appears in their files, logs or evidence.
 
 An agent or MCP server has to answer `/health` with `{"version": "..."}`, so that every result belongs to a known
 version. An ordinary website has no such address. Its runs then say that the version was not verified.
 
 ## Web scanners
 ZAP, Nuclei and OSV-Scanner run in containers of their own, so the worker needs a container engine.
+**Warning:** every other tool in the worker can then use that engine too. Do not switch this on when you test targets that you
+do not trust, until each run has a sandbox of its own (M8 in [PLAN.md](PLAN.md)).
 1. Create a user that runs nothing else, with rootless Podman or rootless Docker.
 2. Set `PG_ENGINE_SOCKET` to its socket, and add `-f compose.yml -f scanners.yml` to every command.
-3. Run `scripts/install_tools.sh zap nuclei osv` as that user, so that the images are there.
+3. In a checkout of this repository, run `bash scripts/install_tools.sh images` as that user. It needs nothing but the engine.
+   Then fetch their data into the tools volume: `docker compose --env-file server.env run --rm tools nuclei osv`.
 4. Create a container network that can reach only the website under test, and name both in
    `PG_WEB_TARGETS`. Your firewall enforces "only": a normal network can reach everything.
 
 ## Backups
 ```bash
-PG_ENV_FILE=deploy/server/server.env PG_DB_CONTAINER=pg-server-db-1 PG_EVIDENCE_VOLUME=pg-server_evidence \
+PG_ENV_FILE=deploy/server/server.env PG_DB_CONTAINER=pg-server-db-1 PG_EVIDENCE_VOLUME=pg-server_evidence PG_FILES_VOLUME=pg-server_files \
   bash scripts/backup.sh create /var/backups/pg      # every night, from cron or a timer
 ```
 Copy the encrypted file to another place. Keep `PG_BACKUP_PASSPHRASE` somewhere else too, for example in
 your password manager: without it the backup is worthless.
 
-**Restore**, on a new server or after `down -v`. The database and the evidence volume have to be empty, so do
+**Restore**, on a new server or after `down -v`. The database and both volumes have to be empty, so do
 not start the platform first:
 ```bash
 cd deploy/server && docker compose --env-file server.env create && docker compose --env-file server.env up -d --wait db && cd ../..
-PG_ENV_FILE=deploy/server/server.env PG_EVIDENCE_VOLUME=pg-server_evidence bash scripts/backup.sh restore FILE pg-server-db-1
+PG_ENV_FILE=deploy/server/server.env PG_EVIDENCE_VOLUME=pg-server_evidence PG_FILES_VOLUME=pg-server_files bash scripts/backup.sh restore FILE pg-server-db-1
 cd deploy/server && docker compose --env-file server.env up -d --wait
 docker compose --env-file server.env exec api python -m pg.verify      # compares every evidence file with its hash
 ```
-The `files` volume is not in the backup: install the tools again as in step 2, and copy your code targets
-(`checkouts/`) and hidden test set back from their own source. Try a restore on another machine every few months.
+The backup holds the database, the evidence, your code targets and the hidden test set. It does not hold the tools:
+install them again as in step 2. Try a restore on another machine every few months.
 
 ## Updates
 1. Make a backup. 2. `git fetch` and check out the new tag. 3. `docker compose --env-file server.env build`
 4. `docker compose --env-file server.env up -d --wait`. The database is updated before the new version starts.
-To go back, restore the backup with the old version. Run `tools trivy feeds osv` weekly for new
-vulnerability data.
+To go back, restore the backup with the old version. Run
+`docker compose --env-file server.env run --rm tools trivy feeds osv` weekly for new vulnerability data.
 
 ## Is it healthy?
-`https://pg.example.com/api/health` answers `{"ok":true}` for your monitoring. "System and access" shows
-workers, the queue, missed schedules, undelivered messages and model calls. Logs: `docker compose --env-file server.env logs api worker`.
+Let your monitoring ask `https://pg.example.com/api/ready`. It answers 200 when all is well, and 503 with the reasons in
+words when no worker is running, the disk is almost full, jobs do not move or a planned run did not start. `/api/health`
+only says that the API and its database answer. `/api/metrics` gives numbers for Prometheus and needs a CI token as the
+bearer token; it then counts the project of that token. The command center shows the same problems. "System" shows workers, the queue, missed schedules, undelivered messages and model calls. Logs: `docker compose --env-file server.env logs api worker`.
+
+## Keeping and removing evidence
+Nothing is removed by itself. Decide how long you have to keep evidence, for example one year for SOC 2, then run:
+```bash
+docker compose --env-file server.env exec worker python -m pg.prune --days 365          # only says what it would do
+docker compose --env-file server.env exec worker python -m pg.prune --days 365 --yes    # removes it for good
+```
+It removes raw files and the records of single model calls. Results, reviews, findings, the activity log and the hash of
+every file stay. Files stay too when something rests on them: an approved baseline, an open finding or accepted risk, a
+proof of repair, and the newest result of each test. Make a backup first.
+
+The whole activity log can be searched and saved as CSV on the Activity page. The evidence package of a period holds it too.
 
 ## Before you connect a runner
 The daily, weekly and release workflows use your own GitHub runner with the label `proving-ground`.
@@ -91,11 +114,18 @@ their code would then run on your machine. So before you register a runner:
 - require approval for all outside contributors (Settings, Actions, General), and
 - give the runner its own machine that holds nothing but the CI token.
 
-The daily and weekly plans start only when the repository variable `PG_RUNNER` is `on` (Settings, Secrets and variables, Actions, Variables).
+The runner needs Python 3.11 or newer as `python3`, and the program `gh` for copying evidence.
+
+The plans and the agent release start only when the repository variable `PG_RUNNER` is `on` (Settings, Secrets and variables, Actions, Variables).
 Set it after the runner works. Without it they stay quiet, and you can still start them by hand.
 
 Create the environment `proving-ground` in GitHub with the secret `PG_TOKEN` and the variables `PG_URL`,
-`PG_AGENT_TARGET`, `PG_WEB_TARGET` and `PG_CODE_TARGET`. The token comes from "System and access" and belongs to one project.
+`PG_AGENT_TARGET`, `PG_WEB_TARGET` and `PG_CODE_TARGET`. The last three are target numbers. The token comes from
+"Administration" and belongs to one project. The variable `PG_ARCHIVE_DIR` is optional: a folder on the runner, with its
+full path, where the weekly run keeps copies of all evidence. Set `PG_PRACTICE_AGENT` to `on` only when
+`PG_AGENT_TARGET` is the practice agent of this repository: Inspect and PyRIT ask about its shop.
+
+A tag such as `agent-v1.4` starts the release check for version 1.4 of your agent. It fails when the target runs another version.
 Evidence is copied into the artifacts of each workflow run, which GitHub deletes after the time set
 there. Copy release evidence to your own storage: `scripts/ci.py keep`.
 
@@ -105,5 +135,5 @@ there. Copy release evidence to your own storage: `scripts/ci.py keep`.
 | "please sign in" again and again | The clock of the server is wrong, or `PG_DOMAIN` is not the name you typed |
 | "no role" after signing in | The claim `roles` is missing in the ID token |
 | A viewer shows error 502 | Its tool is not installed. Run `tools phoenix`, `tools inspect`, then restart it |
-| Runs stay queued | Look at the workers under "System and access", then at `logs worker` |
-| Everything has to stop now | "Emergency stop" in the menu ends all runs and blocks new ones |
+| Runs stay queued | Look at the workers under "System", then at `logs worker` |
+| Everything has to stop now | "Stop everything" at the top of each page ends all runs and blocks new ones |

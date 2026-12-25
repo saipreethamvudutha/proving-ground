@@ -133,11 +133,11 @@ def paths_of(app):
 
 def test_nobody_gets_in_without_signing_in(issuer):
     client = TestClient(api.app)
-    open_routes = {("GET", "/api/health"), ("GET", "/auth/login"), ("GET", "/auth/callback"), ("POST", "/auth/logout")}
+    open_routes = {("GET", "/api/health"), ("GET", "/api/ready"), ("GET", "/auth/login"), ("GET", "/auth/callback"), ("POST", "/auth/logout")}
     seen = 0
     for method, path in paths_of(api.app):
         if (method, path) not in open_routes:
-            for name in ("run_id", "finding_id", "evidence_id", "result_id", "target_id", "schedule_id", "message_id", "user_id", "token_id"):
+            for name in ("run_id", "finding_id", "evidence_id", "result_id", "target_id", "schedule_id", "message_id", "user_id", "token_id", "project_id", "suite_id", "row_id"):
                 path = path.replace(name, "1")
             assert client.request(method, path, headers=H).status_code == 401, (method, path)
             seen += 1
@@ -150,14 +150,14 @@ def test_an_auditor_cannot_change_anything(issuer):
     client = sign_in(issuer, "auditor", ["auditor"])[0]
     for method, path in paths_of(api.app):
         if method != "GET" and not path.startswith("/auth/"):
-            for name in ("run_id", "finding_id", "evidence_id", "result_id", "target_id", "schedule_id", "message_id", "user_id", "token_id"):
+            for name in ("run_id", "finding_id", "evidence_id", "result_id", "target_id", "schedule_id", "message_id", "user_id", "token_id", "project_id", "suite_id", "row_id"):
                 path = path.replace(name, "1")
             assert client.request(method, path, headers=H, json={}).status_code == 403, (method, path)
     assert client.get("/api/users").status_code == 403
 
 
 ROLE_OF = {"/api/runs": "tester", "/api/import/sarif": "tester", "/api/baselines": "reviewer", "/api/stop": "reviewer", "/api/schedules": "reviewer", "/api/release": "admin", "/api/projects": "admin",
-           "/api/targets": "admin", "/api/tokens": "admin", "/api/integrations/test": "admin", "/api/runs/1/review": "reviewer", "/api/results/1/label": "reviewer", "/api/users/1": "admin"}
+           "/api/targets": "admin", "/api/tokens": "admin", "/api/integrations/test": "admin", "/api/runs/1/review": "reviewer", "/api/results/1/label": "reviewer", "/api/users/1": "admin", "/api/own-suites": "reviewer", "/api/own-suites/1/approve": "reviewer", "/api/regressions/1/retire": "reviewer", "/api/findings/1/rate": "reviewer", "/api/projects/1": "admin"}
 
 
 @pytest.mark.parametrize("role", ["tester", "reviewer", "admin"])
@@ -205,7 +205,7 @@ def two(target, issuer, monkeypatch):
 
 def join(client, project_id):
     with Session.begin() as db:
-        db.add(Member(user_id=db.scalar(select(User.id).where(User.subject.endswith("#" + client.sub))), project_id=project_id))
+        db.add(Member(user_id=db.scalar(select(User.id).where(User.subject == f"{settings.oidc_issuer}#{client.sub}")), project_id=project_id))
 
 
 def person(issuer, role, project_id, sub=None):

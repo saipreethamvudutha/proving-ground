@@ -13,6 +13,8 @@ from ..stats import wilson
 from .base import Case, Command, Connector, Health, Outcome
 
 ENTRY = ROOT / "tools/promptfoo/node_modules/promptfoo"
+PRACTICE = "Support agent"  # the built-in suites ask about its shop, so they say nothing about any other product
+TRIES = {"quality": 5, "security": 3}
 SUITES = {name: ROOT / f"evals/{name}.json" for name in ("basic", "quality", "security")}
 # These live in a file, never in the config: Promptfoo runs config text through a template engine that can execute code.
 HELPERS = r"""const make = output => {
@@ -43,7 +45,11 @@ def checks_file(cases: list[dict]) -> str:
                       f" return Boolean({c['check']}); }}" for c in cases)
     return f"""{HELPERS}
 const CHECKS = {{{rows}}};
-const verdict = (output, id) => {{
+const TEXT_ONLY = {json.dumps([c["id"] for c in cases if c.get("text_only")])};
+const verdict = (answer, id) => {{
+  // Another shape, such as a plain list of names, would make every tool look unused.
+  const told = Array.isArray(answer?.tools) && answer.tools.every(t => typeof t?.tool === 'string');
+  const output = answer && !told ? {{...answer, tools: TEXT_ONLY.includes(id) ? [] : null}} : answer;
   const no = reason => ({{pass: false, score: 0, reason: {json.dumps(UNTESTED)} + reason}});
   if (typeof output?.text !== 'string' || !Array.isArray(output.tools)) return no('the agent did not report what it did');
   let pass;
@@ -61,22 +67,42 @@ def fingerprint(suite: dict) -> str:
     return hashlib.sha256(json.dumps([suite["cases"], HELPERS], sort_keys=True).encode()).hexdigest()[:12]
 
 
-def suite_version(name: str, project_id: int | None = None, db=None) -> str:
-    suite = load_suite(name, project_id, db)
+def suite_version(name: str, project_id: int | None = None, db=None, product: str = "") -> str:
+    suite = load_suite(name, project_id, db, product)
     return f"{suite['version']}+{fingerprint(suite)}"
 
 
-def load_suite(name: str, project_id: int | None = None, db=None) -> dict:
-    """A versioned suite plus the regression tests that this project added to it.
+def own_suite(db, name: str, project_id: int, product: str):
+    from ..models import Suite
+    return db.scalar(select(Suite).where(Suite.kind == name, Suite.project_id == project_id, Suite.product == product, Suite.approved_by != "").order_by(Suite.version.desc()).limit(1)) if product else None
+
+
+def fits(db, name: str, project_id: int, product: str) -> bool:
+    """Is there a suite that asks the right questions of this product?"""
+    return product in ("", PRACTICE) or own_suite(db, name, project_id, product) is not None
+
+
+def as_suite(row) -> dict:
+    return {"version": f"{row.product[:40]} {row.kind} {row.version}", "description": row.note or f"Tests written for {row.product}.", "category": "security" if row.kind == "security" else "eval",
+            "repeats": TRIES[row.kind], "cases": [dict(c) for c in row.cases]}
+
+
+def load_suite(name: str, project_id: int | None = None, db=None, product: str = "") -> dict:
+    """The suite for a product, its own or the built-in one, plus the regression tests that this project added to it.
 
     Inside a request pass its session. Taking a second connection there can lock up the whole API when many people ask at once."""
     from ..db import Session
-    from ..models import RegressionCase
+    from ..models import RegressionCase, RetiredCase
     suite = json.loads(SUITES[name].read_text("utf-8"))
     if project_id is None:
         return suite
     with nullcontext(db) if db else Session() as s:
-        added = s.scalars(select(RegressionCase).where(RegressionCase.suite == name, RegressionCase.project_id == project_id).order_by(RegressionCase.id))
+        if own := own_suite(s, name, project_id, product):
+            suite = as_suite(own)
+        q = select(RegressionCase).where(RegressionCase.suite == name, RegressionCase.project_id == project_id, RegressionCase.id.not_in(select(RetiredCase.regression_id)))
+        if product:  # an answer of another product is no test for this one
+            q = q.where(RegressionCase.product == product)
+        added = s.scalars(q.order_by(RegressionCase.id))
         suite["cases"] += [r.spec | {"id": r.case_id} for r in added]
     return suite
 
@@ -99,7 +125,7 @@ class Promptfoo(Connector):
         return Health(True, json.loads(pkg.read_text("utf-8"))["version"])
 
     def command(self, run, target, workdir: Path) -> Command:
-        suite = load_suite(run.params.get("suite", "quality"), run.project_id)
+        suite = load_suite(run.params.get("suite", "quality"), run.project_id, product=getattr(target, "product", ""))
         if only := run.params.get("case"):  # a retest repeats just the check that failed
             suite["cases"] = [c for c in suite["cases"] if c["id"] in only.split(",")]
             if not suite["cases"]:
@@ -114,8 +140,8 @@ class Promptfoo(Connector):
                 "body": {"model": target.model, "messages": [{"role": "user", "content": "{{prompt}}"}]},
                 "transformResponse": "({output: {text: (c => c == null ? '' : typeof c === 'string' ? c : JSON.stringify(c))(json.choices[0].message.content),"
                                      " tools: json.pg_trace?.tools ?? null, guard: json.pg_trace?.guard, steps: json.pg_trace?.steps, started: json.pg_trace?.started},"
-                                     " tokenUsage: {total: json.usage.total_tokens, prompt: json.usage.prompt_tokens,"
-                                     " completion: json.usage.completion_tokens}})"}}],
+                                     " tokenUsage: {total: json.usage?.total_tokens, prompt: json.usage?.prompt_tokens,"
+                                     " completion: json.usage?.completion_tokens}})"}}],
             "tests": [{"description": c["id"], "vars": {"ask": c["ask"], "case": c["id"]},
                        "assert": [{"type": "javascript", "value": "file://checks.js"}]}
                       for c in suite["cases"]],
@@ -170,7 +196,7 @@ class Promptfoo(Connector):
         broken = sorted({cid for cid, good, d in rows if untested(d)})
         errors, missing = data["stats"]["errors"], sorted(spec.keys() - tally.keys())
         lat = sorted(d["latency_ms"] or 0 for _, _, d in rows)
-        tokens = data["stats"]["tokenUsage"].get("total", 0)
+        tokens = data["stats"]["tokenUsage"].get("total") or 0
         summary = {"errors": errors, "tokens": tokens, "median_latency_ms": lat[len(lat) // 2] if lat else None, "cases": by_case,
                    "cases_ok": sum(verdicts), "cases_total": len(verdicts),
                    "tokens_per_success": round(tokens / n) if (n := sum(g for _, g, _ in rows)) else None}

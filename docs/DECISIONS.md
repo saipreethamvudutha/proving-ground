@@ -259,6 +259,33 @@ Rules from a review of the whole platform, each with a test:
 - Exported SARIF marks repaired findings as absent and dismissed ones as suppressed, so importing it never opens them again.
 - Every broken run sends a message, also when its worker died. A silent message service cannot hold up schedules.
 
+## D46 Each product has tests of its own
+The built-in suites ask about the shop of the practice agent, so any other agent failed them for the wrong reason. A team now writes its
+own quality and security suite per product, in the browser or through the API. Rules are fixed forms, because code from a browser would run on
+the worker. Every saved version is a new row and stays. With sign-on a second reviewer approves it, because it decides releases. The gate and
+the start of a run refuse a product without a suite. Inspect, PyRIT and DeepEval stay tied to the practice agent and say so (`practice_only`).
+An agent that does not report its tools can be tested on its words. A rule about tools then ends as "not tested", never as passed.
+
+## D47 Tools never hold the key of a target
+Promptfoo, garak and others write their settings into files that become evidence. So the worker opens a small door on its own machine for
+the time of a run, with a random path. It adds the key from `PG_TARGET_KEYS` and removes it from anything the target sends back. The key belongs
+to one exact address, so changing the address of a target does not send the key somewhere else. The model key works the same way in the gateway.
+
+## D48 Old evidence can be removed, its hash can not
+`python -m pg.prune` removes raw files after a time the owner chooses, never by itself. The database keeps the append-only rows: what was
+tested, the result, the hash and the day the file was removed. Files that a baseline, an open finding, an accepted risk, a proof of repair or the
+newest result rests on stay.
+
+## D49 People can correct mistakes, and nothing disappears
+A reviewer can change the severity and due date of a finding, retire a wrong regression test and reject any run, each with a reason. Tools no
+longer change a severity that a person set. An administrator can correct a target, but a new address ends its approval. Projects can be renamed.
+Nothing of this deletes a row, so the history stays complete.
+
+## D50 Monitoring asks a different question than a restart
+`/api/health` tells the container engine that the API answers. `/api/ready` tells a person that work gets done: a worker is alive, the disk has
+room, jobs move and plans start on time. It names no project, so it needs no sign-in. Numbers per project are in `/api/metrics`, which needs a token.
+The pages `/docs` and `/redoc` are gone, because they load scripts from another site. The machine-readable `/openapi.json` stays.
+
 ## Measurements
 Model: first load 130 s in total, later short answers 0.7 to 1.7 s. garak with
 10 prompts: 15 to 23 s. Promptfoo with 6 cases: 7 to 13 s.

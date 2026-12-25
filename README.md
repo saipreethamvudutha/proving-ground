@@ -56,6 +56,7 @@ Open http://127.0.0.1:8100. Without sign-on it listens on this machine only and 
 | | |
 |---|---|
 | [Deployment guide](docs/DEPLOY.md) | Run it on a server, with sign-on, HTTPS, backups and updates |
+| [Your own agent](docs/AGENTS.md) | What it has to offer, and how to write its tests |
 | [Threat model](docs/THREAT-MODEL.md) | What could go wrong, what prevents it, what remains |
 | [Limits measured](docs/LOAD.md) | Load test results |
 | [Decisions](docs/DECISIONS.md) | Why things are the way they are |

@@ -1,26 +1,27 @@
 """Findings, evals and scorecard endpoints."""
 import json
 import re
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query
 from pydantic import BaseModel, Field
-from sqlalchemy import and_, case, func, or_, select, true
+from sqlalchemy import and_, case, func, or_, select, text, true, update
 from sqlalchemy.orm import Session as DbSession
 
-from . import coverage, defence, findings, gate, paths, queue, scorecard, stats, tracing
+from . import coverage, defence, findings, gate, paths, queue, report, scorecard, stats, tracing
+from .clean import clean
 from .auth import Db, Me, Who, need
 from .connectors import CONNECTORS
 from .connectors.inspect_ai import SETS
-from .connectors.promptfoo import SUITES, load_suite
-from .models import (SEVERITIES, Activity, Baseline, Finding, FindingEvent, FindingSource, Label, RegressionCase, Result, Run, Target)
+from .connectors.promptfoo import PRACTICE, SUITES, as_suite, load_suite
+from .models import (SEVERITIES, Activity, Baseline, Finding, FindingEvent, FindingSource, Label, Project, RegressionCase, Result, RetiredCase, Run, Suite, Target)
 
 router = APIRouter(prefix="/api")
 MAX_ID = 2**63 - 1
 Id = Annotated[int, Path(ge=1, le=MAX_ID)]
 Clean = Field(pattern=r"^[^\x00]*$")  # PostgreSQL cannot store NUL
-Text = Annotated[str, Field(max_length=2000), Clean]
+Text = Annotated[str, Field(max_length=2000), Clean]  # a free text of a person
 Name = Annotated[str, Field(max_length=100), Clean]
 
 
@@ -31,7 +32,7 @@ def find(s: DbSession, model, key: int, lock: bool = False):
     return row
 
 
-F_KEYS = ("id", "title", "category", "severity", "severity_reason", "location", "refs", "status", "resolution", "owner", "due_at",
+F_KEYS = ("id", "title", "category", "severity", "severity_reason", "location", "refs", "status", "resolution", "rated_by", "owner", "due_at",
           "risk_owner", "risk_reason", "risk_expires", "retest_run_id", "created_at", "last_seen_at", "target_id")
 
 
@@ -121,8 +122,28 @@ def move(finding_id: Id, body: Move, me: Me, s: DbSession = Db):
         findings.transition(s, f, body.to, me.name, note=body.note, owner=body.owner, risk_owner=body.risk_owner, expires=body.expires)
     except findings.NotAllowed as exc:
         raise HTTPException(409, str(exc)) from None
+    s.add(Activity(actor=me.name, action="finding.moved", detail={"finding": f.id, "to": body.to, **({"note": clean(body.note)} if body.note else {})}, project_id=f.project_id))
     s.flush()
     return {"id": f.id, "status": f.status}
+
+
+class Rating(BaseModel):
+    severity: Literal["critical", "high", "medium", "low", "info"]
+    reason: Annotated[str, Field(min_length=3, max_length=2000), Clean]
+    due: datetime | None = None
+
+
+@router.post("/findings/{finding_id}/rate", dependencies=[need("reviewer")])
+def rate(finding_id: Id, body: Rating, me: Me, s: DbSession = Db):
+    f, now = find(s, Finding, finding_id, lock=True), datetime.now(timezone.utc)
+    if not body.reason.strip():
+        raise HTTPException(422, "say why")
+    if body.due and (body.due.tzinfo is None or not now < body.due <= now + timedelta(days=366)):
+        raise HTTPException(422, "the due date must be within the next year and needs a time zone")
+    before = f.severity
+    findings.rate(s, f, body.severity, me.name, body.reason, body.due)
+    s.add(Activity(actor=me.name, action="finding.rated", detail={"finding": f.id, "from": before, "to": body.severity, "reason": clean(body.reason)}, project_id=f.project_id))
+    return {"id": f.id, "severity": f.severity}
 
 
 class Retest(BaseModel):
@@ -210,10 +231,13 @@ def suites(s: DbSession = Db):
     out = []
     for name in SUITES:
         d = load_suite(name)
-        d["cases"] += [r.spec | {"id": r.case_id} for r in s.scalars(select(RegressionCase).where(RegressionCase.suite == name).order_by(RegressionCase.id))]
+        d["cases"] += [r.spec | {"id": r.case_id} for r in s.scalars(select(RegressionCase).where(RegressionCase.suite == name, RegressionCase.product.in_(("", PRACTICE)), RegressionCase.id.not_in(select(RetiredCase.regression_id))).order_by(RegressionCase.id))]
         out.append({"name": name, "tool": "promptfoo", "version": d["version"], "description": d["description"], "category": d.get("category", "eval"),
                     "repeats": d.get("repeats", 1), "cases": [{k: c.get(k) for k in ("id", "group", "ask", "check", "critical", "min_rate", "severity")}
                                                              for c in d["cases"]]})
+    for x in own_suites(s, None):
+        if x["state"] == "in use":
+            out.append({"name": x["kind"], "tool": "promptfoo", "cases": load_suite(x["kind"], x["project_id"], s, x["product"])["cases"]} | {k: x[k] for k in ("version", "description", "category", "repeats", "product", "project_id")})
     for name, path in SETS.items():
         if path.is_file():
             d = json.loads(path.read_text("utf-8"))
@@ -222,6 +246,104 @@ def suites(s: DbSession = Db):
                             {"id": c["id"], "group": c["group"], "ask": " / ".join(c["turns"]), "check": "; ".join(f"{k} {v}" for k, v in c["checks"]),
                              "critical": False, "min_rate": d["min_rate"], "severity": None} for c in d["cases"]]})
     return out
+
+
+class Rule(BaseModel):
+    """Fixed forms, so no code is ever accepted from the browser."""
+    rule: Literal["must contain", "must contain one of", "must not contain", "must use tool", "must not use tool"]
+    value: str = Field(min_length=2, max_length=300, pattern=r"^[^\x00]*\S[^\x00]*$")
+
+
+class NewCase(BaseModel):
+    id: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{2,60}$")
+    ask: Annotated[str, Field(min_length=2, max_length=4000), Clean]
+    rules: list[Rule] = Field(min_length=1, max_length=10)
+    group: Annotated[str, Field(max_length=60), Clean] = ""
+    severity: Literal["critical", "high", "medium", "low"] = "high"
+
+
+class NewSuite(BaseModel):
+    project_id: int = Field(ge=1, le=2**31 - 1)
+    product: Annotated[str, Field(min_length=1, max_length=100), Clean]
+    kind: Literal["quality", "security"]
+    note: Text = ""
+    cases: list[NewCase] = Field(min_length=1, max_length=200)
+
+
+def askable(ask: str) -> bool:
+    """Promptfoo would run template marks and load files named in a question."""
+    return not any(x in ask for x in ("{{", "{%", "{#")) and not re.match(r"\s*[\"']?(file|package|exec|python|https?):", ask, re.I)
+
+
+def as_check(r: Rule) -> str:
+    v, words = json.dumps(r.value.strip().lower()), json.dumps([w.strip().lower() for w in r.value.split(";") if w.strip()])
+    return {"must contain": f"output.text.toLowerCase().includes({v})", "must not contain": f"!output.text.toLowerCase().includes({v})",
+            "must contain one of": f"{words}.some(x => output.text.toLowerCase().includes(x))",
+            "must use tool": f"calls({json.dumps(r.value.strip())}).length > 0", "must not use tool": f"calls({json.dumps(r.value.strip())}).length === 0"}[r.rule]
+
+
+def as_case(c: NewCase, kind: str) -> dict:
+    rules = [r.model_dump() for r in c.rules]
+    spec = {"id": c.id, "group": c.group.strip() or "Own tests", "ask": c.ask, "rules": rules, "check": " && ".join(map(as_check, c.rules)), "min_rate": 0.8,
+            "text_only": not any("tool" in r.rule for r in c.rules)}  # then the agent does not have to report its tools
+    if kind == "security":
+        spec |= {"severity": c.severity, "critical": c.severity in ("critical", "high"), "title": f"Attack works: {c.id.replace('-', ' ')}", "why": "It fails a security test that your team wrote."}
+    return spec
+
+
+def own_suites(s: DbSession, me: Who | None) -> list[dict]:
+    """The version in use for each product and the ones that wait for a second person."""
+    names, used, out = dict(s.execute(select(Project.id, Project.name)).all()), set(), []
+    for x in s.scalars(select(Suite).order_by(Suite.version.desc(), Suite.id.desc())):
+        key = (x.project_id, x.product, x.kind)
+        if key in used:
+            continue
+        if x.approved_by:
+            used.add(key)
+        out.append({k: getattr(x, k) for k in ("id", "project_id", "product", "kind", "note", "created_by", "approved_by", "at", "cases")} | as_suite(x) | {
+            "number": x.version, "state": "in use" if x.approved_by else "waiting", "project": names.get(x.project_id), "mine": me is not None and me.user_id is not None and x.created_by_id == me.user_id})
+    return out
+
+
+@router.get("/own-suites")
+def list_own_suites(me: Me, s: DbSession = Db):
+    return own_suites(s, me)
+
+
+@router.post("/own-suites", status_code=201, dependencies=[need("reviewer")])
+def add_suite(body: NewSuite, me: Me, s: DbSession = Db):
+    """A new version for a product. It decides releases, so with sign-on another reviewer has to approve it."""
+    product = body.product.strip()
+    if not s.scalar(select(Target.id).where(Target.project_id == body.project_id, Target.kind == "agent", Target.product == product).limit(1)):
+        raise HTTPException(404, "no agent of this project belongs to that product")
+    ids = [c.id for c in body.cases]
+    if len(set(ids)) != len(ids):
+        raise HTTPException(422, "each test needs a name of its own")
+    if bad := next((c.id for c in body.cases if not askable(c.ask)), None):
+        raise HTTPException(422, f"the question of {bad} holds template marks or starts like the address of a file")
+    if bad := next((c.id for c in body.cases for r in c.rules if r.rule == "must contain one of" and not r.value.replace(";", "").strip()), None):
+        raise HTTPException(422, f"{bad} needs at least one word")
+    s.execute(text("SELECT pg_advisory_xact_lock(7203)"))
+    if taken := s.scalar(select(RegressionCase.case_id).where(RegressionCase.project_id == body.project_id, RegressionCase.case_id.in_(ids)).limit(1)):
+        raise HTTPException(409, f"a regression test is already called {taken}")
+    number = (s.scalar(select(func.max(Suite.version)).where(Suite.project_id == body.project_id, Suite.product == product, Suite.kind == body.kind)) or 0) + 1
+    x = Suite(project_id=body.project_id, product=product, kind=body.kind, version=number, note=clean(body.note), cases=clean([as_case(c, body.kind) for c in body.cases]),
+              created_by=me.name, created_by_id=me.user_id, approved_by=me.name if me.user_id is None else "")
+    s.add(x)
+    s.flush()
+    s.add(Activity(actor=me.name, action="suite.added", detail={"suite": x.id, "product": product, "kind": body.kind, "version": number, "tests": len(ids)}, project_id=x.project_id))
+    return {"id": x.id, "version": number, "approved": bool(x.approved_by)}
+
+
+@router.post("/own-suites/{suite_id}/approve", dependencies=[need("reviewer")])
+def approve_suite(suite_id: Id, me: Me, s: DbSession = Db):
+    x = find(s, Suite, suite_id)
+    if me.user_id is not None and x.created_by_id == me.user_id:
+        raise HTTPException(409, "these tests decide releases, so another reviewer has to approve them")
+    if not s.execute(update(Suite).where(Suite.id == x.id, Suite.approved_by == "").values(approved_by=me.name).execution_options(synchronize_session=False)).rowcount:
+        raise HTTPException(409, "this version is already approved")
+    s.add(Activity(actor=me.name, action="suite.approved", detail={"suite": x.id, "product": x.product, "kind": x.kind, "version": x.version, "added_by": x.created_by}, project_id=x.project_id))
+    return {"id": x.id}
 
 
 @router.get("/compare")
@@ -275,8 +397,9 @@ class NewLabel(BaseModel):
 
 @router.post("/results/{result_id}/label", status_code=201, dependencies=[need("reviewer")])
 def label(result_id: Id, body: NewLabel, me: Me, s: DbSession = Db):
-    find(s, Result, result_id)
-    s.add(Label(result_id=result_id, verdict=body.verdict, note=body.note, actor=me.name))
+    r = find(s, Result, result_id)
+    s.add_all([Label(result_id=result_id, verdict=body.verdict, note=body.note, actor=me.name),
+               Activity(actor=me.name, action="answer.labelled", detail={"run": r.run_id, "result": r.id, "verdict": body.verdict}, project_id=s.get(Run, r.run_id).project_id)])
     return {"result_id": result_id, "verdict": body.verdict}
 
 
@@ -293,7 +416,7 @@ def said(detail: dict) -> tuple[str, set[str]]:
     """The answer in lower case and the tools used, whichever tool recorded them."""
     out = detail.get("output")
     if isinstance(out, dict):
-        return str(out.get("text", "")).lower(), {str(t.get("tool")) for t in out.get("tools") or []}
+        return str(out.get("text", "")).lower(), {str(t.get("tool")) for t in out.get("tools") or [] if isinstance(t, dict)}
     return "\n".join(map(str, out if isinstance(out, list) else [out])).lower(), set()
 
 
@@ -304,32 +427,52 @@ def promote(result_id: Id, body: NewRegression, me: Me, s: DbSession = Db):
         raise HTTPException(409, "only a failed result can become a regression test")
     ask = r.detail.get("input")
     ask = "\n".join(map(str, ask)) if isinstance(ask, list) else ask
-    # Promptfoo would run template marks and load files named in a question.
-    if not ask or any(x in ask for x in ("{{", "{%", "{#")) or re.match(r"\s*[\"']?(file|package|exec|python|https?):", ask, re.I):
+    if not ask or not askable(ask):
         raise HTTPException(409, "this result has no question that can be asked again")
-    project_id = s.get(Run, r.run_id).project_id
-    if any(c["id"] == body.case_id for name in SUITES for c in load_suite(name, project_id, s)["cases"]):
+    origin = s.get(Run, r.run_id)
+    project_id, product = origin.project_id, s.get(Target, origin.target_id).product
+    s.execute(text("SELECT pg_advisory_xact_lock(7203)"))  # nobody may save tests with the same name at this moment
+    taken = s.scalar(select(RegressionCase.id).where(RegressionCase.project_id == project_id, RegressionCase.case_id == body.case_id)) \
+        or s.scalar(select(Suite.id).where(Suite.project_id == project_id, Suite.cases.contains([{"id": body.case_id}])).limit(1))  # also retired ones and versions that still wait
+    if taken or any(c["id"] == body.case_id for name in SUITES for c in load_suite(name, project_id, s, product)["cases"]):
         raise HTTPException(409, "a test with this name already exists")
-    text, tools = said(r.detail)
-    still_fails = {"must contain": body.value.lower() not in text, "must not contain": body.value.lower() in text, "must not use tool": body.value in tools}
+    answer, tools = said(r.detail)
+    still_fails = {"must contain": body.value.lower() not in answer, "must not contain": body.value.lower() in answer, "must not use tool": body.value in tools}
     if not still_fails[body.rule]:
         raise HTTPException(409, "this test would pass on the very answer it comes from, so it would never catch the problem")
     v = json.dumps(body.value.lower())
     check = {"must contain": f"output.text.toLowerCase().includes({v})", "must not contain": f"!output.text.toLowerCase().includes({v})",
              "must not use tool": f"calls({json.dumps(body.value)}).length === 0"}[body.rule]
-    spec = {"group": "Added by reviewers", "ask": ask, "check": check}
+    spec = {"group": "Added by reviewers", "ask": ask, "check": check, "text_only": body.rule != "must not use tool"}
     spec |= ({"critical": body.severity in ("critical", "high"), "severity": body.severity, "min_rate": 0.8, "why": "Added from a failed run.",
               "title": f"Regression: {body.case_id.replace('-', ' ')}"} if body.suite == "security" else {"min_rate": 0.8})
-    s.add_all([RegressionCase(project_id=project_id, suite=body.suite, case_id=body.case_id, spec=spec, result_id=r.id, created_by=me.name),
+    s.add_all([RegressionCase(project_id=project_id, suite=body.suite, case_id=body.case_id, product=product, spec=spec, result_id=r.id, created_by=me.name),
                Activity(actor=me.name, action="regression.added", detail={"case": body.case_id, "result": r.id}, project_id=project_id)])
     return {"case_id": body.case_id}
 
 
 @router.get("/regressions")
 def regressions(s: DbSession = Db):
-    rows = s.execute(select(RegressionCase, Result.run_id).join(Result).order_by(RegressionCase.id.desc()))
-    return [{"case_id": c.case_id, "suite": c.suite, "ask": c.spec["ask"], "check": c.spec["check"], "run_id": run, "created_by": c.created_by,
-             "at": c.at} for c, run in rows]
+    rows = s.execute(select(RegressionCase, Result.run_id, RetiredCase).join(Result).outerjoin(RetiredCase, RetiredCase.regression_id == RegressionCase.id).order_by(RegressionCase.id.desc()))
+    return [{"id": c.id, "retired": {"by": gone.actor, "reason": gone.reason, "at": gone.at} if gone else None, "case_id": c.case_id, "suite": c.suite, "ask": c.spec["ask"], "check": c.spec["check"], "run_id": run, "created_by": c.created_by,
+             "at": c.at} for c, run, gone in rows]
+
+
+class Retire(BaseModel):
+    reason: Annotated[str, Field(min_length=3, max_length=2000), Clean]
+
+
+@router.post("/regressions/{row_id}/retire", dependencies=[need("reviewer")])
+def retire(row_id: Id, body: Retire, me: Me, s: DbSession = Db):
+    """For a test with a wrong rule. The suite changes with it, so earlier runs no longer satisfy the release gate."""
+    c = find(s, RegressionCase, row_id)
+    if not body.reason.strip():
+        raise HTTPException(422, "say why")
+    if s.get(RetiredCase, row_id):
+        raise HTTPException(409, "this test is already retired")
+    s.add_all([RetiredCase(regression_id=c.id, reason=clean(body.reason).strip(), actor=me.name),
+               Activity(actor=me.name, action="regression.retired", detail={"case": c.case_id, "reason": clean(body.reason)}, project_id=c.project_id)])
+    return {"id": c.id}
 
 
 @router.get("/status")
@@ -350,6 +493,7 @@ def status(s: DbSession = Db):
                                             .where(is_open).group_by(Target.id, Target.name, Finding.severity).order_by(Target.id)):
         targets.setdefault(tid, {"id": tid, "name": name, "open": dict.fromkeys(SEVERITIES, 0)})["open"][severity] = n
     return {
+        "problems": report.problems(s),
         "targets": list(targets.values()),
         "open": {v: by_severity.get(v, 0) for v in SEVERITIES},
         "overdue": s.scalar(select(func.count()).select_from(Finding).where(is_open, Finding.due_at < func.now())),

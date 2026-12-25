@@ -77,6 +77,9 @@ export const Table = ({ label, heads, children }: { label: string; heads: string
 export const Out = ({ href, children, button }: { href: string; children: ReactNode; button?: boolean }) =>
   <a href={href} target="_blank" rel="noopener noreferrer" className={button ? "btn" : undefined}>{children} <Icon name="out" /></a>;
 
+export const Older = ({ list }: { list: { error: string; older: (() => Promise<void>) | null } }) => list.older || list.error ?
+  <div className="older">{list.error && <span role="alert" className="late">{list.error}</span>}{list.older && <button className="btn small" onClick={() => void list.older!()}>Show older</button>}</div> : null;
+
 /** One block for each test case, so a result can be read without doing sums. */
 export const Strip = ({ ok, total }: { ok: number; total: number }) => total > 0 && total <= 60 ?
   <span className="strip" role="img" aria-label={`${ok} of ${total}`}>{Array.from({ length: total }, (_, i) => <i key={i} className={i < ok ? "yes" : "no"} />)}</span> : null;

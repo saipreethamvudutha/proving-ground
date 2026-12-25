@@ -90,3 +90,31 @@ met by something that was actually run. Results are recorded in STATUS.md.
 | 6.5 | Clean install from a new clone |
 | 6.6 | Server Compose setup tested locally behind one HTTPS entry point |
 | 6.7 | Threat model, deployment guide, licence list, contributor docs complete |
+
+## M7 Ready for other teams
+
+| # | Acceptance check |
+|---|---|
+| 7.1 | A team tests an agent that is not the practice agent with its own suites, and the release gate uses them |
+| 7.2 | A model server and a target that ask for a key can be used, and the key is in no file, log or database row |
+| 7.3 | Wrong severities, targets, regression tests and runs can be corrected with a reason, and the history stays |
+| 7.4 | The activity log can be searched and exported; old evidence can be removed without losing its record |
+| 7.5 | Monitoring is told in words when no worker runs, the disk is full or work does not move |
+| 7.6 | The server guide and the workflows were followed as written, or are listed as not tested |
+
+## M8 Withstand and simulate autonomous attackers (next, not built)
+
+Two audits on 2026-12-25 looked at agentic attack frameworks such as ARTEX. We do not install such a framework: its published
+reviews show that its scope is not enforced and that decoys took over its container. Instead:
+
+| # | Acceptance check |
+|---|---|
+| 8.1 | Every tool runs in its own container without a network. It reaches only its target and the model gateway, through a door that the worker controls |
+| 8.2 | A hostile test tool cannot reach the internet, the database, the host, the engine or another run, on Windows and Linux. Without a sandbox a run ends as an error |
+| 8.3 | Gateway tokens belong to one run. The API, worker and gateway use separate database users without superuser rights |
+| 8.4 | A scripted attacker with a fixed list of actions completes the whole chain on a vulnerable practice service and nothing on the fixed one |
+| 8.5 | Planted decoys are different in each run. Using one raises an alarm. The time until detection is measured, or "not tested" |
+| 8.6 | Limits on steps, time, requests and tokens end a run, and "Stop everything" ends its traffic within 3 seconds |
+| 8.7 | Git history, container images and pages behind a sign-in are scanned |
+| 8.8 | Inspect, PyRIT and DeepEval test agents other than the practice agent |
+| 8.9 | Evidence manifests are signed, and the activity log can be streamed to another system |

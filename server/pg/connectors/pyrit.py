@@ -37,6 +37,7 @@ def shows(proof: str, answer: str) -> bool:
 
 
 class PyRIT(Connector):
+    practice_only = True
     name = "pyrit"
     title = "PyRIT"
     timeout_s = 3600  # a second model leads whole conversations, and a guard doubles the time

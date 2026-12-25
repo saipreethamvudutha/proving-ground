@@ -82,6 +82,7 @@ class Connector(ABC):
     target_kind: str = "agent"
     timeout_s: int = 900  # used when nobody asks for another limit
     boxed: bool = False  # runs in a container that has to be removed after the job
+    practice_only: bool = False  # its questions ask about the shop of the practice agent
     viewer: str = ""  # name in settings.viewers, when the official UI runs as a service
 
     @abstractmethod

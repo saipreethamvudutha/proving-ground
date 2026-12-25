@@ -140,7 +140,7 @@ services:
     <<: *app
     init: false  # an init process would show the settings of the worker to every tool
     command: ["python", "-m", "pg", "worker"]
-    environment: { <<: [*env, *work, *messages] }
+    environment: { <<: [*env, *work, *messages], PG_TARGET_KEYS: }
     volumes: ["evidence:/data/evidence", "tools:/data/tools", "files:/app/data"]
     networks: [data, app, viewers, out]
     mem_limit: ${PG_WORKER_MEMORY:-6g}
@@ -148,7 +148,7 @@ services:
   gateway:
     <<: *app
     command: ["python", "-m", "pg", "gateway"]
-    environment: { <<: [*env, *limits], PG_SERVICE_HOST: 0.0.0.0, PG_MODEL_URL: "${PG_MODEL_URL:?fill in server.env}" }
+    environment: { <<: [*env, *limits], PG_SERVICE_HOST: 0.0.0.0, PG_MODEL_URL: "${PG_MODEL_URL:?fill in server.env}", PG_MODEL_KEY: }
     networks: [data, app, out]
     mem_limit: 512m
     depends_on: { migrate: { condition: service_completed_successfully } }

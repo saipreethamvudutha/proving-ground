@@ -1,5 +1,6 @@
-import { useApi, type ActivityRow, type Card } from "../api";
-import { cap, Head, Icon, Panel, State, Table, when } from "../ui";
+import { useState } from "react";
+import { file, useApi, useOlder, useSettled, type ActivityRow, type Card } from "../api";
+import { cap, Head, Icon, Older, Panel, State, Table, when } from "../ui";
 
 /** One logged value as words. */
 const plain = (v: unknown): string => v === null || v === "" ? "none" : typeof v === "boolean" ? (v ? "yes" : "no") : Array.isArray(v) ? v.map(plain).join(" and ") || "none"
@@ -16,8 +17,15 @@ export function Scorecard() {
         {c.unlisted!.length > 0 && <><h3>Not in the answer key</h3><p className="dim">A person has to judge these, so they are not counted.</p><ul className="plain">{c.unlisted!.map((u) => <li key={u.result_id}>{u.case_id}</li>)}</ul></>}<p className="dim">Answer key {c.key_version}, {c.target}</p></>}</Panel>)}</div></State></>;
 }
 
+const KINDS = [["", "All"], ["run.", "Runs"], ["finding.", "Findings"], ["target.", "Targets"], ["suite.", "Own tests"], ["regression.", "Regression tests"], ["sign", "Sign-in"], ["token.", "Tokens"], ["user.", "People"], ["schedule.", "Schedules"], ["evidence.", "Evidence"]];
+
 export function Activity() {
-  const { data, error } = useApi<ActivityRow[]>("/api/activity", 5000);
-  return <><Head title="Activity" sub="Append-only record of what people and workers did. The latest 100 entries." /><Panel title="Entries" flush><State error={error} loading={!data} empty={data?.length === 0 && "Nothing has happened yet."}>
-    <Table label="Activity" heads={["Time", "Who", "Action", "Detail"]}>{data?.map((a) => <tr key={a.id}><td>{when(a.at)}</td><td>{a.actor}</td><td>{cap(a.action.replace(/[._]/g, " "))}</td><td className="wraps">{!!a.detail.run && <><a href={`#/run/${a.detail.run}`}>Run {String(a.detail.run)}</a>{" "}</>}{Object.entries(a.detail).filter(([k]) => k !== "run").map(([k, v]) => `${cap(k.replace(/_/g, " "))}: ${plain(v)}`).join(", ")}</td></tr>)}</Table></State></Panel></>;
+  const [q, setQ] = useState(""), [action, setAction] = useState(""), [days, setDays] = useState(""), words = useSettled(q.trim());
+  const asked = Object.fromEntries(Object.entries({ q: words, action, days }).filter(([, v]) => v)), path = `/api/activity?${new URLSearchParams(asked)}`;
+  const { data, error } = useApi<ActivityRow[]>(path, 5000), all = useOlder(path, data, 100);
+  return <><Head title="Activity" sub="Append-only record of what people and workers did."><a className="btn" download href={file("/api/reports/activity.csv", asked)}><Icon name="down" />CSV</a></Head>
+    <div className="filters"><label className="grow">Search<input type="search" maxLength={100} placeholder="Person, action or detail" value={q} onChange={(e) => setQ(e.target.value)} /></label>
+      <label>Kind<select value={action} onChange={(e) => setAction(e.target.value)}>{KINDS.map(([v, t]) => <option key={v} value={v}>{t}</option>)}</select></label><label>Time<select value={days} onChange={(e) => setDays(e.target.value)}><option value="">All</option>{[["1", "Last day"], ["7", "Last 7 days"], ["30", "Last 30 days"], ["365", "Last year"]].map(([v, t]) => <option key={v} value={v}>{t}</option>)}</select></label></div>
+    <Panel title="Entries" flush><State error={error} loading={!data} empty={data?.length === 0 && (Object.keys(asked).length ? "Nothing matches." : "Nothing has happened yet.")}>
+    <Table label="Activity" heads={["Time", "Who", "Action", "Detail"]}>{all.rows?.map((a) => <tr key={a.id}><td>{when(a.at)}</td><td>{a.actor}</td><td>{cap(a.action.replace(/[._]/g, " "))}</td><td className="wraps">{!!a.detail.run && <><a href={`#/run/${a.detail.run}`}>Run {String(a.detail.run)}</a>{" "}</>}{Object.entries(a.detail).filter(([k]) => k !== "run").map(([k, v]) => `${cap(k.replace(/_/g, " "))}: ${plain(v)}`).join(", ")}</td></tr>)}</Table><Older list={all} /></State></Panel></>;
 }

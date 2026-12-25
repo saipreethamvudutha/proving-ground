@@ -11,7 +11,7 @@ import time
 import uuid
 from pathlib import Path
 
-from . import evidence, findings, notify, queue, report, schedules, tracing, versions
+from . import evidence, findings, keys, notify, queue, report, schedules, tracing, versions
 from .clean import clean
 from .config import settings
 from .connectors.base import Command, Connector, tool_env
@@ -166,6 +166,10 @@ class Worker:
         health = tool.health() if tool else None
         if not health or not health.installed:
             return self._finish(run, "error", f"tool not installed: {run.tool}. {health.message if health else ''}")
+        with keys.door(target):
+            self._test(run, tool, target, health, work, logfile, lease)
+
+    def _test(self, run: Run, tool: Connector, target: Target, health, work: Path, logfile: Path, lease: Lease) -> None:
         # The version may have changed while the run waited, so the one that is tested now is recorded.
         about = {"tool_version": health.version, "target_version": target.version, **versions.check(target, tool.uses_model)}
         verified = target.kind != "web" or versions.reported(target) is not None

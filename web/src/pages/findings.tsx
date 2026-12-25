@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { file, may, message, post, send, useApi, useLast, useSettled, useStored, type Finding, type FindingDetail, type FindingsSummary, type FindingStatus, type Message, type System, type Target } from "../api";
+import { file, may, message, post, send, useApi, useLast, useSettled, useStored, type Finding, type FindingDetail, type FindingsSummary, type FindingStatus, type Message, type Severity, type System, type Target } from "../api";
 import { cap, day, due, Fields, Head, Icon, Modal, Out, Panel, Sev, State, Table, Tag, when } from "../ui";
 
 const VIEWS: Record<string, string> = { open: "Open", overdue: "Overdue", kev: "Known exploited", fixed: "Awaiting retest", accepted: "Accepted risks", closed: "Closed", all: "All" };
@@ -77,8 +77,8 @@ export function FindingPage({ id }: { id: string }) {
   const [form, setForm] = useState(BLANK);
   const [where, setWhere] = useState("");
   const [note, setNote] = useState("");
-  const [busy, setBusy] = useState(false);
-  const act = async (work: () => Promise<string>) => { setBusy(true); try { setNote(await work()); setOpen(null); await reload(); } catch (e) { setNote(message(e)); } setBusy(false); };
+  const [busy, setBusy] = useState(false), [rate, setRate] = useState<null | { severity: Severity; due: string; reason: string }>(null);
+  const act = async (work: () => Promise<string>) => { setBusy(true); try { setNote(await work()); setOpen(null); setRate(null); await reload(); } catch (e) { setNote(message(e)); } setBusy(false); };
   const move = (to: FindingStatus, said = BLANK) => act(async () => { await post(`/api/findings/${id}/move`, { ...said, to, expires: said.expires ? new Date(`${said.expires}T23:59:59`).toISOString() : null }); return `Status changed to ${to}.`; });
   if (!f) return <State error={error} loading />;
   const home = targets.data?.find((t) => t.id === f.target_id), r = f.refs;
@@ -96,7 +96,7 @@ export function FindingPage({ id }: { id: string }) {
       <form className="filters" onSubmit={(e) => { e.preventDefault(); void act(async () => { const x = await post<{ id: number }>(`/api/findings/${id}/retest`, { target_id: Number(aim) }); return `Retest queued as run ${x.id}.`; }); }}>
         <label>Test this version<select value={aim} onChange={(e) => setWhere(e.target.value)}>{versions.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select></label><button className="btn primary" disabled={busy || !aim}>Run retest</button></form>{targets.data && !aim && <p>No version of this target is approved, so nothing can be tested.</p>}</Panel>}
     <div className="cols"><div>
-      <Panel title="Why it matters"><p>{f.severity_reason || "The tool gave no reason."}</p></Panel>
+      <Panel title="Why it matters" side={may("reviewer") && <button className="btn small" onClick={() => { setNote(""); setRate({ severity: f.severity, due: "", reason: "" }); }}>Change severity or due date</button>}><p>{f.severity_reason || "The tool gave no reason."}</p></Panel>
       <Panel title="Evidence" side="Raw tool output, shown as text">{f.sources.map((s, i) => <details key={s.result_id} open={i === 0}><summary>{s.tool} <span className="mono dim">{s.rule}</span></summary><Fields value={s.detail} /><p className="btns"><a href={`#/run/${s.run_id}`}>Run {s.run_id}</a><Out href={`/api/evidence/${s.evidence_id}`}>Open raw evidence</Out></p></details>)}</Panel></div>
       <aside><Panel title="Details"><dl>
         <dt>Owner</dt><dd>{f.owner}</dd><dt>Due</dt><dd>{day(f.due_at)}</dd><dt>Found by</dt><dd>{f.tools.join(", ")}</dd><dt>First seen</dt><dd>{when(f.created_at)}</dd><dt>Last seen</dt><dd>{when(f.last_seen_at)}</dd>
@@ -110,5 +110,8 @@ export function FindingPage({ id }: { id: string }) {
       {open === "Closed" && <p>No passing retest exists, so this is recorded as not an issue, not as fixed.</p>}
       <label>{open === "Assigned" ? "Note (optional)" : "Reason"}<textarea required={open !== "Assigned"} maxLength={2000} rows={3} value={form.note} onChange={(e) => setForm({ ...form, note: e.target.value })} /></label>
       {note && <p role="alert" className="late">{note}</p>}<div className="buttons"><button type="button" className="btn" onClick={() => setOpen(null)}>Cancel</button><button className="btn primary" disabled={busy}>{VERB[open]}</button></div></form></Modal>}
+    {rate && <Modal title="Change severity or due date" onClose={() => setRate(null)}><form onSubmit={(e) => { e.preventDefault(); void act(async () => { await post(`/api/findings/${id}/rate`, { severity: rate.severity, reason: rate.reason, due: rate.due ? new Date(`${rate.due}T23:59:59`).toISOString() : null }); return "The severity and due date were saved."; }); }}><p>Tools leave the severity of this finding alone afterwards. The change stays in its history.</p>
+      <label>Severity<select value={rate.severity} onChange={(e) => setRate({ ...rate, severity: e.target.value as Severity })}>{["critical", "high", "medium", "low", "info"].map((s) => <option key={s} value={s}>{cap(s)}</option>)}</select></label><label>Due on (empty: the usual time for this severity)<input type="date" value={rate.due} onChange={(e) => setRate({ ...rate, due: e.target.value })} /></label>
+      <label>Reason<textarea required minLength={3} maxLength={2000} rows={3} value={rate.reason} onChange={(e) => setRate({ ...rate, reason: e.target.value })} /></label>{note && <p role="alert" className="late">{note}</p>}<div className="buttons"><button type="button" className="btn" onClick={() => setRate(null)}>Cancel</button><button className="btn primary" disabled={busy}>Save</button></div></form></Modal>}
   </>;
 }

@@ -36,6 +36,7 @@ class Target(Base):
     version: Mapped[str] = mapped_column(String(50))
     product: Mapped[str] = mapped_column(String(100), server_default="")  # targets of one product are versions of each other
     approved: Mapped[bool] = mapped_column(default=False, server_default="false")
+    changed_at: Mapped[datetime | None]  # when the address or model changed. Earlier runs tested something else
     max_runs_per_hour: Mapped[int] = mapped_column(server_default="60")
     max_requests_per_second: Mapped[int] = mapped_column(server_default="40")
     environment: Mapped[str] = mapped_column(String(20), server_default="practice")
@@ -140,6 +141,7 @@ class Finding(Base):
     category: Mapped[str] = mapped_column(String(30))
     severity: Mapped[str] = mapped_column(String(10))
     severity_reason: Mapped[str] = mapped_column(Text, server_default="")
+    rated_by: Mapped[str] = mapped_column(String(100), server_default="")  # a person who set the severity. Tools do not change it afterwards
     location: Mapped[str] = mapped_column(String(400), server_default="")
     refs: Mapped[dict] = mapped_column(server_default="{}")
     status: Mapped[str] = mapped_column(String(15), server_default="New")
@@ -195,9 +197,43 @@ class RegressionCase(Base):
     suite: Mapped[str] = mapped_column(String(20))
     project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"))
     case_id: Mapped[str] = mapped_column(String(100))
+    product: Mapped[str] = mapped_column(String(100), server_default="")  # of the agent that failed, as it was then
     spec: Mapped[dict]
     result_id: Mapped[int] = mapped_column(ForeignKey("results.id"))
     created_by: Mapped[str] = mapped_column(String(100))
+    at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class Suite(Base):
+    """One version of the tests a team wrote for its own product. The newest approved version applies. Built-in suites fit only the practice agent."""
+    __tablename__ = "suites"
+    __table_args__ = (CheckConstraint("kind IN ('quality', 'security')", name="ck_suites_kind"), UniqueConstraint("project_id", "product", "kind", "version", name="uq_suites_version"))
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"))
+    product: Mapped[str] = mapped_column(String(100))
+    kind: Mapped[str] = mapped_column(String(20))
+    version: Mapped[int]
+    cases: Mapped[list] = mapped_column(JSONB)
+    note: Mapped[str] = mapped_column(Text, server_default="")
+    created_by: Mapped[str] = mapped_column(String(100))
+    created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    approved_by: Mapped[str] = mapped_column(String(100), server_default="")
+    at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class RetiredCase(Base):
+    """A regression test that is no longer asked. The test itself stays readable."""
+    __tablename__ = "retired_cases"
+    regression_id: Mapped[int] = mapped_column(ForeignKey("regression_cases.id"), primary_key=True)
+    reason: Mapped[str] = mapped_column(Text)
+    actor: Mapped[str] = mapped_column(String(100))
+    at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class EvidenceRemoved(Base):
+    """A file that was removed after its time, see prune.py. Its record and hash stay in `evidence`."""
+    __tablename__ = "evidence_removed"
+    evidence_id: Mapped[int] = mapped_column(ForeignKey("evidence.id"), primary_key=True)
     at: Mapped[datetime] = mapped_column(server_default=func.now())
 
 

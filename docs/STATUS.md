@@ -1,6 +1,6 @@
 # Status
 
-Updated 2026-12-24. Everything under "Works" was run on the development machine: Windows 11, 16 GB of
+Updated 2026-12-25. Everything under "Works" was run on the development machine: Windows 11, 16 GB of
 memory, Podman, and one small local model (`ibm/granite4:tiny-h`).
 
 ## Milestones
@@ -12,19 +12,21 @@ memory, Podman, and one small local model (`ibm/granite4:tiny-h`).
 | M4 Remaining tools | Done except Promptfoo's red team generator (see "Needs the owner"), reviewed |
 | M5 Enterprise | Done and reviewed |
 | M6 Hardening | Done and reviewed. Two reviewers who had not worked on it read everything. Their findings are fixed. Later three more read the whole platform: 35 reports, all fixed or answered in D45. |
+| M7 Ready for other teams | Done. A review of the plan found 15 gaps, and a review of the new code found 10 bugs. All are fixed (D46 to D50). |
 
 ## Works
 | Check | Result |
 |---|---|
-| Server tests | 272 pass on Windows. On Linux, in the server image, 226 passed and 1 was skipped before the tool dashboards were added. They were not repeated there. |
-| Browser tests | 39 pass, with real tools on a separate database. They include accessibility rules (axe) on 21 pages in light and dark at 1440 and 390 pixels, and a walk through with only the keyboard. |
-| Sign-on | 17 checks with a real local Keycloak and all four roles. Run before the last fixes. The server setup signs in with Keycloak too, and was run after them. |
-| Server setup | 50 checks behind one HTTPS entry, with 10 tools really running on Linux. One failed (a tool could read the settings of the worker). It was fixed, and the check then passed in a shorter run with four of the tools. |
+| Server tests | 300 pass on Windows and 300 in the Linux server image. One is skipped on each, because it belongs to the other system. |
+| Browser tests | 45 pass, with real tools on a separate database. They include accessibility rules (axe) on 21 pages in light and dark at 1440 and 390 pixels, a walk through with only the keyboard, and an agent tested with a suite written in the browser. |
+| Sign-on | 17 checks with a real local Keycloak and all four roles. Repeated after M6, before M7. The server setup signs in with Keycloak too. |
+| Server setup | All checks passed in containers on Linux with sign-on, HTTPS, backup and restore into an empty server. The final code ran with Gitleaks, Inspect, Phoenix, Promptfoo and MCP Inspector. An earlier version of M7 ran with nine tools. |
 | Clean install | From a new clone with the README, on Windows with Podman. Gitleaks, Trivy, Semgrep and Promptfoo gave the same results there. |
-| Backup | Restored into an empty database. All 253 evidence files were identical. A server setup was also emptied and restored from its encrypted file alone. |
+| Backup | Restored into an empty database with evidence, code targets and the hidden test set. All 315 evidence files were identical. A server setup was also emptied and restored from its encrypted file alone. |
+| Installing tools without a container engine | Nuclei templates and the OSV database were fetched inside the server image, as the server guide describes |
 | Isolation | The practice agent cannot reach the internet, the database, host files or other models |
-| Load | See [LOAD.md](LOAD.md). Measured before the last fixes. |
-| Own scanners on this repository | 95 reports, all accepted with a written reason, 0 open |
+| Load | See [LOAD.md](LOAD.md). Repeated on the final code. All limits held. |
+| Own scanners on this repository | 96 reports, all accepted with a written reason, 0 open |
 | Cancel | ZAP and Nuclei stop within 3 seconds and leave no container behind |
 
 ## What the tools measured
@@ -47,9 +49,11 @@ Small samples that we wrote ourselves. They show that the platform works, and ar
 
 ## Not tested
 - Slack, Jira, GitHub and a real mail server. The connections passed against local stand-ins only.
-- The daily, weekly and release workflows on GitHub. The pull request workflow runs there and passes.
+- The daily, weekly and agent release workflows on GitHub. The pull request workflow runs there and passes.
 - A sign-on service other than Keycloak, a public certificate (`PG_TLS=public`), and a real server.
 - On Linux: ZAP, Nuclei and OSV-Scanner (`scanners.yml`), DeepEval, PyRIT and NeMo Guardrails.
+- Keys against a real model server or agent that asks for one. They passed against local stand-ins.
+- Inspect, PyRIT and DeepEval on an agent other than the practice agent. They refuse it (D46).
 - Docker Desktop and Docker Engine. Everything ran on Podman.
 - Wall mode by an automated test. Fullscreen needs a real window.
 - Larger models, and more than one worker with real tools.
@@ -71,3 +75,4 @@ Small samples that we wrote ourselves. They show that the platform works, and ar
 1. `git switch main`, then read PLAN.md, this file and DECISIONS.md
 2. `git log --oneline -5` and `git status` to compare with this file
 3. Start the services listed in CLAUDE.md
+4. Continue with M8 in PLAN.md. The sandbox for each run comes first

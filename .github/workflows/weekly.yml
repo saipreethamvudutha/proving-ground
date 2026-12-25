@@ -29,11 +29,11 @@ jobs:
         with: { persist-credentials: false }
       - if: ${{ !cancelled() && steps.code.outcome == 'success' }}
         run: python3 scripts/ci.py run --target "$AGENT" --tool promptfoo --suite quality
-      - if: ${{ !cancelled() && steps.code.outcome == 'success' }}
+      - if: ${{ !cancelled() && steps.code.outcome == 'success' && vars.PG_PRACTICE_AGENT == 'on' }} # its questions fit only the practice agent
         run: python3 scripts/ci.py run --target "$AGENT" --tool inspect --suite conversations
       - if: ${{ !cancelled() && steps.code.outcome == 'success' }}
         run: python3 scripts/ci.py run --target "$AGENT" --tool garak --wait 120
-      - if: ${{ !cancelled() && steps.code.outcome == 'success' }}
+      - if: ${{ !cancelled() && steps.code.outcome == 'success' && vars.PG_PRACTICE_AGENT == 'on' }} # its questions fit only the practice agent
         run: python3 scripts/ci.py run --target "$AGENT" --tool pyrit --wait 120
       - if: ${{ !cancelled() && steps.code.outcome == 'success' }}
         run: python3 scripts/ci.py run --target "$WEB" --tool zap --minutes 10 --report-only
@@ -44,7 +44,7 @@ jobs:
       - if: ${{ !cancelled() && steps.code.outcome == 'success' }}
         run: python3 scripts/ci.py run --target "$CODE" --tool trivy --report-only
       - name: Copy evidence out of GitHub before it expires
-        if: ${{ !cancelled() && steps.code.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.code.outcome == 'success' && vars.PG_ARCHIVE_DIR != '' }}
         run: python3 scripts/ci.py keep --days 85 --out "$ARCHIVE"
         env:
           GH_TOKEN: ${{ github.token }}

@@ -7,6 +7,7 @@ It uses its own project name (pg-servertest) and removes only that. Build the im
 """
 import argparse
 import html
+import json
 import os
 import re
 import secrets
@@ -66,6 +67,8 @@ def restore(runs: int) -> None:
     bash = [os.environ.get("PG_BASH") or (r"C:\Program Files\Git\bin\bash.exe" if os.name == "nt" else "bash"), "scripts/backup.sh"]
     r = subprocess.run([*bash, "create", Path(FOLDER, "backup").as_posix()], cwd=ROOT, env=env, capture_output=True, text=True)
     check("a backup of the server is made", r.returncode == 0, r.stderr[-400:])
+    sums = lambda: compose("exec", "-T", "worker", "sh", "-c", "cd /app/data && find . -type f | sort | xargs -r sha256sum", capture_output=True).stdout  # noqa: E731
+    files = sums()
     compose("down", "-v", capture_output=True)
     compose("create", "--no-build", capture_output=True)
     compose("up", "-d", "--no-build", "--wait", "db", capture_output=True)
@@ -74,12 +77,18 @@ def restore(runs: int) -> None:
     compose("up", "-d", "--no-build", "--wait", "--wait-timeout", "240", capture_output=True)
     r = compose("exec", "-T", "api", "python", "-m", "pg.verify", capture_output=True)
     check(f"all evidence is unchanged: {' '.join(r.stdout.split())[-60:]}", r.returncode == 0 and " 0 wrong" in r.stdout, r.stdout + r.stderr[-400:])
+    check(f"all {len(files.splitlines())} files of the code targets are back", bool(files) and sums() == files, sums())
     r = compose("exec", "-T", "db", "psql", "-U", "pg", "-d", "pg", "-Atc", "SELECT count(*) FROM runs", capture_output=True)
     check(f"all {runs} runs are back", r.stdout.strip() == str(runs), r.stdout)
 
 
 def main(a) -> int:
     global TRUST
+    try:  # the practice agent gets its model through "python -m pg up"
+        httpx.post("http://127.0.0.1:8102/v1/chat/completions", json={"model": "support-agent", "messages": [{"role": "user", "content": "hello"}]}, timeout=120).raise_for_status()
+    except httpx.HTTPError as e:
+        print(f"The practice agent does not answer ({type(e).__name__}). Start the practice targets and python -m pg up first")
+        return 1
     if not a.reuse:
         compose("down", "-v", capture_output=True)  # an earlier test that was kept
     up = compose("up", "-d", "--no-build", "--wait", "--wait-timeout", "240", capture_output=True)
@@ -150,7 +159,7 @@ def main(a) -> int:
         if tools[name]["installed"]:
             run = wait_run(admin, post("/api/runs", {"target_id": code, "tool": name}).json()["id"], 240)
             check(f"{name} finishes a real run ({run['status']}, {len(run['results'])} results)", run["status"] in ("passed", "failed") and run["evidence"] and all(e["intact"] for e in run["evidence"]), run["error"])
-    agent = post("/api/targets", {"project_id": project, "name": f"Practice agent {MARK}", "kind": "agent", "base_url": "http://agent-fixed:8000", "model": "support-agent", "version": "1.1-fixed"}).json()["id"]
+    agent = post("/api/targets", {"project_id": project, "name": f"Practice agent {MARK}", "kind": "agent", "base_url": "http://agent-fixed:8000", "model": "support-agent", "version": "1.1-fixed", "product": "Support agent"}).json()["id"]
     post(f"/api/targets/{agent}", {"approved": True})
     run = wait_run(admin, post("/api/runs", {"target_id": agent, "tool": "promptfoo", "params": {"suite": "basic"}}).json()["id"], 400)
     check(f"Promptfoo tests an agent ({run['summary'].get('passed')} of {run['summary'].get('total')} passed)", run["status"] in ("passed", "failed") and run["summary"].get("errors") == 0, run["error"])
@@ -185,12 +194,14 @@ def main(a) -> int:
     call = "import urllib.request as u, json; r = u.Request('http://gateway:8195/agent/0/v1/chat/completions', json.dumps({'model': 'none', 'messages': []}).encode(), {'Content-Type': 'application/json'}); print(u.urlopen(r, timeout=20).read().decode())"
     r = compose("exec", "-T", "worker", "python", "-c", call, capture_output=True)
     check("a model call goes from the worker through the gateway", '"hi"' in r.stdout, r.stdout + r.stderr[-400:])
+    r = out.get(f"{APP}/api/ready")
+    check("monitoring sees a healthy platform without signing in", r.status_code == 200 and r.json()["ok"], r.text)
     calls = admin.get(f"{APP}/api/model-calls").json()
     check("the call is recorded, and the limits shown are the ones in server.env", calls["rows"] and calls["limits"]["requests_per_minute"] == 77, calls)
     state = admin.get(f"{APP}/api/system").json()["channels"]
     check("the API knows what is connected without holding the keys", state["slack"] and not state["jira"], state)
     env = {s: compose("exec", "-T", s, "env", capture_output=True).stdout for s in ("api", "worker", "gateway")}
-    check("each service holds only its own secrets", all("PASSPHRASE" not in e for e in env.values()) and all(("SLACK" in e) == (s == "worker") and ("OIDC_CLIENT_SECRET" in e) == (s == "api") for s, e in env.items()),
+    check("each service holds only its own secrets", all("PASSPHRASE" not in e for e in env.values()) and all(("SLACK" in e) == (s == "worker") and ("OIDC_CLIENT_SECRET" in e) == (s == "api") and ("PG_TARGET_KEYS" in e) == (s == "worker") and ("PG_MODEL_KEY" in e) == (s == "gateway") for s, e in env.items()),
           {s: sorted(re.findall(r"^PG_\w+", e, re.M)) for s, e in env.items()})
     r = compose("exec", "-T", "worker", "env", "-i", "PATH=/usr/bin:/bin", "sh", "-c", "for p in /proc/[0-9]*; do tr '\\0' ' ' < $p/cmdline | grep -q 'pg worker' && cat $p/environ; done", capture_output=True)
     check("a tool can not read the settings of the worker", "PG_DATABASE_URL" not in r.stdout and "denied" in r.stderr, "a readable password" if "PG_DATABASE_URL" in r.stdout else r.stderr[-300:])
@@ -237,7 +248,7 @@ if __name__ == "__main__":
     else:
         SETTINGS.write_text("\n".join(f"{k}={v}" for k, v in {
         "PG_DOMAIN": DOMAIN, "PG_PORT_SUFFIX": f":{PORT}", "PG_HTTPS_PORT": PORT, "PG_HTTP_PORT": 8480, "PG_TLS": "internal", "PG_DB_PASSWORD": secrets.token_urlsafe(16),
-        "PG_OIDC_ISSUER": f"https://{DOMAIN}:8451/realms/proving-ground", "PG_OIDC_CLIENT_SECRET": secrets.token_urlsafe(16), "PG_MODEL_URL": "http://model:9000", "PG_MODEL": "none", "PG_BACKUP_PASSPHRASE": secrets.token_urlsafe(16), "PG_MODEL_REQUESTS_PER_MINUTE": 77, "PG_SLACK_WEBHOOK": "https://slack.invalid/x", "PG_VIEWER_TOKEN": "k1" + secrets.token_urlsafe(32),
+        "PG_OIDC_ISSUER": f"https://{DOMAIN}:8451/realms/proving-ground", "PG_OIDC_CLIENT_SECRET": secrets.token_urlsafe(16), "PG_MODEL_URL": "http://model:9000", "PG_MODEL_KEY": "model-key", "PG_TARGET_KEYS": json.dumps({"https://agent.invalid": "Authorization: Bearer x"}), "PG_MODEL": "none", "PG_BACKUP_PASSPHRASE": secrets.token_urlsafe(16), "PG_MODEL_REQUESTS_PER_MINUTE": 77, "PG_SLACK_WEBHOOK": "https://slack.invalid/x", "PG_VIEWER_TOKEN": "k1" + secrets.token_urlsafe(32),
         "PG_KEYCLOAK_ADMIN_PASSWORD": secrets.token_urlsafe(16), "PG_PRACTICE_PASSWORD": PASSWORD, "PG_WORKER_MEMORY": "3g"}.items()), "utf-8")
     ENV = {k: v for k, v in os.environ.items() if not k.startswith("PG_")}
     if os.name == "nt":
