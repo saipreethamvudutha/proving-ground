@@ -61,6 +61,7 @@ def test_zap_retest_that_cannot_repeat_the_request_proves_nothing(tmp_path):
 @pytest.mark.parametrize("error,code", [("Error: could not find the file /tmp/out.jsonl", 0), ("Error: connection reset", 125)])
 def test_a_report_that_was_lost_on_the_way_is_not_a_clean_scan(tmp_path, monkeypatch, capsys, error, code):
     CONNECTORS["nuclei"].command(RUN, WEB, tmp_path)
+    monkeypatch.setattr(container, "watch", lambda *a: 0)
     monkeypatch.setattr(container, "docker", lambda *a, **k: SimpleNamespace(returncode=int(a[0] == "cp" and ":" in a[1] and a[1].startswith("pg-run")), stderr=error, stdout=""))
     assert container.main(str(tmp_path / "box.json")) == code
     log = capsys.readouterr().out + "| Errors: 0 | Requests: 100/100 (100%)"
@@ -103,6 +104,7 @@ def test_containers_are_locked_down_and_have_no_way_out(tmp_path, monkeypatch):
     spec = json.loads((tmp_path / "box.json").read_text())
     assert spec["network"] == "pg-targets_isolated" and "@sha256:" in spec["image"]
     calls = []
+    monkeypatch.setattr(container, "watch", lambda *a: 0)
     monkeypatch.setattr(container, "docker", lambda *a, **k: calls.append(a) or SimpleNamespace(returncode=0, stderr="", stdout=""))
     assert container.main(str(tmp_path / "box.json")) == 0
     made = " ".join(next(c for c in calls if c[0] == "create"))

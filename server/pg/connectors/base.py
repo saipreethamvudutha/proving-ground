@@ -83,6 +83,7 @@ class Connector(ABC):
     timeout_s: int = 900  # used when nobody asks for another limit
     boxed: bool = False  # runs in a container that has to be removed after the job
     practice_only: bool = False  # its questions ask about the shop of the practice agent
+    only_product: str = ""  # the one product that its tests are written for
     own_kind: str = ""  # the kind of tests that a team can write for its own agent instead
     viewer: str = ""  # name in settings.viewers, when the official UI runs as a service
 

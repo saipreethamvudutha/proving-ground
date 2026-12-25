@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 
 from .. import container, intel
 from ..config import ROOT, settings
+from ..keys import SIGNED_IN
 from .base import Case, Command, Connector, Health, Outcome, gaps
 from .sandboxed import scope
 from .scanners import LEVEL, list_files, source_folder, vuln_title
@@ -25,6 +26,10 @@ def scan_place(target) -> tuple[str, str]:
     return settings.web_targets[target.base_url]
 
 
+FIRST = {"http://127.0.0.1:8104": ["/rest/products/search?q=apple"]}  # of the practice website
+LEAVES = r"(?i).*(log-?out|sign-?out|log-?off|change-?password|delete-?account).*"  # a scan with an account must not lose it
+
+
 class Boxed(Connector):
     category = "security"
     uses_model = False
@@ -32,6 +37,7 @@ class Boxed(Connector):
     image = version = ""
     memory_mb = 1500
     entrypoint = ""
+    user = ""  # empty means the one of the image
     _seen: dict[str, tuple[float, bool]] = {}
 
     def health(self) -> Health:
@@ -41,12 +47,12 @@ class Boxed(Connector):
             self._seen[self.image] = (time.monotonic(), ok)
         return Health(ok, self.version, "" if ok else f"Run scripts/install_tools.sh {self.name}, and check that the container engine is running")
 
-    def boxed_command(self, run, workdir: Path, args, copy_in, copy_out, network, ok_codes=(0,), env=None) -> Command:
+    def boxed_command(self, run, workdir: Path, args, copy_in, copy_out, network, ok_codes=(0,), env=None, secret=None) -> Command:
         (workdir / "box.json").write_text(json.dumps({
             "name": container.name_of(scope(), run.id, run.attempts or 1), "earlier": [container.name_of(scope(), run.id, n) for n in range(1, run.attempts or 1)], "scope": scope(), "image": self.image, "entrypoint": self.entrypoint, "args": args, "network": network,
-            "memory_mb": min(self.memory_mb, run.memory_mb), "timeout_s": run.timeout_s + 60, "copy_in": copy_in, "copy_out": copy_out, "env": env or {}}, indent=1), "utf-8")
+            "memory_mb": min(self.memory_mb, run.memory_mb), "timeout_s": run.timeout_s + 60, "copy_in": copy_in, "copy_out": copy_out, "env": env or {}, "secret_env": sorted(secret or {}), "user": self.user}, indent=1), "utf-8")
         return Command([sys.executable, "-m", "pg.container", "box.json"],
-                       env={"PYTHONPATH": str(ROOT / "server"), "USERPROFILE": str(workdir), "HOME": str(workdir)} | container.engine_env(), ok_codes=ok_codes)
+                       env={"PYTHONPATH": str(ROOT / "server"), "USERPROFILE": str(workdir), "HOME": str(workdir)} | container.engine_env() | (secret or {}), ok_codes=ok_codes)
 
     def orphans(self) -> list[tuple[int, int]]:
         return container.leftovers(scope())
@@ -75,7 +81,11 @@ class Zap(Boxed):
     def command(self, run, target, workdir):
         net, base = scan_place(target)
         minutes = self.minutes(run)
-        seeds = [("GET", f"{base}/rest/products/search?q=apple")]
+        session = getattr(run, "session", None)
+        if run.params.get("suite") == SIGNED_IN and session is None:
+            raise ValueError("this run has no test account")
+        # A spider can not find the addresses that only the scripts of a page call.
+        seeds = [("GET", f"{base}{p}") for p in [*FIRST.get(target.base_url, []), *(session.pages if session else [])]]
         for place in run.params.get("places") or []:  # a retest visits every address where the problem was
             method, uri = str(place.get("method")), str(place.get("uri"))
             if method not in ("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS") or not re.fullmatch(re.escape(base) + r"(/[^\s\"\\]{0,1000})?", uri):
@@ -87,9 +97,10 @@ class Zap(Boxed):
                 raise ValueError("unknown ZAP rule")
             only = {"policyDefinition": {"defaultThreshold": "off", "rules": [{"id": int(rule), "threshold": "medium", "strength": "medium"}]}}
         plan = {
-            "env": {"contexts": [{"name": "target", "urls": [base], "includePaths": [re.escape(base) + "/.*"]}],
+            "env": {"contexts": [{"name": "target", "urls": [base], "includePaths": [re.escape(base) + "/.*"], "excludePaths": [LEAVES] if session else []}],
                     "parameters": {"failOnError": True, "failOnWarning": False, "progressToStdout": True}},
-            "jobs": [{"type": "requestor", "requests": [{"url": u, "method": m} for m, u in dict.fromkeys(seeds)]},
+            "jobs": [*([{"type": "replacer", "rules": [{"description": "test account", "url": re.escape(base) + "/.*", "matchType": "req_header", "matchString": session.name, "matchRegex": False, "replacementString": "${PG_SESSION}"}]}] if session else []),
+                     *([{"type": "requestor", "requests": [{"url": u, "method": m} for m, u in dict.fromkeys(seeds)]}] if seeds else []),
                      {"type": "spider", "parameters": {"context": "target", "url": base, "maxDuration": 1}},
                      {"type": "passiveScan-wait", "parameters": {"maxDuration": 2}},
                      {"type": "activeScan", "parameters": {"context": "target", "maxScanDurationInMins": minutes, "threadPerHost": 4, "delayInMs": -(-4000 // target.max_requests_per_second)}, **only},
@@ -97,7 +108,7 @@ class Zap(Boxed):
                        for t, f in (("traditional-json", "zap.json"), ("traditional-html", "zap.html"))]]}
         (workdir / "plan.yaml").write_text(json.dumps(plan, indent=1), "utf-8")  # JSON is valid YAML
         return self.boxed_command(run, workdir, ["-Xmx900m", "-cmd", "-silent", "-autorun", "/tmp/plan.yaml"], [["plan.yaml", "/tmp/plan.yaml"]],
-                                  [["/home/zap/zap.json", "zap.json"], ["/home/zap/zap.html", "zap.html"]], net, ok_codes=(0, 1, 2))
+                                  [["/home/zap/zap.json", "zap.json"], ["/home/zap/zap.html", "zap.html"]], net, ok_codes=(0, 1, 2), secret={"PG_SESSION": session.value} if session else None)
 
     def files(self, workdir):
         return [workdir / "zap.json", workdir / "zap.html", workdir / "plan.yaml"]
@@ -118,7 +129,8 @@ class Zap(Boxed):
                     "identity": ["web", "zap", a["alertRef"]], "rule": a["pluginid"], "category": "web", "title": a["alert"], "severity": level,
                     "severity_reason": f"ZAP rates it {a['riskdesc']} (risk, then confidence)", "location": first[:390],
                     "refs": {"cwe": [f"CWE-{a['cweid']}"] if str(a.get("cweid", "-1")) not in ("-1", "0", "") else [], "url": f"https://www.zaproxy.org/docs/alerts/{a['alertRef']}/"}}))
-        jobs = {j: bool(re.search(rf"Job {j} finished", log)) for j in ("requestor", "spider", "activeScan")}
+        asked = '"requestor"' in (workdir / "plan.yaml").read_text("utf-8") if (workdir / "plan.yaml").is_file() else True
+        jobs = {j: bool(re.search(rf"Job {j} finished", log)) for j in ("requestor", "spider", "activeScan") if j != "requestor" or asked}
         problems = [f"{j} did not finish" for j, ok in jobs.items() if not ok] + re.findall(r"^\s*(Job \w+ failed.*|Error sending message.*)$", log, re.M)[:3]
         pages = int(m[1]) if (m := re.search(r"spider found (\d+) URLs", log)) else 0
         if not pages:
@@ -144,6 +156,7 @@ class Zap(Boxed):
 class Nuclei(Boxed):
     name, title, version = "nuclei", "Nuclei", "3.11.1"
     target_kind = "web"
+    user = "10001:10001"
     image = "docker.io/projectdiscovery/nuclei@sha256:582d5546902e67052097cb2d07296c642d50a1afc5e44623cb038845df9a32eb"
 
     def health(self):
@@ -159,7 +172,7 @@ class Nuclei(Boxed):
             if not re.fullmatch(r"[\w.-]{1,150}", rule):
                 raise ValueError("unknown template name")
             args += ["-template-id", rule]
-        return self.boxed_command(run, workdir, args, [[str(settings.tools_dir / "nuclei-templates/http"), "/tpl"]], [["/tmp/out.jsonl", "nuclei.jsonl"]], net)
+        return self.boxed_command(run, workdir, args, [[str(settings.tools_dir / "nuclei-templates/http"), "/tpl"]], [["/tmp/out.jsonl", "nuclei.jsonl"]], net, env={"HOME": "/tmp"})
 
     def files(self, workdir):
         return [workdir / "nuclei.jsonl"]

@@ -22,7 +22,7 @@ from urllib.parse import unquote, urljoin
 
 import httpx
 
-from .container import LABEL, docker, engine_env
+from .container import LABEL, cpus, docker, engine_env
 
 HEAD = struct.Struct(">cII")
 CHUNK = 1 << 16
@@ -194,8 +194,8 @@ class Box:
         room, say = self.spec["results_mb"] * 1048576, self.spec["results_mb"] * 1048576 // 2
         while (got := self.receive()) is not None:
             kind, number, data = got
-            if self.denied > MAX_DENIED:
-                raise RuntimeError(f"ended, because the tool tried more than {MAX_DENIED} requests that are not allowed")
+            if self.denied > (most := self.spec.get("max_denied", MAX_DENIED)):
+                raise RuntimeError(f"ended, because the tool tried more than {most} requests that are not allowed")
             if kind == b"L":
                 self.told += len(data)
                 if self.told > say:
@@ -280,12 +280,6 @@ class Sender(io.RawIOBase):
     def write(self, data):
         self.box.send(b"F", 0, bytes(data))
         return len(data)
-
-
-def cpus() -> list[str]:
-    """Four at most. An engine refuses more than it has, and a rootless one may not be able to limit them."""
-    said = docker("info", "--format", "{{.NCPU}} {{.CPUCfsQuota}}", capture_output=True, timeout=20).stdout.split()
-    return ["--cpus", str(min(4, int(said[0])))] if len(said) == 2 and said[0].isdigit() and said[1] == "true" else []
 
 
 def main(path: str) -> int:

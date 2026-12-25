@@ -9,6 +9,9 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
+
+from .clean import hide, parts_of
 
 LABEL = "provingground.db"
 MISSING = "the tool did not write"
@@ -53,12 +56,45 @@ def leftovers(scope: str) -> list[tuple[int, int]]:
     return [(int(n[1]), int(n[2])) for n in names if n]
 
 
+def cpus() -> list[str]:
+    """Four at most. An engine refuses more than it has, and a rootless one may not be able to limit them."""
+    said = docker("info", "--format", "{{.NCPU}} {{.CPUCfsQuota}}", capture_output=True, timeout=20).stdout.split()
+    return ["--cpus", str(min(4, int(said[0])))] if len(said) == 2 and said[0].isdigit() and said[1] == "true" else []
+
+
+def watch(name: str, timeout: int, secret: list[bytes]) -> int:
+    """Start the container and show what it prints, without the secrets."""
+    argv, env = [shutil.which("docker") or "docker", "start", "-a", name], os.environ | engine_env()
+    if not secret:
+        return subprocess.run(argv, env=env, timeout=timeout).returncode
+    with subprocess.Popen(argv, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as p:
+        ended = []
+        late = threading.Timer(timeout, lambda: (ended.append(1), p.kill()))
+        late.start()
+        try:
+            for line in p.stdout:
+                sys.stdout.buffer.write(hide(line, secret))
+                sys.stdout.buffer.flush()
+            code = p.wait()
+        finally:
+            late.cancel()
+        if ended:
+            raise subprocess.TimeoutExpired(argv, timeout)
+        return code
+
+
 def main(path: str) -> int:
     spec = json.load(open(path, encoding="utf-8"))
     name = spec["name"]
     docker("rm", "-f", name, *spec.get("earlier", []), capture_output=True)
-    limits = ["--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--pids-limit", "512", "--memory", f"{spec['memory_mb']}m", "--network", spec["network"]]
+    limits = ["--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--pids-limit", "512", "--memory", f"{spec['memory_mb']}m", "--memory-swap", f"{spec['memory_mb']}m", *cpus(), "--network", spec["network"],
+              *(["--user", spec["user"]] if spec.get("user") else [])]
     env = [x for k, v in spec.get("env", {}).items() for x in ("-e", f"{k}={v}")]
+    secrets = spec.get("secret_env", [])  # only the names stand here. The values come from the environment of this process
+    env += [x for k in secrets for x in ("-e", k)]
+    secret = sorted({p for k in secrets for p in parts_of(os.environ.get(k, "")) if p}, key=len, reverse=True)
+    if spec["network"] != "none" and docker("network", "inspect", "--format", "{{.Internal}}", spec["network"], capture_output=True).stdout.strip() != "true":
+        print(f"note: the network {spec['network']} is not closed, so only your firewall keeps the scanner at its target", flush=True)
     entry = ["--entrypoint", spec["entrypoint"]] if spec.get("entrypoint") else []
     try:
         made = docker("create", "--name", name, "--label", f"{LABEL}={spec['scope']}", "--pull", "never", *limits, *env, *entry, spec["image"], *spec["args"],
@@ -71,7 +107,7 @@ def main(path: str) -> int:
                 print("could not copy files into the container", flush=True)
                 return 125
         try:
-            code = docker("start", "-a", name, timeout=spec["timeout_s"]).returncode
+            code = watch(name, spec["timeout_s"], secret)
         except subprocess.TimeoutExpired:
             print("the container did not end in time", flush=True)
             return 124
@@ -82,6 +118,11 @@ def main(path: str) -> int:
                 print(f"{MISSING if never else 'could not copy'} {src}: {(got.stderr or '').strip()[-300:]}", flush=True)
                 if not never:
                     return 125
+            elif secret and os.path.isfile(dst):
+                with open(dst, "rb") as f:
+                    data = hide(f.read(), secret)
+                with open(dst, "wb") as f:
+                    f.write(data)
         return code
     finally:
         docker("rm", "-f", name, capture_output=True)

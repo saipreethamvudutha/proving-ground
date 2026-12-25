@@ -37,6 +37,7 @@ class Inspector(Sandboxed):
     title = "MCP Inspector"
     category = "security"
     target_kind = "mcp"
+    only_product = "Notes MCP server"  # evals/mcp.json asks for the tools of the practice server
     uses_model = False
     # Its web app can start any program on this machine and connect anywhere, so only its command line is used.
     official_ui = None

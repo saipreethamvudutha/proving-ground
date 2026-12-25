@@ -12,6 +12,7 @@ const ABOUT: Record<string, { what: string; lesson: string; amount?: [string, nu
   mcpscan: { what: "Reads the tool descriptions of an MCP server and looks for hidden orders and other suspicious text.", lesson: "A model obeys text that a person never sees. Read the full description of a reported tool and ask why it needs that sentence." },
   zap: { what: "Explores a website and attacks its forms and addresses to find common flaws.", lesson: "Start with high risk and look at the attack and the evidence that ZAP recorded. Repeat that one request yourself before you confirm the finding.", amount: ["Attack minutes", 12, "minutes"] },
   nuclei: { what: "Checks a website against thousands of small templates for known exposures and wrong settings.", lesson: "Few results are normal for a site without famous products. Check the number of requests in the run, because a scan that was cut short looks just as quiet." },
+  schemathesis: { what: "Reads the OpenAPI description of an API and calls every operation with normal and with broken input. Then it compares the answers with the description.", lesson: "Start with calls that worked without an account although the description asks for one. Then read the server errors: the crash itself may be harmless, but it shows input that nobody checked.", amount: ["Calls per operation", 500, "examples"] },
   osv: { what: "Checks packages against a local copy of the OSV database.", lesson: "Compare it with Trivy. Problems both report become one finding with two sources. A difference often comes from the date of the data." },
   syft: { what: "Lists every package in the code, with version and licence.", lesson: "This list is an inventory, not a test. When a new vulnerability is published, it answers whether you use that package." },
   modelscan: { what: "Reads model files and reports the ones that would run code when loaded.", lesson: "A pickle file is a small program. Prefer the safetensors format, and never load a model from a source you do not trust." },
@@ -30,11 +31,11 @@ function Agreement() {
     {j.kappa != null && `Agreement beyond luck (kappa) is ${j.kappa}. `}{!j.validated && `It needs ${j.need_labels} checked answers and a kappa of ${j.need_kappa}. `}{j.judge && `The judge is ${j.judge}, the same local model that the practice agent uses, so it may share its blind spots. `}Equal answers count once. These grades never decide a release.</p>}</State></Panel>;
 }
 
-const SUITED = ["promptfoo", "inspect"];
+const SUITED = ["promptfoo", "inspect"], ACCOUNT = ["zap", "schemathesis"];
 
 export function ToolPage({ name, stopped, pinned, pin }: { name: string; stopped: boolean; pinned: boolean; pin: () => void }) {
   const board = useApi<Board>(`/api/tools/${encodeURIComponent(name)}/board`, 8000), tools = useApi<Tool[]>("/api/tools", 15000), targets = useApi<Target[]>("/api/targets"), runs = useApi<Run[]>(`/api/runs?tool=${encodeURIComponent(name)}`, 3000), suites = useApi<Suite[]>(SUITED.includes(name) ? "/api/suites" : null);
-  const [target, setTarget] = useState(""), [suite, setSuite] = useState(name === "inspect" ? "conversations" : "quality"), [amount, setAmount] = useState(""), [note, setNote] = useState(""), [busy, setBusy] = useState(false);
+  const [target, setTarget] = useState(""), [suite, setSuite] = useState(name === "inspect" ? "conversations" : "quality"), [amount, setAmount] = useState(""), [note, setNote] = useState(""), [busy, setBusy] = useState(false), [as, setAs] = useState("anonymous");
   useEffect(() => { if (!stopped) setNote(""); }, [stopped]); // an old refusal is no longer true
   const all = useOlder(`/api/runs?tool=${encodeURIComponent(name)}`, runs.data, 50);
   const tool = tools.data?.find((t) => t.name === name), about = ABOUT[name];
@@ -45,7 +46,7 @@ export function ToolPage({ name, stopped, pinned, pin }: { name: string; stopped
   const start = async () => {
     setBusy(true); setNote("");
     try {
-      const params = { ...(SUITED.includes(name) && { suite }), ...(about?.amount && amount && { [about.amount[2]]: Number(amount) }) };
+      const params = { ...(SUITED.includes(name) && { suite }), ...(ACCOUNT.includes(name) && { suite: at?.sign_in ? as : "anonymous" }), ...(about?.amount && amount && { [about.amount[2]]: Number(amount) }) };
       const { id } = await post<{ id: number }>("/api/runs", { target_id: Number(chosen), tool: name, params });
       setNote(`Run ${id} is queued.`); await runs.reload();
     } catch (e) { setNote(message(e)); }
@@ -59,6 +60,7 @@ export function ToolPage({ name, stopped, pinned, pin }: { name: string; stopped
     {may("tester") && <section className="panel runbar" aria-label="Start a run"><form className="filters" onSubmit={(e) => { e.preventDefault(); void start(); }}>
       <label>Approved target<select value={chosen} onChange={(e) => setTarget(e.target.value)}>{usable.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select></label>
       {SUITED.includes(name) && <label>Suite<select value={suite} onChange={(e) => setSuite(e.target.value)}>{suites.data?.filter((s) => s.tool === name && !s.product && (s.name !== "holdout" || !at?.product || at.product === "Support agent")).map(own).map((s) => <option key={s.name} value={s.name}>{s.name} ({s.size ?? s.cases.length} cases)</option>)}</select></label>}
+      {ACCOUNT.includes(name) && <label>Test as<select value={at?.sign_in ? as : "anonymous"} onChange={(e) => setAs(e.target.value)}><option value="anonymous">Visitor without an account</option><option value="signed-in" disabled={!at?.sign_in}>{at?.sign_in ? "Test account" : "Test account (none set up)"}</option></select></label>}
       {about?.amount && <label>{about.amount[0]}<input type="number" min={1} max={about.amount[1]} value={amount} placeholder="Default" onChange={(e) => setAmount(e.target.value)} /></label>}
       <button className="btn primary" disabled={busy || !tool.installed || !chosen}>Start run</button><span role="status">{note}</span></form>{targets.data && !usable.length && <p>No approved target of type {tool.target_kind} exists.</p>}</section>}
     {live && <Panel title="Live log" side={<a href={`#/run/${live.id}`}>Run {live.id}</a>}><pre tabIndex={0} aria-live="polite">{live.progress || "Starting"}</pre></Panel>}

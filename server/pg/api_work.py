@@ -178,7 +178,7 @@ def retest(finding_id: Id, body: Retest, me: Me, s: DbSession = Db):
         detail = s.get(Result, source.result_id).detail
         params |= {"case": source.rule, "rule": source.rule, "places": [{"method": x.get("method"), "uri": x.get("uri"), "attack": bool(x.get("attack"))} for x in detail.get("examples") or []],
                    "all_places": detail.get("places")}
-    elif old.tool == "nuclei":
+    elif old.tool in ("nuclei", "schemathesis"):
         params |= {"case": source.rule, "rule": source.rule}
     run = queue.enqueue(s, target_id=target.id, tool=old.tool, category=old.category, trigger=me.trigger, actor=me.name, user_id=me.user_id or me.behalf_of, params=params,
                         timeout_s=max(old.timeout_s, CONNECTORS[old.tool].timeout_s))

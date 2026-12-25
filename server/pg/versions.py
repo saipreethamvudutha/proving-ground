@@ -8,7 +8,7 @@ from .models import Target
 
 
 # Where each kind of target reports its version. The web address is Juice Shop's own.
-ASK = {"agent": "/health", "mcp": "/health", "web": "/rest/admin/application-version"}
+ASK = {"agent": "/health", "mcp": "/health", "web": "/rest/admin/application-version", "api": ""}  # the address of an API is its own description
 
 
 class VersionMismatch(Exception):
@@ -16,16 +16,17 @@ class VersionMismatch(Exception):
 
 
 def about(target: Target) -> dict | None:
-    """What the target tells about itself. An ordinary website has no such address, which gives None. Agents and MCP servers must have one."""
+    """What the target tells about itself. An ordinary website has no such address, and an API described in YAML is not read here, which gives None. Agents and MCP servers must have one."""
     try:
         r = httpx.get(target.base_url + ASK[target.kind], timeout=10)
     except httpx.HTTPError as exc:
         raise VersionMismatch(f"target did not report its version: {type(exc).__name__}") from None
     try:
         told = r.json()
+        told = told["info"] if target.kind == "api" else told
         return {"version": str(told["version"]), "model": str(told.get("model") or "")}
     except (ValueError, KeyError, TypeError) as exc:
-        if target.kind == "web" and r.status_code < 500:
+        if target.kind in ("web", "api") and r.status_code < 500:
             return None
         raise VersionMismatch(f"target did not report its version: {type(exc).__name__}") from None
 

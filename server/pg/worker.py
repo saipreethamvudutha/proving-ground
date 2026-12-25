@@ -167,13 +167,13 @@ class Worker:
         health = tool.health() if tool else None
         if not health or not health.installed:
             return self._finish(run, "error", f"tool not installed: {run.tool}. {health.message if health else ''}")
-        with keys.door(target):
+        with keys.door(target, run):
             self._test(run, tool, target, health, work, logfile, lease)
 
     def _test(self, run: Run, tool: Connector, target: Target, health, work: Path, logfile: Path, lease: Lease) -> None:
         # The version may have changed while the run waited, so the one that is tested now is recorded.
         about = {"tool_version": health.version, "target_version": target.version, **versions.check(target, tool.uses_model, run)}
-        verified = target.kind != "web" or versions.reported(target) is not None
+        verified = target.kind not in ("web", "api") or versions.reported(target) is not None
 
         stop = self._supervise(run, tool.command(run, target, work), work, logfile, lease)
         if lease.state == "lost":
@@ -188,6 +188,8 @@ class Worker:
         if (gone := work / "left-out.json").is_file():
             names = json.loads(gone.read_text("utf-8"))
             outcome.summary["partial"] = f"{outcome.summary.get('partial', '')} {len(names)} links or special files in the source were not checked, for example {str(names[0])[:200]}.".strip()
+        if run.session and not run.session.alive():
+            outcome.summary["partial"] = f"{outcome.summary.get('partial', '')} The test account was signed out during the test, so later requests may have run without it.".strip()
         if not verified:
             outcome.summary["version_unverified"] = True
         try:  # a target that fell over during the test gives quiet results that look good

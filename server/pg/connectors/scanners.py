@@ -82,7 +82,8 @@ class Semgrep(Sandboxed, Scanner):
     name, title, version = "semgrep", "Semgrep", pinned("semgrep")
     report = "semgrep.json"
     source_keys = ("lines", "metavars", "dataflow_trace", "fix")
-    rules = ("python", "dockerfile/security")
+    rules = ("python", "javascript", "typescript", "java", "go", "ruby", "php", "csharp", "kotlin", "dockerfile/security", "yaml/github-actions/security", "yaml/kubernetes/security", "yaml/docker-compose/security")
+    kinds = (".py", ".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".java", ".go", ".rb", ".php", ".cs", ".kt")  # a file of these that was not read is a gap
 
     def command(self, run, target, workdir):
         folder = source_folder(target)
@@ -113,7 +114,7 @@ class Semgrep(Sandboxed, Scanner):
         scanned = {inside(p, folder) for p in data["paths"]["scanned"]}
         partly = {inside(e["path"], folder) for e in data["errors"] if e.get("path")}  # for example a line it could not parse
         present = list_files(folder)
-        partly |= {f for f in present - scanned if f.endswith(".py") or Path(f).name == "Dockerfile"}  # what the rules are made for
+        partly |= {f for f in present - scanned if f.endswith(self.kinds) or Path(f).name == "Dockerfile"}
         bad = [e for e in data["errors"] if e.get("level") == "error"]
         commit = (ROOT / "tools/semgrep-rules.commit").read_text().strip()[:12]
         return Outcome(cases, {"files": len(scanned), **gaps(partly)}, f"semgrep-rules@{commit}", checked=len(scanned),
