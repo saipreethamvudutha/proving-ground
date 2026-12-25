@@ -118,3 +118,17 @@ reviews show that its scope is not enforced and that decoys took over its contai
 | 8.7 | Git history, container images and pages behind a sign-in are scanned |
 | 8.8 | Inspect, PyRIT and DeepEval test agents other than the practice agent |
 | 8.9 | Evidence manifests are signed, and the activity log can be streamed to another system |
+
+## M9 Evidence for audits such as SOC 2 (set aside by the owner on 2026-12-25)
+
+We collect and link evidence. We never claim compliance: only an independent auditor decides that.
+
+| # | Acceptance check |
+|---|---|
+| 9.1 | A control page lists each control with its newest evidence, owner, due date and gaps. "No evidence" is never shown as fulfilled |
+| 9.2 | Access reviews are planned, record a decision for each person, and show missed ones |
+| 9.3 | Prowler checks cloud accounts, and Kubescape checks clusters, each with read-only access |
+| 9.4 | Dependency-Track follows the package lists of all released versions |
+| 9.5 | OpenSSF Scorecard and branch protection show how changes are reviewed |
+| 9.6 | A report of an outside penetration test can be stored, with its findings, repairs and retests |
+| 9.7 | The evidence of a period is one signed package that an auditor can check without access to the platform |
