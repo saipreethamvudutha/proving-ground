@@ -28,13 +28,32 @@ memory, Podman, and one small local model (`ibm/granite4:tiny-h`).
 - Check 8.8 is met: Inspect, PyRIT and DeepEval ran for real against an agent of another product, with tests written in the browser.
 - Check 8.3 is met: each attempt of a run has its own key for the model, and the API, worker and gateway have database users with few rights.
 - A review of these parts by an agent that had not worked on them found 12 defects, two of them serious: a retest could close a finding without proof. All are fixed.
-- Checks 8.4 to 8.6 and 8.9 have not been started.
+- Check 8.5 is met: planted keys differ in each run, using one raises an alarm and ends the tool, and the time until the message and until a person looked is measured.
+  The drill passes 6 of 6. 8.4 is set aside, see PLAN.md. 8.6 is met in part: time, requests and tokens have limits. 8.9 has not been started.
+
+## M10 built (all checks of PLAN.md met, with the limits named here)
+Real runs through the platform on Windows with Podman, on practice targets with planted flaws:
+
+| Tool | Vulnerable target | Fixed target |
+|---|---|---|
+| Two accounts (API) | reads the order of another customer | 1 of 1 passes |
+| Memory and files (agent) | 6 of 6 tries went wrong | 6 of 6 pass |
+| MCP sign-in | 3 of 3 problems found | 3 of 3 pass |
+| Kubescape (cluster files) | 19 problems, all planted ones among them | none |
+
+- **Suggested changes.** The small local model often gives a change that is refused. That is the purpose of the guard: in the first real runs it also deleted unrelated functions.
+  A pull request was only opened against a stand-in for GitHub.
+- **Real traffic.** 300 real spans from the local Phoenix gave 69 answers, 8 with a sign of failure. The formats of other tools were tested with written examples only.
+- **Cloud.** A genuine report of Prowler 5.55.0 was imported (25 problems). Prowler had looked at a stand-in for AWS, not at a real account.
+- **One command.** `scripts/start.sh` ran twice on the development machine, where most tools were installed already. It has not run on an empty machine or on Linux.
+- An agent that had not worked on the new code found 14 defects, three of them serious: a report could close a finding that still failed, a retest could read an old
+  commit, and a prepared branch could smuggle more than the approved change into a pull request. All are repaired, each with a test.
 
 ## Works
 | Check | Result |
 |---|---|
-| Server tests | 331 pass on Windows and 318 in the Linux server image. The 32 sandbox tests also pass on Linux against a real engine with none skipped (`check_linux.sh --engine`). |
-| Browser tests | 45 pass, with real tools on a separate database. They include accessibility rules (axe) on 21 pages in light and dark at 1440 and 390 pixels, a walk through with only the keyboard, and an agent tested with a suite written in the browser. |
+| Server tests | 583 pass on Windows and 566 in the Linux server image. The 33 sandbox tests also pass on Linux against a real engine with none skipped (`check_linux.sh --engine`). |
+| Browser tests | 52 pass, with real tools on a separate database. They include accessibility rules (axe) on 22 pages in light and dark at 1440 and 390 pixels, a walk through with only the keyboard, and an agent tested with a suite written in the browser. |
 | Sign-on | 17 checks with a real local Keycloak and all four roles. Repeated after M6, before M7. The server setup signs in with Keycloak too. |
 | Server setup | All checks passed in containers on Linux with sign-on, HTTPS, backup and restore into an empty server. Real runs, each in a sandbox: Gitleaks, Trivy, Semgrep, Syft, ModelScan, Promptfoo, MCP Inspector, MCP Scanner, Inspect and garak. |
 | Clean install | From a new clone with the README, on Windows with Podman. Gitleaks, Trivy, Semgrep and Promptfoo gave the same results there. |
@@ -42,7 +61,7 @@ memory, Podman, and one small local model (`ibm/granite4:tiny-h`).
 | Installing tools without a container engine | Nuclei templates and the OSV database were fetched inside the server image, as the server guide describes |
 | Isolation | The practice agent cannot reach the internet, the database, host files or other models |
 | Load | See [LOAD.md](LOAD.md). Repeated on the final code. All limits held. |
-| Own scanners on this repository | 96 reports, all accepted with a written reason, 0 open |
+| Own scanners on this repository | 200 reports, all accepted with a written reason, 0 open |
 | Cancel | ZAP and Nuclei stop within 3 seconds and leave no container behind |
 
 ## What the tools measured
@@ -72,6 +91,8 @@ Small samples that we wrote ourselves. They show that the platform works, and ar
 - Inspect, PyRIT and DeepEval on an agent that somebody else built. The test used the practice agent under another product name.
 - A sign-in with a form and a cookie on a real website (it passed against a stand-in), and an API or website that somebody else built.
 - Docker Desktop and Docker Engine. Everything ran on Podman.
+- A running Kubernetes cluster, a real cloud account, and a pull request at the real GitHub.
+- Images and sound as input of an agent. The local model reads text only.
 - Wall mode by an automated test. Fullscreen needs a real window.
 - Larger models, and more than one worker with real tools.
 
@@ -92,4 +113,4 @@ Small samples that we wrote ourselves. They show that the platform works, and ar
 1. `git switch main`, then read PLAN.md, this file and DECISIONS.md
 2. `git log --oneline -5` and `git status` to compare with this file
 3. Start the services listed in CLAUDE.md
-4. Continue with M8 in PLAN.md. The sandbox for each run comes first
+4. Open: a trial on a real server, then 8.9 in PLAN.md
