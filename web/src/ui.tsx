@@ -89,7 +89,7 @@ export function RunTable({ runs, label }: { runs: Run[]; label: string }) {
   return (
     <Table label={label} heads={["Run", "Target", "Status", "Result", "Started by", "Finished"]}>
       {runs.map((r) => <tr key={r.id}>
-        <td><a href={`#/run/${r.id}`}>Run {r.id}</a><small className="under">{r.tool === "sarif-import" ? "Imported SARIF" : r.tool}{r.params.suite && `, ${r.params.suite}`}</small></td><td className="cut">{r.target}<small className="under mono">{r.target_version}</small></td>
+        <td><a href={`#/run/${r.id}`}>Run {r.id}</a><small className="under">{r.tool === "traffic-import" ? "Imported traffic" : r.tool === "sarif-import" ? "Imported report" : r.tool}{r.params.suite && `, ${r.params.suite}`}</small></td><td className="cut">{r.target}<small className="under mono">{r.target_version}</small></td>
         <td><RunTag s={r.status} /></td><td className="cut"><a href={`#/run/${r.id}`}>{outcome(r)}</a>{r.summary.cases_total ? <Strip ok={r.summary.cases_ok ?? 0} total={r.summary.cases_total} /> : null}</td><td>{r.trigger} <Proof r={r} /></td><td>{when(r.finished_at)}<small className="under num">{took(r)}</small></td></tr>)}
     </Table>);
 }

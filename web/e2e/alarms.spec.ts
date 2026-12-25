@@ -10,7 +10,7 @@ test("a planted key raises an alarm, and a person writes down what it was", asyn
   const stranger = await playwright.request.newContext({ baseURL, extraHTTPHeaders: { Authorization: `Bearer ${key}` } });
   expect((await stranger.get("/api/runs")).status()).toBe(401);
   await stranger.dispose();
-  const row = page.getByRole("table", { name: "Alarms", exact: true }).getByRole("row", { name: /planted key Old settings/ });
+  const row = page.getByRole("region", { name: "Alarms", exact: true }).getByRole("row", { name: /planted key Old settings/ });
   await expect(row).toContainText("the API of the platform", { timeout: 15_000 });
   await row.getByRole("button").click();
   await page.getByLabel("What did you find?").fill("Our own test");
