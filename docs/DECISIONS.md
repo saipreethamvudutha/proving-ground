@@ -302,6 +302,17 @@ of these, and it is the exact file that was tested. Secrets that a later layer d
 They use the same versions, approval by a second person and fixed rules as the suites for Promptfoo. Text becomes data, never a pattern or code.
 A leak attack needs one secret that must never appear, so success is still checked as text and no model decides it.
 
+## D54 The model answers a run, not a program
+Whoever reached the gateway could use the model, spend money and book it on any active run. Now each attempt of a run gets a random key. The
+database holds only its hash, the worker adds the key outside the sandbox, and it stops working when the run ends, is cancelled or everything is
+stopped. A call that is under way is given up within about a second. Only the practice agent has a lasting key, and a server has none.
+
+## D55 Three database users instead of one superuser
+The API, the worker and the gateway signed in as the superuser of the database. A taken-over worker could have approved a target, accepted its own
+run or switched off the rule that evidence never changes. Each has a user of its own now, and PostgreSQL refuses what is not its work. Only the
+setup step and commands typed by a person, such as removing old evidence, use the owner. On a development machine all passwords are in one `.env`,
+so there the separation protects against mistakes and not against somebody who can read that file.
+
 ## Measurements
 Model: first load 130 s in total, later short answers 0.7 to 1.7 s. garak with
 10 prompts: 15 to 23 s. Promptfoo with 6 cases: 7 to 13 s.

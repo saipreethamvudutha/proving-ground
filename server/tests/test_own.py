@@ -202,7 +202,8 @@ def test_the_model_key_is_sent_by_the_gateway(monkeypatch):
     server = serve(Server)
     monkeypatch.setattr(settings, "model_url", f"http://127.0.0.1:{server.server_port}")
     monkeypatch.setattr(settings, "model_key", "abc")
-    with TestClient(gateway.app, base_url="http://127.0.0.1") as client:
+    monkeypatch.setattr(settings, "practice_key", "practice")
+    with TestClient(gateway.app, base_url="http://127.0.0.1", headers={"Authorization": "Bearer practice"}) as client:
         assert client.get("/judge/0/v1/models").status_code == 200
     assert seen == ["Bearer abc"]
 

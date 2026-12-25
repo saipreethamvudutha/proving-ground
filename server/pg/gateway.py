@@ -1,8 +1,11 @@
 """One door to the model server. It keeps the limits, retries only what can be retried, and writes down every call.
 
 Address: /{source}/{run id, or 0}/{path of the model server}. Answers are never cached, because repeated tests must stay independent.
+Each run has a key of its own, which works only while it runs. Number 0 is for the practice agent and needs PG_PRACTICE_KEY.
 """
 import asyncio
+import hashlib
+import hmac
 import json
 import random
 import time
@@ -19,7 +22,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .config import settings
 from .db import Session
-from .models import ModelCall, Run
+from .models import Control, ModelCall, Run
 
 SOURCES = ("agent", "guard", "judge", "attacker")
 POSTS, GETS = ("v1/chat/completions", "api/chat"), ("api/tags", "v1/models")
@@ -158,9 +161,34 @@ async def forward(client: httpx.AsyncClient, gate: Gate, path: str, body: dict |
     return r
 
 
-def owner(run_id: int) -> int | None:
+def owner(run_id: int, key: str) -> int | None:
+    """The project that pays for this call. Refuses what does not belong to a run that is going on."""
     with Session() as db:
-        return db.scalar(select(Run.project_id).where(Run.id == run_id, Run.status == "running"))
+        if db.scalar(select(Control.stopped).where(Control.id == 1)):
+            raise Refused(409, "everything was stopped", 60)
+        if not run_id:
+            if not settings.practice_key or not hmac.compare_digest(key.encode(), settings.practice_key.encode()):
+                raise Refused(401, "wrong key", 60)
+            return None
+        run = db.execute(select(Run.project_id, Run.status, Run.cancel_requested, Run.model_key_hash).where(Run.id == run_id)).first()
+    if run is None or not run.model_key_hash or not hmac.compare_digest(hashlib.sha256(key.encode()).hexdigest(), run.model_key_hash):
+        raise Refused(401, "wrong key", 60)
+    if run.status != "running" or run.cancel_requested:
+        raise Refused(409, "the run is not active", 60)
+    return run.project_id
+
+
+async def while_active(work, run_id: int, key: str):
+    """Gives up a call when its run ends or everything is stopped, so the model is free again within about a second."""
+    task = asyncio.ensure_future(work)
+    try:
+        while not (await asyncio.wait({task}, timeout=1))[0]:
+            await run_in_threadpool(owner, run_id, key)
+        return task.result()
+    finally:
+        if not task.done():
+            task.cancel()
+            await asyncio.wait({task})
 
 
 def spent(project: int | None) -> tuple[float, float]:
@@ -205,9 +233,10 @@ def health():
 async def call(source: str, run_id: int, path: str, request: Request):
     if source not in SOURCES or path not in (POSTS if request.method == "POST" else GETS) or not 0 <= run_id < 2**63:
         return JSONResponse({"error": {"message": "not found"}}, 404)
-    client, gate = request.app.state.client, request.app.state.gate
+    client, gate, key = request.app.state.client, request.app.state.gate, request.headers.get("authorization", "").removeprefix("Bearer ")
     if request.method == "GET":
         try:
+            await run_in_threadpool(owner, run_id, key)
             r = await forward(client, gate, path, None, lambda n: None)
         except Refused as x:
             return JSONResponse({"error": {"message": x.reason}}, x.status)
@@ -232,9 +261,7 @@ async def call(source: str, run_id: int, path: str, request: Request):
             gate.admit(project)
         tries = n
     try:
-        project = await run_in_threadpool(owner, run_id) if run_id else None
-        if run_id and project is None:
-            raise Refused(409, "the run is not active", 60)
+        project = await run_in_threadpool(owner, run_id, key)
         if settings.model_price_in or settings.model_price_out:
             total, mine = await run_in_threadpool(spent, project)
             if (settings.model_spend_per_day and total >= settings.model_spend_per_day) or (settings.project_spend_per_day and mine >= settings.project_spend_per_day):
@@ -242,7 +269,9 @@ async def call(source: str, run_id: int, path: str, request: Request):
         gate.admit(project)
         async with gate.slot(project):
             waited = time.monotonic() - began
-            r = await forward(client, gate, path, body, count)
+            if waited > 0.5:  # much can happen while standing in line
+                await run_in_threadpool(owner, run_id, key)
+            r = await while_active(forward(client, gate, path, body, count), run_id, key)
         status, out = r.status_code, Response(r.content, r.status_code, media_type="application/json")
         try:
             used = tokens(r.json()) if r.is_success else (0, 0)

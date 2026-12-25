@@ -96,7 +96,7 @@ The backup holds the database, the evidence, your code targets and the hidden te
 install them again as in step 2. Try a restore on another machine every few months.
 
 ## Updates
-1. Make a backup. 2. `git fetch` and check out the new tag. 3. `docker compose --env-file server.env build`
+1. Make a backup. 2. `git fetch` and check out the new tag, then run `python3 scripts/init_env.py --server`, which adds missing passwords and changes none. 3. `docker compose --env-file server.env build`
 4. `docker compose --env-file server.env up -d --wait`. The database is updated before the new version starts.
 To go back, restore the backup with the old version. Run
 `docker compose --env-file server.env run --rm tools feeds osv` weekly for new vulnerability data, and
@@ -111,8 +111,8 @@ bearer token; it then counts the project of that token. The command center shows
 ## Keeping and removing evidence
 Nothing is removed by itself. Decide how long you have to keep evidence, for example one year for SOC 2, then run:
 ```bash
-docker compose --env-file server.env exec worker python -m pg.prune --days 365          # only says what it would do
-docker compose --env-file server.env exec worker python -m pg.prune --days 365 --yes    # removes it for good
+docker compose --env-file server.env run --rm owner python -m pg.prune --days 365          # only says what it would do
+docker compose --env-file server.env run --rm owner python -m pg.prune --days 365 --yes    # removes it for good
 ```
 It removes raw files and the records of single model calls. Results, reviews, findings, the activity log and the hash of
 every file stay. Files stay too when something rests on them: an approved baseline, an open finding or accepted risk, a

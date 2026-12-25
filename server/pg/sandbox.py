@@ -83,7 +83,8 @@ class Rules:
 
 
 class Box:
-    def __init__(self, spec: dict, out: Path):
+    def __init__(self, spec: dict, out: Path, model_key: str = ""):
+        self.model_key = model_key  # stays outside: the tool never sees it
         self.spec, self.out, self.lock, self.code = spec, out, threading.Lock(), None
         self.log_lock, self.open, self.denied, self.told, self.left_out = threading.Lock(), {}, 0, 0, []
         self.rules = Rules(spec["routes"], spec["per_second"], spec["max_requests"])
@@ -117,6 +118,8 @@ class Box:
                 headers = [(str(k), str(v)) for k, v in ask["headers"] if str(k).lower() not in OURS]
                 route, url = self.rules.address(method, path)
                 self.rules.turn(route)
+                if route == "model":
+                    headers = [(k, v) for k, v in headers if k.lower() != "authorization"] + [("Authorization", f"Bearer {self.model_key}")]
                 self.note(n=number, method=method, path=path[:500], sent=len(body))  # before anything leaves
                 with self.client.stream(method, url, headers=headers, content=body) as r:
                     self.open[number] = r
@@ -287,7 +290,7 @@ def cpus() -> list[str]:
 
 def main(path: str) -> int:
     spec = json.loads(Path(path).read_text("utf-8"))
-    return Box(spec, Path.cwd()).run()
+    return Box(spec, Path.cwd(), os.environ.pop("PG_RUN_KEY", "")).run()  # gone before the engine is started
 
 
 if __name__ == "__main__":

@@ -72,7 +72,7 @@ class Site(BaseHTTPRequestHandler):
             self.wfile.flush()
             time.sleep(20)
             return
-        body = b"x" * 9_000_000 if self.path.endswith("/big") else (self.headers.get("Cookie") or self.path).encode()
+        body = b"x" * 9_000_000 if self.path.endswith("/big") else (str(self.headers.get("Authorization")) if self.path.endswith("/who") else self.headers.get("Cookie") or self.path).encode()
         self.send_response(302 if self.path.endswith("/away") else 200)
         self.send_header("Location", "http://169.254.169.254/")
         self.send_header("Set-Cookie", "sid=1")
@@ -105,7 +105,7 @@ def begin(image, tmp_path, code, **more):
     spec = {"name": name, "scope": "sandboxtest", "image": image, "argv": ["python", "tool.py"], "env": {}, "per_second": 100, "max_requests": 50, "memory_mb": 256, "work_mb": 64, "results_mb": 20,
             "routes": {"target": f"http://127.0.0.1:{site.server_port}", "model": f"http://127.0.0.1:{site.server_port}/judge/7"}, "copy_in": [["tool.py", "tool.py"]], "results": ["out"]} | more
     (tmp_path / "spec.json").write_text(json.dumps(spec))
-    return name, subprocess.Popen([sys.executable, "-m", "pg.sandbox", "spec.json"], cwd=tmp_path, env=os.environ | {"PYTHONPATH": str(ROOT / "server")}, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    return name, subprocess.Popen([sys.executable, "-m", "pg.sandbox", "spec.json"], cwd=tmp_path, env=os.environ | {"PYTHONPATH": str(ROOT / "server"), "PG_RUN_KEY": "key-of-the-run"}, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
 
 
 def there(name) -> bool:
@@ -181,6 +181,19 @@ os.makedirs('out'); json.dump(out, open('out/o', 'w'))
     assert box.returncode == 0, said
     out = json.loads((tmp_path / "out/o").read_text())
     assert out["first"] == "data: now\n" and out["wait"] < 5 and out["cookies"] == ["/a", "/a"] and out["cut"] == "broken off"
+
+
+def test_the_model_key_is_added_outside_and_only_for_the_model(image, tmp_path):
+    name, p = begin(image, tmp_path, """
+import json, os, pathlib, urllib.request
+ask = lambda path: urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:8900" + path, headers={"Authorization": "Bearer mine"}), timeout=20).read().decode()
+os.mkdir("out")
+json.dump([ask("/model/who"), ask("/target/who"), "PG_RUN_KEY" in os.environ], open("out/a.json", "w"))
+""")
+    out = p.communicate(timeout=60)[0]
+    assert p.returncode == 0, out
+    assert json.loads((tmp_path / "out/a.json").read_text()) == ["Bearer key-of-the-run", "Bearer mine", False]
+    assert "key-of-the-run" not in out + (tmp_path / "requests.jsonl").read_text()
 
 
 def test_streams_that_the_tool_left_do_not_block_the_next_request(image, tmp_path):

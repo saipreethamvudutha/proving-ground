@@ -11,6 +11,11 @@ from .config import ROOT, settings
 
 logging.basicConfig(level="INFO", format="%(asctime)s %(levelname)s %(name)s %(message)s")
 what = sys.argv[1] if len(sys.argv) > 1 else ""
+if what in ("api", "worker", "gateway"):
+    from . import dbusers
+    settings.database_url = dbusers.address(what)  # before anything connects
+    if not settings.database_url.startswith("postgresql+psycopg://proving_ground_"):
+        logging.warning("the %s signs in to the database as its owner. Run scripts/init_env.py and python -m pg.dbusers", what)
 if needs := {"guard": "nemo", "inspect-ui": "inspect", "phoenix": "phoenix"}.get(what):
     from .connectors.base import venv_python
     if not venv_python(needs).is_file():
@@ -42,7 +47,7 @@ elif what == "gateway":
 elif what == "relay":
     from .config import read_env
     env = read_env()
-    os.environ |= {"PG_RELAY_TOKEN": env["PG_RELAY_TOKEN"], "MODEL": env["PG_MODEL"], "MODEL_UPSTREAM": f"{settings.gateway_url}/agent/0"}
+    os.environ |= {"PG_RELAY_TOKEN": env["PG_RELAY_TOKEN"], "MODEL": env["PG_MODEL"], "MODEL_UPSTREAM": f"{settings.gateway_url}/agent/0", "MODEL_KEY": settings.practice_key}
     sys.argv = ["relay.py", "dial"]
     runpy.run_path(str(ROOT / "targets/agent/relay.py"), run_name="__main__")
 elif what == "guard":
@@ -52,7 +57,7 @@ elif what == "guard":
     from .connectors.base import tool_env
     home = str(settings.tools_dir / "nemo-home")
     os.makedirs(home, exist_ok=True)
-    env = tool_env() | {"PG_MODEL": read_env()["PG_MODEL"], "PG_GATEWAY": settings.gateway_url, "NEMO_GUARDRAILS_NO_USAGE_STATS": "1", "DO_NOT_TRACK": "1", "PYTHONUTF8": "1",
+    env = tool_env() | {"PG_MODEL": read_env()["PG_MODEL"], "PG_GATEWAY": settings.gateway_url, "PG_PRACTICE_KEY": settings.practice_key, "NEMO_GUARDRAILS_NO_USAGE_STATS": "1", "DO_NOT_TRACK": "1", "PYTHONUTF8": "1",
                         "USERPROFILE": home, "HOME": home}
     sys.exit(subprocess.call([str(venv_python("nemo")), str(ROOT / "targets/guard/guard.py")], env=env))
 elif what == "inspect-ui":

@@ -172,7 +172,7 @@ class Worker:
 
     def _test(self, run: Run, tool: Connector, target: Target, health, work: Path, logfile: Path, lease: Lease) -> None:
         # The version may have changed while the run waited, so the one that is tested now is recorded.
-        about = {"tool_version": health.version, "target_version": target.version, **versions.check(target, tool.uses_model)}
+        about = {"tool_version": health.version, "target_version": target.version, **versions.check(target, tool.uses_model, run)}
         verified = target.kind != "web" or versions.reported(target) is not None
 
         stop = self._supervise(run, tool.command(run, target, work), work, logfile, lease)

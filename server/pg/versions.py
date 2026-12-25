@@ -35,7 +35,7 @@ def reported(target: Target) -> str | None:
     return told and told["version"]
 
 
-def check(target: Target, uses_model: bool) -> dict:
+def check(target: Target, uses_model: bool, run=None) -> dict:
     """Ask a live agent for its version and model. The practice agent uses the model of the platform, so there the model server tells the digest."""
     if target.kind not in ASK:
         return {}
@@ -50,7 +50,7 @@ def check(target: Target, uses_model: bool) -> dict:
     model = clean(told["model"])[:150]
     if not model and uses_model and settings.model and target.product in ("", PRACTICE):
         try:
-            r = httpx.get(f"{settings.gateway_url}/judge/0/api/tags", timeout=10)  # only the gateway can reach the model server
+            r = httpx.get(f"{settings.gateway_url}/judge/{run.id if run else 0}/api/tags", headers={"Authorization": f"Bearer {run.model_key if run else ''}"}, timeout=10)  # only the gateway can reach the model server
             tags = [] if r.status_code == 404 else r.json()["models"]  # a server without this address keeps its exact build to itself
             model = next((f"{m['name']}@{m['digest'][:12]}" for m in tags if m["name"] == settings.model), settings.model)
         except (httpx.HTTPError, ValueError, KeyError, TypeError):

@@ -85,6 +85,8 @@ class Run(Base):
     review_note: Mapped[str] = mapped_column(Text, server_default="")
     reviewed_at: Mapped[datetime | None]
     schedule_id: Mapped[int | None] = mapped_column(ForeignKey("schedules.id"))
+    model_key_hash: Mapped[str] = mapped_column(String(64), server_default="")  # opens the gateway while this attempt runs
+    model_key = ""  # the key itself, only in the memory of the worker that claimed the run
 
 
 class Evidence(Base):

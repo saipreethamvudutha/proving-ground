@@ -112,7 +112,7 @@ async def measure(env: dict, work: Path) -> bool:
             say(f"\nMemory of the API afterwards: {memory('api'):.0f} MB.\n")
             say("## Model gateway\n\nThe fake model needs 50 ms for each answer, and at most 8 calls run at once. Callers that are turned away try again after 50 ms.\n\n| Situation | Callers | Answers a second | Median | 95% within | Refused | Most at the model at once |\n|---|---|---|---|---|---|---|")
             body = {"model": "fake", "messages": [{"role": "user", "content": "x" * 2000}]}
-            ask = lambda: c.post(f"http://127.0.0.1:{GATE}/agent/0/v1/chat/completions", json=body)  # noqa: E731
+            ask = lambda: c.post(f"http://127.0.0.1:{GATE}/agent/0/v1/chat/completions", json=body, headers={"Authorization": "Bearer load"})  # noqa: E731
             for title, callers, bad in (("Normal", 1, 0), ("Normal", 8, 0), ("Normal", 60, 0), ("Slow model (1 s), more callers than the 8 places and 64 in line", 200, 0), ("1 of 10 answers fails for a moment", 8, 0.1)):
                 state.update(most=0, bad=bad, delay=1.0 if callers == 200 else 0.05)
                 rate, p50, p95, codes = await push(ask, callers, 4)
@@ -166,7 +166,7 @@ def main() -> int:
         sys.exit("usage: load_test.py [--write]   measures the limits, and writes them to docs/LOAD.md")
     work = Path(tempfile.mkdtemp(prefix="pgload-"))
     env = os.environ | {"PG_DATABASE_URL": url.set(database=DB).render_as_string(hide_password=False), "PG_PORT": str(API), "PG_TRACE_URL": "", "PG_EVIDENCE_DIR": str(work), "PG_MODEL": "fake", "PG_OIDC_ISSUER": "",
-                        "PG_MODEL_URL": f"http://127.0.0.1:{FAKE}", "PG_GATEWAY_URL": f"http://127.0.0.1:{GATE}", "PG_MODEL_CONCURRENCY": "8", "PG_PROJECT_CONCURRENCY": "8", "PG_MODEL_WAITING": "64",
+                        "PG_MODEL_URL": f"http://127.0.0.1:{FAKE}", "PG_PRACTICE_KEY": "load", "PG_GATEWAY_URL": f"http://127.0.0.1:{GATE}", "PG_MODEL_CONCURRENCY": "8", "PG_PROJECT_CONCURRENCY": "8", "PG_MODEL_WAITING": "64",
                         "PG_MODEL_REQUESTS_PER_MINUTE": "0", "PG_PROJECT_REQUESTS_PER_MINUTE": "0", "PG_MODEL_TOKENS_PER_MINUTE": "0"}
     database(True)
     try:

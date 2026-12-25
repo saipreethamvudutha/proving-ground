@@ -9,6 +9,11 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="PG_", env_file=ROOT / ".env", extra="ignore")
     # No default: the password lives only in .env, which git ignores.
     database_url: str
+    # Each service signs in to the database as itself, see dbusers.py. On a server only the setup step knows these.
+    db_api_password: str = ""
+    db_worker_password: str = ""
+    db_gateway_password: str = ""
+    practice_key: str = ""  # lets the practice agent and its guard use the model outside a run. Empty refuses every call that belongs to no run
     evidence_dir: Path = ROOT / "evidence"
     tools_dir: Path = ROOT / ".tools"
     port: int = 8100

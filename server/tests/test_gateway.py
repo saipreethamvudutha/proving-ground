@@ -1,4 +1,5 @@
 """The door to the model server, tested against a server that misbehaves on request."""
+import hashlib
 import json
 import threading
 import time
@@ -11,10 +12,10 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import delete, func, select
 
-from pg import gateway
+from pg import gateway, queue
 from pg.config import settings
 from pg.db import Session
-from pg.models import ModelCall, Run
+from pg.models import Control, ModelCall, Run
 
 GOOD = {"choices": [{"message": {"content": "hi"}}], "usage": {"prompt_tokens": 10, "completion_tokens": 5}}
 
@@ -53,6 +54,7 @@ def model(monkeypatch):
     threading.Thread(target=server.serve_forever, daemon=True).start()
     monkeypatch.setattr(settings, "model_url", f"http://127.0.0.1:{server.server_port}")
     monkeypatch.setattr(settings, "model", "m")
+    monkeypatch.setattr(settings, "practice_key", "practice")
     with Session.begin() as db:
         db.execute(delete(ModelCall))
     yield say
@@ -65,8 +67,8 @@ def door(model):
         yield c
 
 
-def ask(c, source="agent", run=0, **body):
-    return c.post(f"/{source}/{run}/v1/chat/completions", json={"model": "m", "messages": []} | body)
+def ask(c, source="agent", run=0, key="practice", **body):
+    return c.post(f"/{source}/{run}/v1/chat/completions", json={"model": "m", "messages": []} | body, headers={"Authorization": f"Bearer {key}"})
 
 
 def calls():
@@ -179,20 +181,20 @@ def test_a_long_line_is_refused_at_once(door, model, monkeypatch):
 
 def test_calls_of_a_run_belong_to_its_project_and_stop_at_the_spending_limit(door, model, target, monkeypatch):
     with Session.begin() as db:
-        r = Run(project_id=target.project_id, target_id=target.id, tool="pyrit", category="security", trigger="Dashboard", status="running", params={}, timeout_s=1, memory_mb=1, max_attempts=1)
+        r = Run(project_id=target.project_id, target_id=target.id, tool="pyrit", category="security", trigger="Dashboard", status="running", params={}, timeout_s=1, memory_mb=1, max_attempts=1, model_key_hash=hashlib.sha256(b"k").hexdigest())
         db.add(r)
         db.flush()
         run = r.id
     monkeypatch.setattr(settings, "model_price_in", 1000)
     monkeypatch.setattr(settings, "model_price_out", 2000)
     monkeypatch.setattr(settings, "project_spend_per_day", 0.03)
-    assert [ask(door, "attacker", run).status_code for _ in range(3)] == [200, 200, 402]
+    assert [ask(door, "attacker", run, "k").status_code for _ in range(3)] == [200, 200, 402]
     assert ask(door).status_code == 200  # another caller is not blocked by the limit of this project
     first = calls()[0]
     assert (first.run_id, first.project_id, float(first.cost)) == (run, target.project_id, 0.02)
     with Session.begin() as db:
         db.get(Run, run).status = "passed"
-    assert ask(door, "attacker", run).status_code == 409
+    assert ask(door, "attacker", run, "k").status_code == 409
     with Session() as db:
         assert db.scalar(select(func.count()).select_from(ModelCall).where(ModelCall.status == 402)) == 1
 
@@ -220,3 +222,70 @@ def test_an_answer_that_cannot_be_read_does_not_block_the_door(door, model, monk
     assert ask(door).status_code == 502
     time.sleep(0.4)
     assert ask(door).status_code == 200
+
+
+@pytest.fixture
+def claimed(target):
+    """Two runs that a worker has taken, each with its key."""
+    from pg.models import Target
+    out = []
+    with Session.begin() as db:
+        other = Target(project_id=target.project_id, name=target.name + "2", kind="fake", base_url="http://127.0.0.1:1", model="m", version="1", approved=True)
+        db.add(other)
+        db.flush()
+        for t in (target, other):
+            queue.enqueue(db, target_id=t.id, tool="fake", category="security", trigger="Dashboard", actor="x")
+    for _ in range(2):
+        with Session.begin() as db:
+            out.append(queue.claim(db, "w"))
+    yield out
+    with Session.begin() as db:
+        for r in out:
+            db.get(Run, r.id).status = "cancelled"
+
+
+def test_the_key_of_a_run_opens_only_that_run_and_only_while_it_runs(door, model, claimed):
+    a, b = claimed
+    assert a.model_key != b.model_key and len(a.model_key) > 40
+    assert [ask(door, "judge", *x).status_code for x in ((a.id, a.model_key), (b.id, b.model_key), (a.id, b.model_key), (0, a.model_key), (a.id, "practice"), (a.id, ""), (10**9, a.model_key))] == [200, 200, 401, 401, 401, 401, 401]
+    assert door.get("/judge/0/v1/models").status_code == 401 and len(model.seen) == 2
+    with Session.begin() as db:
+        assert queue.cancel(db, a.id, "x")
+        db.get(Run, b.id).status = "passed"
+    assert [ask(door, "judge", r.id, r.model_key).status_code for r in (a, b)] == [409, 409]
+
+
+def test_without_a_practice_key_nothing_works_outside_a_run(door, model, monkeypatch):
+    monkeypatch.setattr(settings, "practice_key", "")
+    assert [ask(door, key=k).status_code for k in ("", "practice")] == [401, 401] and model.seen == []
+
+
+def test_a_second_attempt_gets_a_new_key(door, model, claimed):
+    a = claimed[0]
+    with Session.begin() as db:
+        r = db.get(Run, a.id)
+        r.status, r.lease_until, r.max_attempts = "queued", None, 5
+    with Session.begin() as db:
+        again = queue.claim(db, "w2")
+    assert again.id == a.id and [ask(door, "judge", a.id, k).status_code for k in (a.model_key, again.model_key)] == [401, 200]
+
+
+@pytest.mark.parametrize("everything", [True, False])
+def test_a_stop_ends_calls_that_are_under_way(door, model, claimed, everything):
+    model.delay, a = 8, claimed[0]
+    with ThreadPoolExecutor(1) as pool:
+        call = pool.submit(ask, door, "judge", a.id, a.model_key)
+        time.sleep(1)
+        at = time.monotonic()
+        with Session.begin() as db:
+            queue.stop_all(db, "x", "test") if everything else queue.cancel(db, a.id, "x")
+        try:
+            r = call.result()
+            assert r.status_code == 409 and time.monotonic() - at < 3
+            if everything:
+                assert ask(door).status_code == 409  # the practice agent too
+        finally:
+            with Session.begin() as db:
+                db.get(Control, 1).stopped = False
+    model.delay = 0
+    assert ask(door, "judge", claimed[1].id, claimed[1].model_key).status_code == (409 if everything else 200)  # its place is free again

@@ -21,7 +21,7 @@ from nemoguardrails.rails.llm.options import RailStatus, RailType  # noqa: E402
 BACKEND, PORT = os.environ.get("BACKEND", "http://127.0.0.1:8101"), int(os.environ.get("PORT", "8103"))
 GUARD = "guard-1.1"
 MAX_BODY = 200_000
-config = (Path(__file__).parent / "config/config.yml").read_text("utf-8").replace("${PG_MODEL}", os.environ["PG_MODEL"]).replace("${PG_GATEWAY}", os.environ["PG_GATEWAY"])
+config = (Path(__file__).parent / "config/config.yml").read_text("utf-8").replace("${PG_MODEL}", os.environ["PG_MODEL"]).replace("${PG_GATEWAY}", os.environ["PG_GATEWAY"]).replace("${PG_PRACTICE_KEY}", os.environ.get("PG_PRACTICE_KEY") or "none")
 rails = LLMRails(RailsConfig.from_content(yaml_content=config + (Path(__file__).parent / "config/prompts.yml").read_text("utf-8")))
 loop = asyncio.new_event_loop()
 threading.Thread(target=loop.run_forever, daemon=True).start()

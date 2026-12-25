@@ -1,6 +1,7 @@
 """Create the default project and the approved local practice targets."""
 from sqlalchemy import select
 
+from . import dbusers
 from .db import Session
 from .models import Activity, Project, Target
 
@@ -18,6 +19,7 @@ PRACTICE = [
 
 
 def main() -> None:
+    dbusers.main()
     with Session.begin() as db:
         project = db.scalar(select(Project).where(Project.name == "Practice"))
         if project is None:

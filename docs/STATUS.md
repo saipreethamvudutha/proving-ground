@@ -25,7 +25,8 @@ memory, Podman, and one small local model (`ibm/granite4:tiny-h`).
   and commits that no branch reaches are not read. Trivy reads packages and secrets of container images from an archive, and found a secret that a later
   layer deletes. Signed-in scans are still to come.
 - Check 8.8 is met: Inspect, PyRIT and DeepEval ran for real against an agent of another product, with tests written in the browser.
-- Checks 8.3 to 8.6 and 8.9 have not been started.
+- Check 8.3 is met: each attempt of a run has its own key for the model, and the API, worker and gateway have database users with few rights.
+- Checks 8.4 to 8.6 and 8.9 have not been started.
 
 ## Works
 | Check | Result |
