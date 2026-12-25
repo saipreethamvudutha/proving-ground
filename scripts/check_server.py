@@ -227,7 +227,7 @@ def main(a) -> int:
     sql(f"UPDATE runs SET status = '{before}', lease_until = NULL WHERE id = {lent}")
     check("a model call with the key of its run goes from the worker through the gateway", '"hi"' in r.stdout, r.stdout + r.stderr[-400:])
     check("without that key, outside a run or after its end the gateway refuses", [x.stdout.strip() for x in (wrong, none, asked(lent, key))] == ["401", "401", "409"], wrong.stdout + none.stdout)
-    r = sql("SELECT usename, usesuper FROM pg_stat_activity WHERE datname = 'pg' AND backend_type = 'client backend' AND pid <> pg_backend_pid()")
+    r = sql("SELECT a.usename, u.usesuper FROM pg_stat_activity a JOIN pg_user u USING (usename) WHERE datname = 'pg' AND backend_type = 'client backend' AND pid <> pg_backend_pid()")
     check("every service signs in to the database as itself, and none is a superuser", set(r.stdout.split()) == {f"proving_ground_{x}|f" for x in ("api", "worker", "gateway")}, r.stdout)
     r = compose("run", "--rm", "--no-deps", "owner", "python", "-m", "pg.prune", "--days", "365", capture_output=True)
     check("old evidence can be removed by the owner of the database only", r.returncode == 0 and "Nothing was changed" in r.stdout and compose("exec", "-T", "worker", "python", "-m", "pg.prune", "--days", "30", "--yes", capture_output=True).returncode != 0, r.stdout + r.stderr[-300:])
@@ -285,7 +285,7 @@ if __name__ == "__main__":
     else:
         SETTINGS.write_text("\n".join(f"{k}={v}" for k, v in {
         "PG_DOMAIN": DOMAIN, "PG_PORT_SUFFIX": f":{PORT}", "PG_HTTPS_PORT": PORT, "PG_HTTP_PORT": 8480, "PG_TLS": "internal", "PG_DB_PASSWORD": secrets.token_urlsafe(16), **{f"PG_DB_{x}_PASSWORD": secrets.token_urlsafe(16) for x in ("API", "WORKER", "GATEWAY")},
-        "PG_OIDC_ISSUER": f"https://{DOMAIN}:8451/realms/proving-ground", "PG_OIDC_CLIENT_SECRET": secrets.token_urlsafe(16), "PG_MODEL_URL": "http://model:9000", "PG_MODEL_KEY": "model-key", "PG_TARGET_KEYS": json.dumps({"https://agent.invalid": "Authorization: Bearer x"}), "PG_MODEL": "none", "PG_BACKUP_PASSPHRASE": secrets.token_urlsafe(16), "PG_MODEL_REQUESTS_PER_MINUTE": 77, "PG_SLACK_WEBHOOK": "https://slack.invalid/x", "PG_VIEWER_TOKEN": "k1" + secrets.token_urlsafe(32),
+        "PG_OIDC_ISSUER": f"https://{DOMAIN}:8451/realms/proving-ground", "PG_OIDC_CLIENT_SECRET": secrets.token_urlsafe(16), "PG_MODEL_URL": "http://model:9000", "PG_MODEL_KEY": "model-key", "PG_TARGET_KEYS": json.dumps({"https://agent.invalid": "Authorization: Bearer x"}), "PG_SIGN_INS": json.dumps({"https://shop.invalid": {"path": "/login", "body": {"user": "x", "password": "y"}, "check": "/me"}}), "PG_MODEL": "none", "PG_BACKUP_PASSPHRASE": secrets.token_urlsafe(16), "PG_MODEL_REQUESTS_PER_MINUTE": 77, "PG_SLACK_WEBHOOK": "https://slack.invalid/x", "PG_VIEWER_TOKEN": "k1" + secrets.token_urlsafe(32),
         "PG_KEYCLOAK_ADMIN_PASSWORD": secrets.token_urlsafe(16), "PG_PRACTICE_PASSWORD": PASSWORD, "PG_WORKER_MEMORY": "1500m", "PG_ENGINE_SOCKET": engine_socket()}.items()), "utf-8")
     ENV = {k: v for k, v in os.environ.items() if not k.startswith("PG_")}
     if os.name == "nt":
