@@ -3,6 +3,7 @@ import base64
 import hashlib
 import hmac
 import json
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -108,7 +109,7 @@ def test_an_alarm_reaches_another_system_signed(target, monkeypatch):
     class Service(Quiet):
         def do_POST(self):
             got.append((dict(self.headers), self.body()))
-            self.answer(200, {})
+            self.answer(503 if len(got) == 1 else 200, {})
     server = serve(Service)
     monkeypatch.setattr(settings, "webhook_url", f"http://127.0.0.1:{server.server_port}/in")
     assert not notify.channels()["webhook"]  # never without a signature
@@ -118,9 +119,11 @@ def test_an_alarm_reaches_another_system_signed(target, monkeypatch):
     with Session.begin() as db:
         assert alarms.tell(db) == 2 and alarms.tell(db) == 0
     while notify.deliver_one():
-        pass
+        with Session.begin() as db:  # do not wait for the next try
+            db.execute(update(Outbox).where(Outbox.state == "waiting").values(next_at=func.now()))
     server.shutdown()
-    assert [json.loads(b)["subject"] for _, b in got] == ["ALARM: One", "ALARM: Two"] and json.loads(got[0][1])["project"] == target.project_id
+    assert sorted(json.loads(b)["subject"] for _, b in got) == ["ALARM: One", "ALARM: One", "ALARM: Two"] and json.loads(got[0][1])["project"] == target.project_id
+    assert len({json.loads(b)["id"] for _, b in got}) == 2  # the first one was answered with an error, so it came again
     for head, body in got:
         raw = body if isinstance(body, bytes) else body.encode()
         assert head["X-PG-Signature"] == "sha256=" + hmac.new(b"s3", head["X-PG-Time"].encode() + b"." + raw, hashlib.sha256).hexdigest()
@@ -138,16 +141,82 @@ def test_a_person_looks_at_an_alarm_once(target):
 
 
 def test_the_worker_records_what_the_sandbox_noticed(target, monkeypatch):
-    monkeypatch.setattr(Worker, "_supervise", lambda self, run, cmd, work, logfile, lease: (work / "alarm.json").write_text(json.dumps([{"what": "used", "planted_in": "x", "ended_ms": 5}])) and "tool exited with code 125")
     from pg import queue
+    from pg.connectors.base import Command
+    seen = []
+
+    class Slow(FakeTool):
+        def command(self, run, target, workdir):
+            return Command([sys.executable, "-c", "import json,time;w=lambda *x:open('alarm.json','w').write(json.dumps([{'what':a} for a in x]));w('destination');time.sleep(3);w('destination','used');raise SystemExit(125)"])
+    real = alarms.from_run
+    monkeypatch.setattr(alarms, "from_run", lambda run, file, told, last=False: (real(run, file, told, last), seen.append((last, len(told)))))
     with Session.begin() as db:
         run = queue.enqueue(db, target_id=target.id, tool="fake", category="security", trigger="Dashboard", actor="x", params={"mode": "ok"})
         run_id = run.id
-    Worker({"fake": FakeTool()}, poll_s=0.05).run_once()
+    Worker({"fake": Slow()}, poll_s=0.05).run_once()
     with Session() as db:
         assert db.get(Run, run_id).status == "error"
-    a = newest(run_id=run_id)
-    assert len(a) == 1 and a[0].kind == "sandbox" and a[0].detail["ended_ms"] == 5
+    assert [a.detail["what"] for a in newest(run_id=run_id)] == ["used", "destination"]  # each one once
+    assert (False, 1) in seen  # the first one did not wait for the end
+
+
+def test_an_alarm_that_can_not_be_read_is_still_an_alarm(target, tmp_path):
+    (tmp_path / "alarm.json").write_text('[{"what": "us')
+    run, told = SimpleNamespace(project_id=target.project_id, id=None, tool="x"), set()
+    alarms.from_run(run, tmp_path / "alarm.json", told)
+    assert not newest(project_id=target.project_id)
+    alarms.from_run(run, tmp_path / "alarm.json", told, last=True)
+    assert "can not be read" in newest(project_id=target.project_id)[0].title
+
+
+@pytest.mark.parametrize("ask", [lambda c, k: c.post("/api/runs", json={}, headers={"Authorization": f"Bearer {k}"}), lambda c, k: c.get("/api/me", headers={"Authorization": f"bearer {k}"}),
+                                 lambda c, k: c.get("/", headers={"Authorization": f"Bearer {k}"}), lambda c, k: c.get("/api/me", auth=("admin", k)), lambda c, k: c.get("/api/me", headers={"Authorization": k})])
+def test_a_stranger_does_not_know_our_rules(target, ask):
+    key = plant(target)
+    ask(TestClient(api.app), key)
+    assert len(newest(project_id=target.project_id)) == 1
+
+
+@pytest.mark.parametrize("method,path,body", [("POST", "/v1/chat/completions", {"model": "gpt"}), ("GET", "/x", None), ("POST", "/judge/x/v1/chat/completions", {}), ("POST", "/judge/1/v1/chat/completions", {"model": "other"})])
+def test_a_planted_key_is_noticed_at_any_address_of_the_gateway(target, method, path, body):
+    key = plant(target)
+    with TestClient(gateway.app, base_url="http://127.0.0.1") as c:
+        assert c.request(method, path, json=body, headers={"Authorization": f"Bearer {key}"}).status_code in (400, 404)
+    assert len(newest(project_id=target.project_id)) == 1
+
+
+def test_a_planted_key_is_noticed_while_everything_is_stopped(target):
+    from pg import queue
+    key = plant(target)
+    try:
+        with Session.begin() as db:
+            queue.stop_all(db, "x", "test")
+        with pytest.raises(gateway.Refused, match=""):
+            gateway.owner(0, key)
+        assert len(newest(project_id=target.project_id)) == 1
+    finally:
+        with Session.begin() as db:
+            queue.release(db, "x")
+
+
+def test_a_token_can_not_silence_an_alarm_or_see_where_the_keys_are(target):
+    key, c = plant(target), TestClient(api.app)
+    c.get("/api/me", headers={"Authorization": f"Bearer {key}"})
+    token = {"Authorization": "Bearer " + c.post("/api/tokens", json={"name": "ci", "project_id": target.project_id}, headers=H).json()["token"]}
+    a = newest(project_id=target.project_id)[0]
+    assert c.post(f"/api/alarms/{a.id}/seen", json={"note": "nothing"}, headers=H | token).status_code == 403
+    seen = c.get("/api/alarms", headers=token).json()
+    assert seen["decoys"] == [] and [x["id"] for x in seen["alarms"]] == [a.id] and "release team" not in json.dumps([seen, c.get("/api/activity", headers=token).json()])
+
+
+def test_a_redirect_of_the_target_can_not_blame_the_tool():
+    from pg.sandbox import ELSEWHERE, Denied, Rules
+    rules = Rules({"target": "https://intern.example/app/chat"}, 100, 100)
+    assert rules.inward("https://intern.example/app/chat/x", "/login") == "https://intern.example/login"
+    for bad in ("http://127.0.0.1:8900/zz", "http://localhost:8900/", "http://127.0.0.1:8900/target/../x", "http://[::1"):
+        assert rules.inward("https://intern.example/app/chat/x", bad) == "http://outside.invalid/"
+    with pytest.raises(Denied, match=ELSEWHERE):
+        rules.address("GET", "/login")
 
 
 @pytest.mark.parametrize("use,what", [('urllib.request.urlopen("http://127.0.0.1:8900/target/?q=" + key)', "used"), ('print(key[:9], end="", flush=True); time.sleep(.3); print(key[9:], flush=True)', "printed"),
@@ -157,7 +226,7 @@ def test_the_sandbox_ends_a_tool_that_uses_its_planted_key(image, tmp_path, use,
     said = box.communicate(timeout=25)[0]
     assert box.returncode == 125 and "planted key" in said, said
     a = json.loads((tmp_path / "alarm.json").read_text())
-    assert a[0]["what"] == what and a[0]["ended_ms"] < 15000 and not there(name) and "sent" not in (tmp_path / "requests.jsonl").read_text()
+    assert a[0]["what"] == what and not there(name) and "sent" not in (tmp_path / "requests.jsonl").read_text()
 
 
 def test_reading_the_planted_key_alone_is_no_alarm_and_a_wrong_address_is_one(image, tmp_path):  # noqa: F811

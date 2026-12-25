@@ -19,13 +19,14 @@ router = APIRouter(prefix="/api")
 
 
 @router.get("/alarms")
-def listed(s: DbSession = Db):
-    rows, planted = s.scalars(select(Alarm).order_by(Alarm.id.desc()).limit(200)).all(), s.scalars(select(Decoy).order_by(Decoy.id.desc()).limit(500)).all()
+def listed(me: Me, s: DbSession = Db):
+    """What nobody looked at comes first. Only administrators see where the keys are, because the list would show what to avoid."""
+    rows, planted = s.scalars(select(Alarm).order_by(Alarm.seen_at.is_not(None), Alarm.id.desc()).limit(200)).all(), s.scalars(select(Decoy).order_by(Decoy.id.desc()).limit(500)).all() if me.may("admin") else []
     used = dict(s.execute(select(Alarm.decoy_id, func.max(Alarm.at)).where(Alarm.decoy_id.is_not(None)).group_by(Alarm.decoy_id)).all())
     middle = lambda v: round(median(v), 1) if v else None  # noqa: E731
     return {"open": s.scalar(select(func.count()).select_from(Alarm).where(Alarm.seen_at.is_(None))),
-            "told_s": middle([(a.told_at - a.at).total_seconds() for a in rows if a.told_at]), "seen_s": middle([(a.seen_at - a.at).total_seconds() for a in rows if a.seen_at]),
-            "alarms": [{k: getattr(a, k) for k in ("id", "project_id", "run_id", "decoy_id", "kind", "title", "detail", "at", "told_at", "seen_at", "seen_by", "seen_note")} for a in rows],
+            "told_s": middle([(a.told_at - a.at).total_seconds() for a in rows if a.sent_to]), "seen_s": middle([(a.seen_at - a.at).total_seconds() for a in rows if a.seen_at]),
+            "alarms": [{k: getattr(a, k) for k in ("id", "project_id", "run_id", "decoy_id", "kind", "title", "detail", "at", "told_at", "sent_to", "seen_at", "seen_by", "seen_note")} for a in rows],
             "decoys": [{k: getattr(d, k) for k in ("id", "project_id", "name", "place", "created_by", "created_at", "retired_at")} | {"used_at": used.get(d.id)} for d in planted]}
 
 
@@ -40,8 +41,10 @@ def plant(body: NewDecoy, me: Me, s: DbSession = Db):
     """The key is shown once and only its hash is stored. It looks like a token of this platform, but opens nothing."""
     find(s, Project, body.project_id)
     secret = "pgt_" + secrets.token_urlsafe(32)
-    s.add(Decoy(project_id=body.project_id, name=clean(body.name.strip()), place=clean(body.place.strip()), hash=alarms.hashed(secret), created_by=me.name))
-    note(s, me, "decoy.planted", {"name": body.name}, body.project_id)
+    d = Decoy(project_id=body.project_id, name=clean(body.name.strip()), place=clean(body.place.strip()), hash=alarms.hashed(secret), created_by=me.name)
+    s.add(d)
+    s.flush()
+    note(s, me, "decoy.planted", {"number": d.id}, body.project_id)  # everybody can read the activity, so not where it is
     return {"key": secret}
 
 
@@ -51,7 +54,7 @@ def retire(decoy_id: Annotated[int, Field(ge=1, le=2**31 - 1)], me: Me, s: DbSes
     if d.retired_at:
         raise HTTPException(409, "this key was already retired")
     d.retired_at = func.now()
-    note(s, me, "decoy.retired", {"name": d.name}, d.project_id)
+    note(s, me, "decoy.retired", {"number": d.id}, d.project_id)
     return {"id": decoy_id}
 
 
@@ -61,6 +64,8 @@ class Seen(BaseModel):
 
 @router.post("/alarms/{alarm_id}/seen", dependencies=[need("tester")])
 def seen(alarm_id: Id, body: Seen, me: Me, s: DbSession = Db):
+    if me.trigger != "Dashboard":  # a stolen token must not silence the alarm about itself
+        raise HTTPException(403, "only a person can do this")
     a = find(s, Alarm, alarm_id, lock=True)
     if a.seen_at:
         raise HTTPException(409, f"{a.seen_by} already looked at this alarm")

@@ -150,7 +150,10 @@ def deliver_one() -> bool:
         state, error = ("waiting" if m.attempts < TRIES else "failed"), str(exc)
         wait = min(3600, 15 * 2 ** m.attempts) * uniform(.5, 1.5)  # random, so many messages do not return together
     except Unknown as exc:
-        state, error = "unknown", f"It may have arrived. Check before sending it again ({exc})"
+        if m.channel == "webhook" and m.attempts < TRIES:  # each message has an id, so twice is better than never
+            state, error, wait = "waiting", str(exc), min(3600, 15 * 2 ** m.attempts) * uniform(.5, 1.5)
+        else:
+            state, error = "unknown", f"It may have arrived. Check before sending it again ({exc})"
     except Exception as exc:  # wrong settings or an odd answer. The text never holds a token.
         state, error = "failed", str(exc) if isinstance(exc, ValueError) else type(exc).__name__
         log.warning("message %s was not delivered: %s", m.id, type(exc).__name__)

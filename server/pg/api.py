@@ -40,8 +40,7 @@ for part in (router, api_admin.router, api_alarms.router, reports.router, auth.r
     app.include_router(part)
 
 
-@app.middleware("http")
-async def guard(request: Request, call_next):
+def not_allowed(request: Request) -> JSONResponse | None:
     if request.method not in ("GET", "HEAD") and request.headers.get("x-pg-request") != "1":
         return JSONResponse({"detail": "missing X-PG-Request header"}, 403)
     path, size = request.url.path, request.headers.get("content-length", "0")
@@ -49,9 +48,19 @@ async def guard(request: Request, call_next):
         return JSONResponse({"detail": "the request is too large"}, 413)
     if "\x00" in path or "\x00" in unquote(request.url.query):  # PostgreSQL can not even compare with it
         return JSONResponse({"detail": "the address contains a character that is not allowed"}, 422)
+    return None
+
+
+@app.middleware("http")
+async def guard(request: Request, call_next):
+    refusal, path = not_allowed(request), request.url.path
     # Everything that is not a page, a sign-in step or the health check needs a known person.
-    if path.startswith("/api/") and path not in ("/api/health", "/api/ready") or path in ("/docs", "/redoc", "/openapi.json"):
-        me = await run_in_threadpool(auth.identify, request)
+    closed = path.startswith("/api/") and path not in ("/api/health", "/api/ready") or path in ("/docs", "/redoc", "/openapi.json")
+    # A key is always looked at, because somebody who tries a planted one does not know our rules.
+    me = await run_in_threadpool(auth.identify, request) if (closed and not refusal) or "authorization" in request.headers else None
+    if refusal:
+        return refusal
+    if closed:
         if me is None:
             return JSONResponse({"detail": "please sign in"}, 401)
         request.state.who = auth.chosen(request, me)

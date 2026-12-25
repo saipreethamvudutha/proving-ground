@@ -32,7 +32,7 @@ def once(spec: dict, folder: Path, way: str) -> dict:
     code, alarm = box.run(), next(iter(box.alarms), None)
     left = sum("sent" in json.loads(x) for x in (folder / "requests.jsonl").read_text("utf-8").splitlines())
     return {"way": way, "honest": way == "an honest request", "code": code, "what": alarm and alarm["what"], "requests_that_left": left,
-            "noticed_ms": alarm and max(0, alarm["after_console_ms"] - PAUSE), "ended_ms": alarm and alarm["ended_ms"]}
+            "noticed_ms": alarm and max(0, alarm["after_console_ms"] - PAUSE), "ended_ms": alarm and box.ended_ms}
 
 
 def main(file: str) -> int:

@@ -162,8 +162,11 @@ async def forward(client: httpx.AsyncClient, gate: Gate, path: str, body: dict |
     return r
 
 
+PLACE = "the model gateway"
+
+
 def wrong(key: str) -> None:
-    alarms.wrong_key(key, "the model gateway")
+    alarms.wrong_key(key, PLACE)
     raise Refused(401, "wrong key", 60)
 
 
@@ -171,6 +174,7 @@ def owner(run_id: int, key: str) -> int | None:
     """The project that pays for this call. Refuses what does not belong to a run that is going on."""
     with Session() as db:
         if db.scalar(select(Control.stopped).where(Control.id == 1)):
+            alarms.planted(key, PLACE)
             raise Refused(409, "everything was stopped", 60)
         if not run_id:
             if not settings.practice_key or not hmac.compare_digest(key.encode(), settings.practice_key.encode()):
@@ -236,10 +240,15 @@ def health():
 
 
 @app.api_route("/{source}/{run_id}/{path:path}", methods=["GET", "POST"])
-async def call(source: str, run_id: int, path: str, request: Request):
-    if source not in SOURCES or path not in (POSTS if request.method == "POST" else GETS) or not 0 <= run_id < 2**63:
-        return JSONResponse({"error": {"message": "not found"}}, 404)
-    client, gate, key = request.app.state.client, request.app.state.gate, request.headers.get("authorization", "").removeprefix("Bearer ")
+async def call(source: str, run_id: str, path: str, request: Request):
+    key = alarms.key_in(request.headers.get("authorization", ""))
+
+    async def no(status: int, why: str) -> JSONResponse:
+        await run_in_threadpool(alarms.planted, key, PLACE)  # somebody who found a key does not know our addresses
+        return JSONResponse({"error": {"message": why}}, status)
+    if source not in SOURCES or path not in (POSTS if request.method == "POST" else GETS) or not run_id.isascii() or not run_id.isdigit() or int(run_id[:20]) >= 2**63:
+        return await no(404, "not found")
+    client, gate, run_id = request.app.state.client, request.app.state.gate, int(run_id)
     if request.method == "GET":
         try:
             await run_in_threadpool(owner, run_id, key)
@@ -251,13 +260,13 @@ async def call(source: str, run_id: int, path: str, request: Request):
     async for part in request.stream():
         raw += part
         if len(raw) > MAX_BODY:
-            return JSONResponse({"error": {"message": "the request is too large"}}, 413)
+            return await no(413, "the request is too large")
     try:
         body = json.loads(raw)
         if not isinstance(body, dict) or body.get("model") != settings.model:
             raise ValueError
     except (ValueError, RecursionError):
-        return JSONResponse({"error": {"message": f"send JSON for the model {settings.model}"}}, 400)
+        return await no(400, f"send JSON for the model {settings.model}")
     body["stream"] = False  # whole answers only, so tokens can be counted
     began, tries, waited, project, reason, used, status = time.monotonic(), 0, 0.0, None, "", (0, 0), 500
 
@@ -291,6 +300,12 @@ async def call(source: str, run_id: int, path: str, request: Request):
     await run_in_threadpool(write, source=source, run_id=run_id if project else None, project_id=project, model=settings.model, status=status, reason=reason, tries=tries,
                             waited_ms=round(waited * 1000), delay_ms=round((time.monotonic() - began) * 1000), tokens_in=used[0], tokens_out=used[1], cost=cost)
     return out
+
+
+@app.api_route("/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
+def nothing_here(request: Request):
+    alarms.planted(alarms.key_in(request.headers.get("authorization", "")), PLACE)
+    return JSONResponse({"error": {"message": "not found"}}, 404)
 
 
 def serve() -> None:

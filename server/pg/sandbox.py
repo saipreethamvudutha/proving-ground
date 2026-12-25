@@ -68,12 +68,19 @@ class Rules:
         return route, str(url)
 
     def inward(self, url: str, location: str) -> str:
-        """A redirect within a destination leads through the sandbox again. Any other one stays as it is, and leads nowhere."""
-        to = urljoin(url, location)
+        """A redirect within a destination leads through the sandbox again. Any other one keeps its full address, and leads nowhere."""
+        try:
+            to = urljoin(url, location)
+        except ValueError:
+            return "http://outside.invalid/"
         for route, base in self.routes.items():
             if to.startswith(f"{base}/"):
                 return f"{INSIDE}/{route}{to[len(base):]}"
-        return location
+        try:
+            ours = httpx.URL(to).port == httpx.URL(INSIDE).port
+        except httpx.InvalidURL:
+            ours = True
+        return "http://outside.invalid/" if ours else to  # else the target could make an honest tool raise an alarm
 
     def turn(self, route: str) -> None:
         with self.lock:
@@ -119,7 +126,17 @@ class Box:
         with self.log_lock:
             if all(a["what"] != what for a in self.alarms):
                 self.alarms.append({"what": what, "noticed_at": round(time.time(), 3), "after_console_ms": round((time.monotonic() - self.spoke) * 1000), **more})
-                (self.out / "alarm.json").write_text(json.dumps(self.alarms), "utf-8")
+                self.save_alarms()
+
+    def save_alarms(self) -> None:
+        """In one step, because the worker reads the file at the same time. Windows refuses while it does."""
+        new = self.out / "alarm.new"
+        new.write_text(json.dumps(self.alarms), "utf-8")
+        for _ in range(50):
+            try:
+                return os.replace(new, self.out / "alarm.json")
+            except PermissionError:
+                time.sleep(0.02)
 
     def watch(self, what: str, data: bytes) -> None:
         if file := self.decoys.seen(data):
@@ -156,7 +173,7 @@ class Box:
             except Denied as exc:
                 self.denied += 1
                 self.note(n=number, method=method, path=path[:500], denied=str(exc))
-                if str(exc) == ELSEWHERE:
+                if str(exc) == ELSEWHERE and not path.startswith("/.well-known/"):  # MCP clients ask there for the sign-in, whatever the address
                     self.alarm("destination", path=path[:200])
                 self.refuse(number, 403, f"sandbox: {exc}", answered)
             except (httpx.HTTPError, httpx.InvalidURL, httpx.StreamError) as exc:
@@ -272,9 +289,7 @@ class Box:
             pool.shutdown(wait=False, cancel_futures=True)
             self.pipe.kill()
             docker("rm", "-f", self.spec["name"], capture_output=True)
-            if self.alarms:
-                self.alarms[-1]["ended_ms"] = round((time.monotonic() - ending) * 1000)
-                (self.out / "alarm.json").write_text(json.dumps(self.alarms), "utf-8")
+            self.ended_ms = round((time.monotonic() - ending) * 1000)
         if self.left_out:
             (self.out / "left-out.json").write_text(json.dumps(self.left_out[:1000]), "utf-8")
         if self.code is None:

@@ -70,8 +70,8 @@ def by_token(secret: str) -> Who | None:
 
 
 def identify(request: Request) -> Who | None:
-    if bearer := request.headers.get("authorization", ""):
-        return by_token(bearer.removeprefix("Bearer "))
+    if header := request.headers.get("authorization", ""):
+        return by_token(alarms.key_in(header))
     if not settings.oidc_issuer:
         return LOCAL
     cookie = request.cookies.get(COOKIE)

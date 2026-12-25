@@ -174,7 +174,7 @@ export interface Missed { id: number; tool: string; target: string; due_at: stri
 export interface Message { id: number; channel: string; subject: string; state: "waiting" | "sending" | "sent" | "failed" | "unknown"; attempts: number; error: string; link: string; finding_id: number | null; created_by: string; created_at: string }
 export interface System { problems: string[]; database_ms: number; disk_free_gb: number; disk_low: boolean; queued: number; oldest_queued: string | null; workers: { id: string; seen_at: string; alive: boolean }[]; channels: Record<string, boolean> }
 export interface Person { id: number; name: string; role: string; disabled: boolean; last_seen_at: string; projects: number[] }
-export interface Alarm { id: number; project_id: number | null; run_id: number | null; decoy_id: number | null; kind: "decoy" | "sandbox" | "sign-in"; title: string; detail: Record<string, unknown>; at: string; told_at: string | null; seen_at: string | null; seen_by: string; seen_note: string }
+export interface Alarm { id: number; project_id: number | null; run_id: number | null; decoy_id: number | null; kind: "decoy" | "sandbox" | "sign-in"; title: string; detail: Record<string, unknown>; at: string; told_at: string | null; sent_to: number; seen_at: string | null; seen_by: string; seen_note: string }
 export interface Decoy { id: number; project_id: number; name: string; place: string; created_by: string; created_at: string; retired_at: string | null; used_at: string | null }
 export interface Alarms { open: number; told_s: number | null; seen_s: number | null; alarms: Alarm[]; decoys: Decoy[] }
 export interface Token { id: number; name: string; project_id: number; created_by: string; created_at: string; expires_at: string; revoked: boolean }

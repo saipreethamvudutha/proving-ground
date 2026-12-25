@@ -121,11 +121,12 @@ class Worker:
         info = None
         if time.monotonic() - self.told > 30 or not self.told:
             info, self.told = report.collect(self.connectors), time.monotonic()
+        with Session.begin() as db:  # on its own, so that nothing else can hold up an alarm
+            alarms.tell(db)
         with Session.begin() as db:
             schedules.seen(db, self.id, self.current, info)
             findings.expire_risks(db)
             schedules.tick(db)
-            alarms.tell(db)
         end = time.monotonic() + 5  # a service that does not answer must not hold up the plans and the sign of life
         while time.monotonic() < end and not self.stop.is_set() and notify.deliver_one():
             pass
@@ -177,8 +178,6 @@ class Worker:
         verified = target.kind not in ("web", "api") or versions.reported(target) is not None
 
         stop = self._supervise(run, tool.command(run, target, work), work, logfile, lease)
-        with Session.begin() as db:  # first of all, also when the run was lost or stopped
-            alarms.from_run(db, run, work / "alarm.json")
         if lease.state == "lost":
             return  # another worker owns the run now
         # Raw files are saved before anything tries to understand them.
@@ -239,15 +238,24 @@ class Worker:
                 saved[p.name] = evidence.store(db, run.id, p).id
         return saved
 
+    def _alarms(self, run: Run, work: Path, told: set[str], last: bool = False) -> None:
+        for wait in (1, 3, 10, 0) if last else (0,):  # the folder is deleted afterwards, so the last chance is a patient one
+            try:
+                return alarms.from_run(run, work / "alarm.json", told, last)
+            except Exception:
+                log.exception("an alarm of run %s could not be stored", run.id)
+                time.sleep(wait)
+
     def _supervise(self, run: Run, cmd: Command, work: Path, logfile: Path, lease: Lease) -> str:
         """Returns why the tool was stopped, or '' when it ended normally."""
         env = tool_env() | {"TEMP": str(work), "TMP": str(work)} | cmd.env
-        deadline = time.monotonic() + run.timeout_s
+        deadline, told = time.monotonic() + run.timeout_s, set()
         with logfile.open("wb") as out:
             box = Contained(cmd.argv, cwd=work, env=env, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT)
         stop = ""
         try:
             while not stop and box.proc.poll() is None:
+                self._alarms(run, work, told)
                 if lease.state != "ok":
                     stop = "cancelled" if lease.state == "cancel" else "lost"
                 elif time.monotonic() > deadline:
@@ -261,6 +269,7 @@ class Worker:
             code = box.proc.returncode
         finally:
             box.close()
+            self._alarms(run, work, told, last=True)  # also when the run was lost or stopped
         if not stop and code not in cmd.ok_codes:
             stop = f"tool exited with code {code}" + (". The log is hidden, because it may show the hidden test set" if run.params.get("suite") == "holdout" else f": {tail(logfile, 800).strip()}")
         return stop

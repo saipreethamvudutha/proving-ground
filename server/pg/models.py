@@ -396,6 +396,7 @@ class Alarm(Base):
     detail: Mapped[dict] = mapped_column(server_default="{}")
     at: Mapped[datetime] = mapped_column(server_default=func.now())
     told_at: Mapped[datetime | None]
+    sent_to: Mapped[int] = mapped_column(server_default="0")  # to how many connections. 0 means that none is set up
     seen_at: Mapped[datetime | None]
     seen_by: Mapped[str] = mapped_column(String(100), server_default="")
     seen_note: Mapped[str] = mapped_column(Text, server_default="")

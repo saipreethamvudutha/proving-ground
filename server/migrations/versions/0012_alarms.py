@@ -16,7 +16,7 @@ def upgrade() -> None:
                     sa.Column("retired_at", sa.DateTime(timezone=True)))
     op.create_table("alarms", sa.Column("id", sa.BigInteger, primary_key=True), sa.Column("project_id", sa.Integer, sa.ForeignKey("projects.id")), sa.Column("run_id", sa.BigInteger, sa.ForeignKey("runs.id")),
                     sa.Column("decoy_id", sa.Integer, sa.ForeignKey("decoys.id"), index=True), sa.Column("kind", sa.String(10), nullable=False), sa.Column("title", sa.String(300), nullable=False),
-                    sa.Column("detail", JSONB, server_default="{}", nullable=False), now("at"), sa.Column("told_at", sa.DateTime(timezone=True)), sa.Column("seen_at", sa.DateTime(timezone=True)),
+                    sa.Column("detail", JSONB, server_default="{}", nullable=False), now("at"), sa.Column("told_at", sa.DateTime(timezone=True)), sa.Column("sent_to", sa.Integer, server_default="0", nullable=False), sa.Column("seen_at", sa.DateTime(timezone=True)),
                     sa.Column("seen_by", sa.String(100), server_default="", nullable=False), sa.Column("seen_note", sa.Text, server_default="", nullable=False),
                     sa.CheckConstraint("kind IN ('decoy', 'sandbox', 'sign-in')", name="ck_alarms_kind"))
     op.alter_column("outbox", "project_id", nullable=True)  # an alarm about sign-ins belongs to no project
@@ -34,7 +34,7 @@ def upgrade() -> None:
     op.execute(f"GRANT SELECT (id, project_id, name, hash, created_at, retired_at) ON decoys TO {GATEWAY}")
     op.execute(f"GRANT SELECT ON decoys TO {API}")
     op.execute(f"GRANT SELECT, INSERT ON alarms TO {API}, {WORKER}, {GATEWAY}")
-    op.execute(f"GRANT UPDATE (told_at) ON alarms TO {WORKER}")
+    op.execute(f"GRANT UPDATE (told_at, sent_to) ON alarms TO {WORKER}")
     op.execute(f"GRANT USAGE ON SEQUENCE alarms_id_seq TO {API}, {WORKER}, {GATEWAY}")
     op.execute(f"GRANT USAGE ON SEQUENCE decoys_id_seq TO {APP}")
 
