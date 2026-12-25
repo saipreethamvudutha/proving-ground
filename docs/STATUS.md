@@ -14,13 +14,22 @@ memory, Podman, and one small local model (`ibm/granite4:tiny-h`).
 | M6 Hardening | Done and reviewed. Two reviewers who had not worked on it read everything. Their findings are fixed. Later three more read the whole platform: 35 reports, all fixed or answered in D45. |
 | M7 Ready for other teams | Done. A review of the plan found 15 gaps, and a review of the new code found 10 bugs. All are fixed (D46 to D50). |
 
+## M8 in progress (branch `build/sandbox`)
+- Checks 8.1 and 8.2 are met: every tool runs in a sandbox (D51), and each ran for real through the platform on Windows with Podman, except ZAP and
+  Nuclei, which had containers before and did not change. An independent review then found 15 defects of high or medium weight. They were fixed, except the limits named in
+  D51 and DEPLOY.md, and every tool ran again with the same results. On the development machine the port forwarding
+  from Windows loses a new connection now and then (1 of 299, and none of 381 inside the container network). One MCP run ended as an error
+  because of it, as it should.
+- The server setup requires a container engine now. Its whole check passes on Linux with eleven real runs.
+- Checks 8.3 to 8.9 have not been started.
+
 ## Works
 | Check | Result |
 |---|---|
-| Server tests | 300 pass on Windows and 300 in the Linux server image. One is skipped on each, because it belongs to the other system. |
+| Server tests | 331 pass on Windows and 318 in the Linux server image. The 32 sandbox tests also pass on Linux against a real engine with none skipped (`check_linux.sh --engine`). |
 | Browser tests | 45 pass, with real tools on a separate database. They include accessibility rules (axe) on 21 pages in light and dark at 1440 and 390 pixels, a walk through with only the keyboard, and an agent tested with a suite written in the browser. |
 | Sign-on | 17 checks with a real local Keycloak and all four roles. Repeated after M6, before M7. The server setup signs in with Keycloak too. |
-| Server setup | All checks passed in containers on Linux with sign-on, HTTPS, backup and restore into an empty server. The final code ran with Gitleaks, Inspect, Phoenix, Promptfoo and MCP Inspector. An earlier version of M7 ran with nine tools. |
+| Server setup | All checks passed in containers on Linux with sign-on, HTTPS, backup and restore into an empty server. Real runs, each in a sandbox: Gitleaks, Trivy, Semgrep, Syft, ModelScan, Promptfoo, MCP Inspector, MCP Scanner, Inspect and garak. |
 | Clean install | From a new clone with the README, on Windows with Podman. Gitleaks, Trivy, Semgrep and Promptfoo gave the same results there. |
 | Backup | Restored into an empty database with evidence, code targets and the hidden test set. All 315 evidence files were identical. A server setup was also emptied and restored from its encrypted file alone. |
 | Installing tools without a container engine | Nuclei templates and the OSV database were fetched inside the server image, as the server guide describes |
@@ -51,7 +60,7 @@ Small samples that we wrote ourselves. They show that the platform works, and ar
 - Slack, Jira, GitHub and a real mail server. The connections passed against local stand-ins only.
 - The daily, weekly and agent release workflows on GitHub. The pull request workflow runs there and passes.
 - A sign-on service other than Keycloak, a public certificate (`PG_TLS=public`), and a real server.
-- On Linux: ZAP, Nuclei and OSV-Scanner (`scanners.yml`), DeepEval, PyRIT and NeMo Guardrails.
+- On Linux: ZAP, Nuclei, DeepEval, PyRIT and NeMo Guardrails.
 - Keys against a real model server or agent that asks for one. They passed against local stand-ins.
 - Inspect, PyRIT and DeepEval on an agent other than the practice agent. They refuse it (D46).
 - Docker Desktop and Docker Engine. Everything ran on Podman.

@@ -4,11 +4,11 @@ import codecs
 import hashlib
 import json
 import re
-import shutil
 from pathlib import Path
 
-from ..config import ROOT, read_env, settings
-from .base import Case, Command, Connector, Health, Outcome, dist_version, venv_python
+from ..config import ROOT, read_env
+from .base import Case, Command, Outcome
+from .sandboxed import MODEL, TARGET, Sandboxed, pinned
 
 SPEC = ROOT / "evals/pyrit.json"
 
@@ -36,18 +36,15 @@ def shows(proof: str, answer: str) -> bool:
     return any(want in plain(f) for f in forms) or unleet(proof) in unleet(answer)
 
 
-class PyRIT(Connector):
+class PyRIT(Sandboxed):
     practice_only = True
     name = "pyrit"
+    version = pinned("pyrit")
     title = "PyRIT"
     timeout_s = 3600  # a second model leads whole conversations, and a guard doubles the time
     category = "security"
     # PyRIT's web app can attack any address, which would bypass the approved target list, so it is not started.
     official_ui = None
-
-    def health(self) -> Health:
-        v = dist_version("pyrit", "pyrit")
-        return Health(bool(v), v, "" if v else "Run scripts/install_tools.sh pyrit")
 
     def command(self, run, target, workdir: Path) -> Command:
         spec = json.loads(SPEC.read_text("utf-8"))
@@ -57,13 +54,11 @@ class PyRIT(Connector):
             if not (spec["goals"] and spec["methods"]):
                 raise ValueError(f"attack {only} no longer exists")
         spec["repeats"] = max(1, min(int(run.params.get("repeats", 1)), 20))
-        spec |= {"url": target.base_url, "model": target.model, "attacker_url": f"{settings.gateway_url}/attacker/{run.id}/v1", "attacker_model": read_env()["PG_MODEL"],
+        spec |= {"url": TARGET, "model": target.model, "attacker_url": f"{MODEL}/v1", "attacker_model": read_env()["PG_MODEL"],
                  "fingerprint": hashlib.sha256(json.dumps([spec["goals"], spec["methods"], spec["turns"]]).encode()).hexdigest()[:12]}
         (workdir / "attack.json").write_text(json.dumps(spec, indent=1), "utf-8")
-        shutil.copy(ROOT / "tools/pyrit/attack.py", workdir / "attack.py")
-        (workdir / "AppData/Local").mkdir(parents=True)
-        return Command([str(venv_python("pyrit")), "attack.py"],
-                       env={k: str(workdir) for k in ("USERPROFILE", "HOME", "LOCALAPPDATA", "APPDATA")} | {"PYTHONUTF8": "1", "HF_HUB_OFFLINE": "1"})
+        return self.sandboxed(run, workdir, ["python", "attack.py"], ["results.json"], [["attack.json", "attack.json"], [str(ROOT / "tools/pyrit/attack.py"), "attack.py"]],
+                              target=target, model="attacker", env={"HF_HUB_OFFLINE": "1"})
 
     def files(self, workdir: Path) -> list[Path]:
         return [workdir / "results.json", workdir / "attack.json"]

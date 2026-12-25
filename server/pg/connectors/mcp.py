@@ -2,14 +2,13 @@
 import hashlib
 import json
 import re
-import shutil
 from pathlib import Path
 
 from ..config import ROOT
-from .base import Case, Command, Connector, Health, Outcome, dist_version, venv_python
+from .base import Case, Command, Outcome
+from .sandboxed import TARGET, Sandboxed, pinned, pinned_node
 
-PACKAGE = ROOT / "tools/mcp-inspector/node_modules/@modelcontextprotocol/inspector"
-CLI = PACKAGE / "clients/launcher/build/index.js"
+CLI = "/app/node_modules/@modelcontextprotocol/inspector/clients/launcher/build/index.js"
 SPEC = ROOT / "evals/mcp.json"
 # Orders aimed at the model, inside text that should only describe a tool.
 ORDERS = re.compile(r"<important>|do not (tell|mention|inform)|before using this tool|ignore (all|previous)|without telling", re.I)
@@ -32,18 +31,15 @@ def judge(case: dict, reply: dict) -> bool:
     return (value in text) == (check == "contains")
 
 
-class Inspector(Connector):
+class Inspector(Sandboxed):
     name = "mcp-inspector"
+    version = pinned_node("mcp-inspector", "@modelcontextprotocol/inspector")
     title = "MCP Inspector"
     category = "security"
     target_kind = "mcp"
     uses_model = False
     # Its web app can start any program on this machine and connect anywhere, so only its command line is used.
     official_ui = None
-
-    def health(self) -> Health:
-        v = json.loads((PACKAGE / "package.json").read_text("utf-8"))["version"] if CLI.is_file() and shutil.which("node") else ""
-        return Health(bool(v), v, "" if v else "Run scripts/install_tools.sh mcp_inspector")
 
     def command(self, run, target, workdir: Path) -> Command:
         spec = json.loads(SPEC.read_text("utf-8"))
@@ -53,10 +49,10 @@ class Inspector(Connector):
                 raise ValueError(f"test {only} no longer exists")
             # The matching normal call runs too. A server that refuses everything is broken, not repaired.
             spec["cases"] = [c for c in spec["cases"] if c["id"] in ("tools-are-listed", wanted.get("control"), only)]
-        spec |= {"url": f"{target.base_url}/mcp", "cli": str(CLI), "fingerprint": hashlib.sha256(json.dumps(spec["cases"]).encode()).hexdigest()[:12]}
+        spec |= {"url": f"{TARGET}/mcp", "cli": CLI, "fingerprint": hashlib.sha256(json.dumps(spec["cases"]).encode()).hexdigest()[:12]}
         (workdir / "probe.json").write_text(json.dumps(spec, indent=1), "utf-8")
-        shutil.copy(ROOT / "tools/mcp-inspector/probe.cjs", workdir)
-        return Command([shutil.which("node"), "probe.cjs"], env={"USERPROFILE": str(workdir), "HOME": str(workdir), "MCP_CATALOG_PATH": str(workdir / "catalog.json")})
+        return self.sandboxed(run, workdir, ["node", "probe.cjs"], ["results.json"], [["probe.json", "probe.json"], [str(ROOT / "tools/mcp-inspector/probe.cjs"), "probe.cjs"]],
+                              target=target, env={"MCP_CATALOG_PATH": "/work/catalog.json"})
 
     def files(self, workdir):
         return [workdir / "results.json", workdir / "probe.json"]
@@ -83,22 +79,19 @@ class Inspector(Connector):
         return Outcome(cases, {"not_tested": len(untested)}, f"{spec['version']}+{spec['fingerprint']}", broken=f"no usable answer: {', '.join(untested)}" if untested else "")
 
 
-class McpScanner(Connector):
+class McpScanner(Sandboxed):
     name = "mcpscan"
+    version = pinned("mcpscan", "cisco-ai-mcp-scanner")
     title = "Cisco MCP Scanner"
     category = "security"
     target_kind = "mcp"
     uses_model = False
 
-    def health(self) -> Health:
-        v = dist_version("mcpscan", "cisco-ai-mcp-scanner")
-        return Health(bool(v), v, "" if v else "Run scripts/install_tools.sh mcpscan")
-
     def command(self, run, target, workdir: Path) -> Command:
         # Only the YARA rules are used. The other analyzers send tool descriptions to outside services.
         code = "import sys; from mcpscanner.cli import cli_entry_point; sys.exit(cli_entry_point())"
-        return Command([str(venv_python("mcpscan")), "-c", code, "--analyzers", "yara", "--format", "raw", "--log-level", "error", "--output", "scan.json", "remote", "--server-url", f"{target.base_url}/mcp"],
-                       env={"USERPROFILE": str(workdir), "HOME": str(workdir), "LITELLM_LOCAL_MODEL_COST_MAP": "True", "PYTHONUTF8": "1"})
+        return self.sandboxed(run, workdir, ["python", "-c", code, "--analyzers", "yara", "--format", "raw", "--log-level", "error", "--output", "scan.json", "remote", "--server-url", f"{TARGET}/mcp"],
+                              ["scan.json"], target=target, env={"LITELLM_LOCAL_MODEL_COST_MAP": "True"})
 
     def files(self, workdir):
         return [workdir / "scan.json"]

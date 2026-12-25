@@ -1,8 +1,0 @@
-# Optional: lets the worker start ZAP, Nuclei and OSV-Scanner, which run in containers of their own.
-# WARNING: whoever controls this socket controls every container of its owner. Use the socket of a separate user with
-# rootless Podman or rootless Docker that runs nothing else. Never use /var/run/docker.sock of root.
-services:
-  worker:
-    environment: { DOCKER_HOST: unix:///run/engine.sock }
-    volumes: ["${PG_ENGINE_SOCKET:?path of the rootless engine socket}:/run/engine.sock"]
-    group_add: ["${PG_ENGINE_GROUP:-0}"]

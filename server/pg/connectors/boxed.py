@@ -14,12 +14,8 @@ from urllib.parse import urlsplit
 from .. import container, intel
 from ..config import ROOT, settings
 from .base import Case, Command, Connector, Health, Outcome, gaps
+from .sandboxed import scope
 from .scanners import LEVEL, list_files, source_folder, vuln_title
-
-
-def scope() -> str:
-    """Keeps the containers of two databases apart."""
-    return re.sub(r"[^a-z0-9]", "", urlsplit(settings.database_url).path.lower())
 
 
 def scan_place(target) -> tuple[str, str]:

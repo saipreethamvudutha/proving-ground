@@ -21,7 +21,7 @@ jobs:
       - run: python -m venv .venv && .venv/bin/python -m pip install --no-deps -r server/requirements.txt
       - run: .venv/bin/python scripts/init_env.py
       - run: docker compose --env-file .env -f deploy/compose.yml up -d --wait
-      - run: mkdir -p results && cd server && ../.venv/bin/python -m pytest -q -n 4 --junitxml=../results/server-tests.xml
+      - run: mkdir -p results && cd server && PG_NEED_ENGINE=1 ../.venv/bin/python -m pytest -q -n 4 -rs --junitxml=../results/server-tests.xml
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with: { name: evidence-server-tests, path: results, retention-days: 90 }
@@ -43,7 +43,7 @@ jobs:
         with: { persist-credentials: false, fetch-depth: 0 }
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with: { python-version: "3.12.10" }
-      - run: python -m venv .venv && bash scripts/install_tools.sh semgrep gitleaks trivy osv
+      - run: python -m venv .venv && PG_NO_ENGINE=1 bash scripts/install_tools.sh semgrep gitleaks trivy && bash scripts/install_tools.sh osv
       - run: .venv/bin/python scripts/scan_repo.py --out results
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()

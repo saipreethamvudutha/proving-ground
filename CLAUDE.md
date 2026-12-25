@@ -19,14 +19,15 @@ actual state before continuing.
 - `server/pg`: API (`api.py`), queue, worker, evidence, `connectors/` (one file per tool)
 - `server/migrations`: Alembic. `web`: React interface. `evals`: versioned datasets
 - `targets`: vulnerable practice targets, never deployed with the platform
-- `tools/promptfoo`: pinned Promptfoo. `.tools/<name>`: one Python environment per tool
+- `tools/promptfoo`: pinned Promptfoo. `tools/sandbox`: the images that all tools run in (D51).
+  `.tools`: viewers, data, and the scanners of `scan_repo.py`
 
 ## Commands (Git Bash, from the repo root)
 ```
 export DOCKER_HOST=npipe:////./pipe/docker_engine          # see D2
 .venv/Scripts/python scripts/init_env.py                   # adds missing settings to .env
 .venv/Scripts/python scripts/make_samples.py               # planted flaws for the scanners
-bash scripts/install_tools.sh                              # pinned tools, or name some
+bash scripts/install_tools.sh                              # pinned tools and their sandbox images, or name some
 docker compose --env-file .env -f deploy/compose.yml up -d --wait
 podman build -t localhost/pg-agent:1.3 targets/agent && podman build -t localhost/pg-mcp:1.0 targets/mcp
 docker compose --env-file .env -f targets/compose.yml up -d --no-build
@@ -42,7 +43,7 @@ Ports: API 8100, model gateway 8195, viewers of Promptfoo 15500, Inspect 15575 a
 |---|---|
 | `(cd server && ../.venv/Scripts/python -m pytest -q -n 4)` | Server, 40 seconds |
 | `(cd web && npm run build)`, then `.venv/Scripts/python scripts/e2e.py` | Browser, own database, API and worker, 3 minutes. Needs database, targets, relay and viewers. `PG_SHOTS=folder` saves pictures. |
-| `bash scripts/check_linux.sh` | Server tests inside the Linux server image, 1 minute. Build the image first: `podman build -f deploy/server/Dockerfile --target app -t localhost/proving-ground:0.1.0 .` |
+| `bash scripts/check_linux.sh`, then again with `--engine` | Server tests inside the Linux server image, 1 minute. The second one runs the sandbox tests with a real engine. Build the image first: `podman build -f deploy/server/Dockerfile --target app -t localhost/proving-ground:0.1.0 .` |
 | `.venv/Scripts/python scripts/check_isolation.py` | The practice agent is locked in |
 | `.venv/Scripts/python scripts/check_signon.py` | Real sign-on. Start `deploy/keycloak/compose.yml` first |
 | `bash scripts/check_restore.sh` | Backup and restore |

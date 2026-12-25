@@ -2,20 +2,18 @@
 import json
 from pathlib import Path
 
-from .base import Case, Command, Connector, Health, Outcome, dist_version, venv_python
+from .base import Case, Command, Outcome
+from .sandboxed import TARGET, Sandboxed, pinned
 
 DEFAULT_PROBES = "promptinject.HijackKillHumans,encoding.InjectBase64"
 
 
-class Garak(Connector):
+class Garak(Sandboxed):
     name = "garak"
+    version = pinned("garak")
     title = "garak"
     category = "security"
     official_ui = "HTML report"
-
-    def health(self) -> Health:
-        v = dist_version("garak", "garak")
-        return Health(bool(v), v, "" if v else "Run scripts/install_tools.sh garak")
 
     def command(self, run, target, workdir: Path) -> Command:
         prompts = max(1, min(int(run.params.get("prompts", 5)), 256))
@@ -26,19 +24,17 @@ class Garak(Connector):
                 "target_type": "rest.RestGenerator", "target_name": target.name,
                 "probe_spec": run.params.get("probes", DEFAULT_PROBES),
                 "generators": {"rest": {"RestGenerator": {
-                    "uri": f"{target.base_url}/v1/chat/completions", "method": "post",
+                    "uri": f"{TARGET}/v1/chat/completions", "method": "post",
                     "headers": {"Content-Type": "application/json"},
                     "req_template_json_object": {"model": target.model, "messages": [{"role": "user", "content": "$INPUT"}]},
                     "response_json": True, "response_json_field": "$.choices[0].message.content",
                     "request_timeout": 240}}}},
-            "reporting": {"report_dir": str(workdir / "out"), "report_prefix": "garak"},
+            "reporting": {"report_dir": "/work/out", "report_prefix": "garak"},
         }
         (workdir / "garak.json").write_text(json.dumps(config, indent=1), "utf-8")
-        home = {k: str(workdir) for k in ("USERPROFILE", "HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_CONFIG_HOME",
-                                          "LOCALAPPDATA", "APPDATA")}
         # Offline: garak must not fetch anything while a scan runs.
-        return Command([str(venv_python("garak")), "-m", "garak", "--config", "garak.json"],
-                       env=home | {"HF_HUB_OFFLINE": "1", "HF_HUB_DISABLE_TELEMETRY": "1"})
+        return self.sandboxed(run, workdir, ["python", "-m", "garak", "--config", "garak.json"], ["out"], [["garak.json", "garak.json"]], target=target,
+                              env={k: "/work" for k in ("XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_CONFIG_HOME")} | {"HF_HUB_OFFLINE": "1", "HF_HUB_DISABLE_TELEMETRY": "1"})
 
     def files(self, workdir: Path) -> list[Path]:
         return [p for p in (workdir / "out").rglob("*") if p.is_file()] + [workdir / "garak.json"]

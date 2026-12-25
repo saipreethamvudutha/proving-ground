@@ -307,13 +307,12 @@ def test_an_ordinary_website_is_marked_as_not_verified(monkeypatch):
         versions.check(t, False)
 
 
-def test_asking_for_a_version_shows_the_tool_no_secrets(monkeypatch):
-    from pg.connectors import scanners
-    seen = {}
-    monkeypatch.setenv("PG_SECRET", "x")
-    monkeypatch.setattr(scanners.Path, "is_file", lambda self: True)
-    monkeypatch.setattr(scanners.subprocess, "run", lambda *a, **k: seen.update(k) or SimpleNamespace(stdout="1.2.3"))
-    assert scanners.binary_version("gitleaks", ["version"]) == "1.2.3" and not [k for k in seen["env"] if k.startswith("PG_")]
+def test_no_tool_runs_without_its_sandbox(monkeypatch):
+    from pg.connectors import sandboxed
+    monkeypatch.setattr(sandboxed.container, "has_image", lambda image: False)
+    monkeypatch.setattr(sandboxed.Sandboxed, "_seen", {})
+    monkeypatch.setattr(boxed.Boxed, "_seen", {})
+    assert not [t.name for t in CONNECTORS.values() if t.health().installed]
 
 
 @pytest.mark.parametrize("name", sorted(CONNECTORS))
@@ -332,10 +331,16 @@ def test_every_tool_can_build_its_command(name, tmp_path, monkeypatch):
     target = SimpleNamespace(base_url=url, model="m", version="1", kind=tool.target_kind, max_requests_per_second=40, name="t", id=1)
     command = tool.command(SimpleNamespace(id=5, attempts=1, params={}, project_id=0, timeout_s=60, memory_mb=512), target, tmp_path)
     assert command.argv and all(isinstance(x, str) for x in command.argv)
+    assert command.argv[1:3] in (["-m", "pg.sandbox"], ["-m", "pg.container"])  # nothing else ever starts a tool
+    if (box := tmp_path / "sandbox.json").is_file():
+        inner = json.loads(box.read_text())
+        assert set(inner["routes"]) == (set() if tool.target_kind == "code" else {"target", "model"} if name in ("deepeval", "pyrit") else {"target"})
+        assert url not in json.dumps(inner["argv"]) and not [k for k in inner["env"] if k.startswith("PG_")]
     if name == "semgrep":
-        assert command.argv[command.argv.index("--project-root") + 1] == str(tmp_path)  # else it reads every file around the target
+        inner = json.loads((tmp_path / "sandbox.json").read_text())
+        assert inner["argv"][inner["argv"].index("--project-root") + 1] == "/work/src" and not inner["routes"]  # code scanners need no way out
     if name in ("deepeval", "pyrit"):
-        assert any(f"{settings.gateway_url}/{'judge' if name == 'deepeval' else 'attacker'}/5" in p.read_text("utf-8") for p in tmp_path.glob("*.json"))
+        assert inner["routes"]["model"] == f"{settings.gateway_url}/{'judge' if name == 'deepeval' else 'attacker'}/5"
 
 
 @pytest.mark.parametrize("log,ignore,partial,broken", [

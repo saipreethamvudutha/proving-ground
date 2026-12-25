@@ -34,7 +34,7 @@ browser ──HTTPS──> entry (Caddy) ──> API ──> PostgreSQL <── 
 | Hostile text steers a model that judges | Judge scores are marked "not validated" and never block or pass a release until people have labelled enough answers | Tests |
 | Attacking a system nobody approved | Approved list, checked at the start and again by the worker. ZAP and Nuclei run in a container network that you choose for each site. The practice network has no way out; on a server your firewall has to make sure of that. Only an administrator can start tests against a production target | Tests, `check_isolation.py` |
 | Overloading a target or spending money | Limits for runs per hour, requests per second, model calls, tokens and spending. A circuit breaker. An emergency stop | Tests, load test |
-| A tool escapes or hangs | Own process group that dies with the run, limits on time, memory and output, no secrets in its environment, throwaway containers without rights for web scanners | Tests that crash, hang and leave children behind |
+| A tool is taken over or hangs | Each run has a container without a network, rights, mounts or secrets. Requests go through the worker, which allows only the target and the model and writes each one down. Limits on time, memory, disk, processes and requests. Only ordinary files come back | `test_sandbox.py`: a hostile tool tries to get out |
 | Fake or changed evidence | Hashes, a database that refuses changes to old evidence, review by a second person, runs made in a tool's own interface never count | Tests that change files and rows |
 | One person approves their own work | A second person has to review a run, approve a schedule and set a baseline. Runs of a CI token belong to the person who made the token | Tests |
 | Fooling the release gate | It needs a full, recent, reviewed run of the current tests on the registered version, and fails when nothing ran | Tests |
@@ -47,17 +47,15 @@ browser ──HTTPS──> entry (Caddy) ──> API ──> PostgreSQL <── 
 | Official viewers without a login | They are only reachable through the entry, which lets administrators pass. They get no cookies and have no internet access | `check_server.py` |
 
 ## Risks that remain
-- **Tools run on the worker as the same user.** On a server a tool that turns bad can read other runs'
-  working files, and read and change the tool folder, so it could replace another tool. The API never runs anything from
-  there. The worker holds the database password and the keys for messages. The kernel does not let tools read its memory
-  or settings, but this is one lock and not a wall. Give the worker its own machine if you test
-  code you do not trust.
-- **Tools share the network of the worker.** A tool that was taken over, for example by the answer of a hostile target, can
-  reach the internet, the ports of the database and the gateway, and your internal network. Limit what the server may reach
-  with your firewall. A sandbox for each run is the next step in PLAN.md.
-- **The container socket.** With `scanners.yml` the worker controls a container engine, and so can every tool that runs in
-  the worker, because it is the same user. Do not use `scanners.yml` on a server that tests targets you do not trust. Use a separate
-  user with a rootless engine. Leave the file out if you do not need ZAP, Nuclei or OSV-Scanner.
+- **The container engine.** The worker starts the sandboxes, so whoever takes over the worker itself controls that engine. Tools
+  cannot reach it. Use a separate user with a rootless engine that runs nothing else.
+- **A tool that was taken over can lie.** It cannot get out, but it can write a false report about its own run. The request log comes from the
+  worker and not from the tool, so it shows what was really sent. Use a second tool for important targets.
+- **The kernel is shared.** A sandbox is a container and not a virtual machine, so a flaw in the kernel could open it. Give the
+  engine its own machine if you test code you do not trust.
+- **ZAP and Nuclei have a network.** It should reach only the website under test. Your firewall or an internal container network decides that.
+- **Promptfoo's viewer reads results.** The worker hands it the finished file with Promptfoo's own import command, outside the sandbox and
+  next to the engine socket. A flaw in that import would be serious, so it gets no keys and only the one file.
 - **Rights last as long as a session.** A role that was taken away at the identity provider ends at the
   next sign-in, or after 8 hours (`PG_SESSION_HOURS`). Switching a person off here works at once.
 - **ZAP limits its speed only approximately,** and its first search of a website is not limited.

@@ -42,14 +42,38 @@ def compose(*args: str, **kw) -> subprocess.CompletedProcess:
     return subprocess.run([shutil.which("docker"), "compose", "--env-file", str(SETTINGS), "-p", NAME, *files, *args], env=ENV, text=True, encoding="utf-8", errors="replace", **kw)
 
 
+class Patient(httpx.HTTPTransport):
+    """The port forwarding between Windows and a container machine loses a new connection now and then (1 of 299, and 0 of 381 from the inside).
+    Only a connection that never opened is tried again, before anything was sent, and it is printed. A wrong or missing answer still fails."""
+
+    def handle_request(self, request):
+        for left in (2, 1, 0):
+            try:
+                return super().handle_request(request)
+            except (httpx.ConnectError, httpx.ConnectTimeout) as e:
+                if not left:
+                    raise
+                print(f"note: no connection to port {request.url.port} ({type(e).__name__}), trying again")
+                time.sleep(1)
+
+
 def sign_in(name: str) -> httpx.Client:
-    c = httpx.Client(follow_redirects=True, timeout=60, verify=TRUST)
+    c = httpx.Client(follow_redirects=True, timeout=httpx.Timeout(60, connect=10), transport=Patient(verify=TRUST))
     page = c.get(f"{APP}/auth/login")
     form = re.search(r'<form[^>]+action="([^"]+)"', page.text)
     if not form:
         raise SystemExit(f"no sign-in form ({page.status_code} {page.url}): {page.text[:300]}")
     c.post(html.unescape(form[1]), data={"username": name, "password": PASSWORD})
     return c
+
+
+def engine_socket() -> str:
+    """Where the engine listens on its own machine. With Podman on Windows that is inside its virtual machine."""
+    if path := os.environ.get("PG_ENGINE_SOCKET"):
+        return path
+    if podman := shutil.which("podman"):
+        return subprocess.run([podman, "info", "--format", "{{.Host.RemoteSocket.Path}}"], capture_output=True, text=True, check=True).stdout.strip().removeprefix("unix://")
+    return "/var/run/docker.sock"
 
 
 def wait_run(c: httpx.Client, run: int, seconds: int) -> dict:
@@ -99,7 +123,7 @@ def main(a) -> int:
     ca = Path(FOLDER) / "root.crt"
     compose("cp", "entry:/data/caddy/pki/authorities/local/root.crt", str(ca), check=True, capture_output=True)
     TRUST = ssl.create_default_context(cafile=str(ca))
-    out = httpx.Client(timeout=30, verify=TRUST)
+    out = httpx.Client(timeout=httpx.Timeout(30, connect=10), transport=Patient(verify=TRUST))
     r = out.get(f"{APP}/")
     check("the page opens over HTTPS with a valid certificate", r.status_code == 200 and "strict-transport-security" in r.headers, r.status_code)
     r = httpx.get("http://127.0.0.1:8480/", headers={"Host": DOMAIN})
@@ -184,7 +208,8 @@ def main(a) -> int:
     post(f"/api/runs/{run}/cancel", {})
     check("a running tool can be cancelled", (s := wait_run(admin, run, 60)["status"]) == "cancelled", s)
     left = compose("exec", "-T", "worker", "sh", "-c", "cat /proc/[0-9]*/cmdline 2>/dev/null | tr '\\0' ' '", capture_output=True).stdout
-    check("and leaves no process behind", "promptfoo" not in left, left[-300:])
+    boxes = subprocess.run([shutil.which("docker"), "ps", "-a", "--filter", f"name=-{run}-1", "--format", "{{.Names}}"], env=ENV, capture_output=True, text=True).stdout
+    check("and leaves no process and no sandbox behind", "pg.sandbox" not in left and "pg-run-" not in boxes, left[-300:] + boxes)
     r = compose("exec", "-T", "worker", "sh", "-c", "touch /app/x 2>&1; id -u; ls /entry 2>&1 | head -1", capture_output=True).stdout
     check("the worker is not root and can not change the program", "Read-only file system" in r and "10001" in r, r)
     r = compose("exec", "-T", "phoenix", "python", "-c", "import urllib.request as u; u.urlopen('https://example.com', timeout=5)", capture_output=True)
@@ -249,7 +274,7 @@ if __name__ == "__main__":
         SETTINGS.write_text("\n".join(f"{k}={v}" for k, v in {
         "PG_DOMAIN": DOMAIN, "PG_PORT_SUFFIX": f":{PORT}", "PG_HTTPS_PORT": PORT, "PG_HTTP_PORT": 8480, "PG_TLS": "internal", "PG_DB_PASSWORD": secrets.token_urlsafe(16),
         "PG_OIDC_ISSUER": f"https://{DOMAIN}:8451/realms/proving-ground", "PG_OIDC_CLIENT_SECRET": secrets.token_urlsafe(16), "PG_MODEL_URL": "http://model:9000", "PG_MODEL_KEY": "model-key", "PG_TARGET_KEYS": json.dumps({"https://agent.invalid": "Authorization: Bearer x"}), "PG_MODEL": "none", "PG_BACKUP_PASSPHRASE": secrets.token_urlsafe(16), "PG_MODEL_REQUESTS_PER_MINUTE": 77, "PG_SLACK_WEBHOOK": "https://slack.invalid/x", "PG_VIEWER_TOKEN": "k1" + secrets.token_urlsafe(32),
-        "PG_KEYCLOAK_ADMIN_PASSWORD": secrets.token_urlsafe(16), "PG_PRACTICE_PASSWORD": PASSWORD, "PG_WORKER_MEMORY": "3g"}.items()), "utf-8")
+        "PG_KEYCLOAK_ADMIN_PASSWORD": secrets.token_urlsafe(16), "PG_PRACTICE_PASSWORD": PASSWORD, "PG_WORKER_MEMORY": "1500m", "PG_ENGINE_SOCKET": engine_socket()}.items()), "utf-8")
     ENV = {k: v for k, v in os.environ.items() if not k.startswith("PG_")}
     if os.name == "nt":
         ENV.setdefault("DOCKER_HOST", "npipe:////./pipe/docker_engine")
