@@ -325,6 +325,14 @@ Schemathesis calls a server error "critical". We keep its level in the evidence 
 request can crash the server, low when wrong input is accepted, and info for other differences from the description. It sends only
 ordinary methods, because the sandbox passes no others on. A flaw that needs a chain of calls is never closed by a retest, only by a person.
 
+## D58 Planted keys and alarms
+Each sandbox holds made-up keys in the files where programs look for keys first. They open nothing. The platform reads every request, the console and
+the results of the tool outside the container. When a key turns up there, the request is not sent and the tool ends. The key is recognised as it is,
+backwards, in hex and in Base64, but not when it was cut into pieces or encrypted. Reading the file alone raises no alarm, because nobody outside can see that.
+People can plant more keys anywhere else. They look like a token of this platform, only their hash is stored, and using one at the API or the model gateway raises an alarm.
+The worker sends the messages. An alarm stays open until a person writes down what it was. The alarm drill proves with real sandboxes that the alarm works.
+We did not build an attacker that acts by itself. The drill needs none.
+
 ## Measurements
 Model: first load 130 s in total, later short answers 0.7 to 1.7 s. garak with
 10 prompts: 15 to 23 s. Promptfoo with 6 cases: 7 to 13 s.

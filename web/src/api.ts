@@ -40,7 +40,7 @@ export interface ActivityRow { id: number; at: string; actor: string; action: st
 export interface GatePart { passed: boolean; reasons: string[]; run_id: number | null; status: Status | ""; cases_ok: number | null; cases_total: number | null; review: "" | "waiting" | "automatic" | "accepted" | "rejected" }
 export interface Gate { target: string; target_id: number; version: string; baseline: "none" | "current" | "outdated"; serious: number; eval: GatePart; security: GatePart; passed: boolean }
 export interface Trend { tool: string; category: Category; suite: string; target_id: number; target: string; points: { run: number; at: string; passed: number; total: number }[] }
-export interface PlatformStatus { problems: string[]; targets: { id: number; name: string; open: Record<Severity, number> }[]; open: Record<Severity, number>; overdue: number; accepted: number; kev: number; gates: Gate[]; trends: Trend[] }
+export interface PlatformStatus { problems: string[]; alarms: number; targets: { id: number; name: string; open: Record<Severity, number> }[]; open: Record<Severity, number>; overdue: number; accepted: number; kev: number; gates: Gate[]; trends: Trend[] }
 export interface FindingsSummary { views: Record<string, number>; categories: string[]; tools: string[]; targets: { id: number; name: string }[] }
 export interface Finding {
   id: number; title: string; category: string; severity: Severity; severity_reason: string; rated_by: string; location: string; status: FindingStatus; resolution: string;
@@ -174,5 +174,8 @@ export interface Missed { id: number; tool: string; target: string; due_at: stri
 export interface Message { id: number; channel: string; subject: string; state: "waiting" | "sending" | "sent" | "failed" | "unknown"; attempts: number; error: string; link: string; finding_id: number | null; created_by: string; created_at: string }
 export interface System { problems: string[]; database_ms: number; disk_free_gb: number; disk_low: boolean; queued: number; oldest_queued: string | null; workers: { id: string; seen_at: string; alive: boolean }[]; channels: Record<string, boolean> }
 export interface Person { id: number; name: string; role: string; disabled: boolean; last_seen_at: string; projects: number[] }
+export interface Alarm { id: number; project_id: number | null; run_id: number | null; decoy_id: number | null; kind: "decoy" | "sandbox" | "sign-in"; title: string; detail: Record<string, unknown>; at: string; told_at: string | null; seen_at: string | null; seen_by: string; seen_note: string }
+export interface Decoy { id: number; project_id: number; name: string; place: string; created_by: string; created_at: string; retired_at: string | null; used_at: string | null }
+export interface Alarms { open: number; told_s: number | null; seen_s: number | null; alarms: Alarm[]; decoys: Decoy[] }
 export interface Token { id: number; name: string; project_id: number; created_by: string; created_at: string; expires_at: string; revoked: boolean }
 export interface ModelCalls { rows: { source: string; model: string; calls: number; errors: number; retries: number; median_ms: number; p95_ms: number; waited_ms: number; tokens_in: number; tokens_out: number; cost: number }[]; limits: { concurrency: number; requests_per_minute: number; tokens_per_minute: number; spend_per_day: number; priced: boolean } }

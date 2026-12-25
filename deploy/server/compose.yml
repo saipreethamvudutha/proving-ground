@@ -51,6 +51,8 @@ x-work: &work
 # Only the worker sends messages, so only it gets these
 x-messages: &messages
   PG_SLACK_WEBHOOK:
+  PG_WEBHOOK_URL:
+  PG_WEBHOOK_SECRET:
   PG_SMTP_HOST:
   PG_SMTP_PORT:
   PG_SMTP_TLS:

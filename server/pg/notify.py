@@ -1,8 +1,12 @@
-"""Messages to Slack, email, Jira and GitHub. Tested against local stand-ins only, never against the real services."""
+"""Messages to Slack, email, Jira, GitHub and any other system. Tested against local stand-ins only, never against the real services."""
+import hashlib
+import hmac
+import json
 import logging
 import re
 import smtplib
 import ssl
+import time
 from datetime import timedelta
 from email.message import EmailMessage
 from random import uniform
@@ -31,10 +35,10 @@ class Unknown(Exception):
 def channels() -> dict[str, bool]:
     s = settings
     return {"slack": bool(s.slack_webhook), "email": bool(s.smtp_host and s.mail_from and s.mail_to), "jira": bool(s.jira_url and s.jira_user and s.jira_token and s.jira_project),
-            "github": bool(s.github_repo and s.github_token)}
+            "github": bool(s.github_repo and s.github_token), "webhook": bool(s.webhook_url and s.webhook_secret)}
 
 
-def post(db: DbSession, project_id: int, subject: str, body: str, *, to: tuple[str, ...] = ("slack", "email"), finding_id: int | None = None, actor: str = "platform", on: dict[str, bool] | None = None) -> int:
+def post(db: DbSession, project_id: int | None, subject: str, body: str, *, to: tuple[str, ...] = ("slack", "email", "webhook"), finding_id: int | None = None, actor: str = "platform", on: dict[str, bool] | None = None) -> int:
     ready = [c for c, is_on in (channels() if on is None else on).items() if is_on and c in to]
     db.add_all(Outbox(project_id=project_id, channel=c, subject=clean(subject)[:300], body=clean(body), finding_id=finding_id, created_by=actor) for c in ready)
     return len(ready)
@@ -120,6 +124,11 @@ def send(m: Outbox) -> str:
         r = http("POST", f"{s.github_api.rstrip('/')}/repos/{s.github_repo}/issues", headers={"Authorization": f"Bearer {s.github_token}", "Accept": "application/vnd.github+json"},
                  json={"title": plain(" ".join(m.subject.split()))[:250], "body": plain(m.body)})
         return str(r.json()["html_url"])
+    elif m.channel == "webhook":
+        body = json.dumps({"id": m.id, "project": m.project_id, "created_at": m.created_at.isoformat(), "subject": m.subject, "body": m.body}).encode()
+        at = str(int(time.time()))  # part of what is signed, so an old message can not be sent again by somebody else
+        sign = hmac.new(s.webhook_secret.encode(), f"{at}.".encode() + body, hashlib.sha256).hexdigest()
+        http("POST", s.webhook_url, content=body, headers={"Content-Type": "application/json", "X-PG-Time": at, "X-PG-Signature": f"sha256={sign}"})
     return ""
 
 

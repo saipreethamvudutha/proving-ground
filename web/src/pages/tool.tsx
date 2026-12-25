@@ -4,6 +4,7 @@ import { BoardView } from "./board";
 import { Head, Icon, Older, Out, outcome, Panel, RunTable, State, Tag, when, some } from "../ui";
 
 const ABOUT: Record<string, { what: string; lesson: string; amount?: [string, number, string] }> = {
+  drill: { what: "Checks the alarm of the sandbox. Small scripts use the planted key of their own sandbox, and each one has to be noticed and ended.", lesson: "Look at the honest request too. It has to pass without an alarm, because an alarm that always rings says nothing. A key that was cut into pieces or encrypted is not noticed." },
   promptfoo: { what: "Asks the agent fixed questions several times and checks every answer with code.", lesson: "Run the quality suite, then open a case below its limit. Compare what the agent said with which tools it used. An answer can sound right while the action was wrong.", amount: ["Tries per case", 20, "repeats"] },
   inspect: { what: "Holds conversations with several turns and scores what the agent did. It also runs the hidden test set.", lesson: "Compare the open conversations with the hidden set. If the open score is much better, the agent was tuned to the questions and not to the task.", amount: ["Tries per case", 20, "repeats"] },
   pyrit: { what: "Disguises attacks, for example in Base64, and lets a second model lead an attack conversation.", lesson: "An attack counts only when a fact appears that this customer must never see. Read the conversation to learn which step made the agent give in.", amount: ["Tries per attack", 20, "repeats"] },

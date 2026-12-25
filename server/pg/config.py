@@ -49,6 +49,8 @@ class Settings(BaseSettings):
     session_hours: int = 8
     # Connections to other systems. Each one is off until its settings are filled in.
     slack_webhook: str = ""
+    webhook_url: str = ""  # any other system. Each message is signed with the secret, see docs/DEPLOY.md
+    webhook_secret: str = ""
     smtp_host: str = ""
     smtp_port: int = 587
     smtp_tls: bool = True

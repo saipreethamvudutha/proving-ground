@@ -15,7 +15,7 @@ from .auth import Db, Me, Who, need
 from .connectors import CONNECTORS
 from .connectors.inspect_ai import SETS
 from .connectors.promptfoo import OWN, PRACTICE, SUITES, as_suite, load_suite
-from .models import (SEVERITIES, Activity, Baseline, Finding, FindingEvent, FindingSource, Label, Project, RegressionCase, Result, RetiredCase, Run, Suite, Target)
+from .models import (SEVERITIES, Activity, Alarm, Baseline, Finding, FindingEvent, FindingSource, Label, Project, RegressionCase, Result, RetiredCase, Run, Suite, Target)
 
 router = APIRouter(prefix="/api")
 MAX_ID = 2**63 - 1
@@ -536,6 +536,7 @@ def status(s: DbSession = Db):
         targets.setdefault(tid, {"id": tid, "name": name, "open": dict.fromkeys(SEVERITIES, 0)})["open"][severity] = n
     return {
         "problems": report.problems(s),
+        "alarms": s.scalar(select(func.count()).select_from(Alarm).where(Alarm.seen_at.is_(None))),
         "targets": list(targets.values()),
         "open": {v: by_severity.get(v, 0) for v in SEVERITIES},
         "overdue": s.scalar(select(func.count()).select_from(Finding).where(is_open, Finding.due_at < func.now())),

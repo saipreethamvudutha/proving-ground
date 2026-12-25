@@ -354,10 +354,10 @@ class WorkerSeen(Base):
 class Outbox(Base):
     """Messages for other systems. `unknown` means it may have arrived, so it is never sent again by itself."""
     __tablename__ = "outbox"
-    __table_args__ = (CheckConstraint("channel IN ('slack', 'email', 'jira', 'github')", name="ck_outbox_channel"),
+    __table_args__ = (CheckConstraint("channel IN ('slack', 'email', 'jira', 'github', 'webhook')", name="ck_outbox_channel"),
                       CheckConstraint("state IN ('waiting', 'sending', 'sent', 'failed', 'unknown')", name="ck_outbox_state"))
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
-    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"))
+    project_id: Mapped[int | None] = mapped_column(ForeignKey("projects.id"))
     channel: Mapped[str] = mapped_column(String(10))
     subject: Mapped[str] = mapped_column(String(300))
     body: Mapped[str] = mapped_column(Text)
@@ -369,6 +369,36 @@ class Outbox(Base):
     link: Mapped[str] = mapped_column(Text, server_default="")
     created_by: Mapped[str] = mapped_column(String(100))
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class Decoy(Base):
+    """A planted key that opens nothing. Whoever uses it found it where no key should be."""
+    __tablename__ = "decoys"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"))
+    name: Mapped[str] = mapped_column(String(100))
+    place: Mapped[str] = mapped_column(String(100))
+    hash: Mapped[str] = mapped_column(String(64), unique=True)
+    created_by: Mapped[str] = mapped_column(String(100))
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    retired_at: Mapped[datetime | None]
+
+
+class Alarm(Base):
+    __tablename__ = "alarms"
+    __table_args__ = (CheckConstraint("kind IN ('decoy', 'sandbox', 'sign-in')", name="ck_alarms_kind"),)
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    project_id: Mapped[int | None] = mapped_column(ForeignKey("projects.id"))
+    run_id: Mapped[int | None] = mapped_column(ForeignKey("runs.id"))
+    decoy_id: Mapped[int | None] = mapped_column(ForeignKey("decoys.id"), index=True)
+    kind: Mapped[str] = mapped_column(String(10))
+    title: Mapped[str] = mapped_column(String(300))
+    detail: Mapped[dict] = mapped_column(server_default="{}")
+    at: Mapped[datetime] = mapped_column(server_default=func.now())
+    told_at: Mapped[datetime | None]
+    seen_at: Mapped[datetime | None]
+    seen_by: Mapped[str] = mapped_column(String(100), server_default="")
+    seen_note: Mapped[str] = mapped_column(Text, server_default="")
 
 
 class ModelCall(Base):

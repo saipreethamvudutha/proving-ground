@@ -20,6 +20,7 @@ from sqlalchemy import func, select
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from . import alarms
 from .config import settings
 from .db import Session
 from .models import Control, ModelCall, Run
@@ -161,6 +162,11 @@ async def forward(client: httpx.AsyncClient, gate: Gate, path: str, body: dict |
     return r
 
 
+def wrong(key: str) -> None:
+    alarms.wrong_key(key, "the model gateway")
+    raise Refused(401, "wrong key", 60)
+
+
 def owner(run_id: int, key: str) -> int | None:
     """The project that pays for this call. Refuses what does not belong to a run that is going on."""
     with Session() as db:
@@ -168,11 +174,11 @@ def owner(run_id: int, key: str) -> int | None:
             raise Refused(409, "everything was stopped", 60)
         if not run_id:
             if not settings.practice_key or not hmac.compare_digest(key.encode(), settings.practice_key.encode()):
-                raise Refused(401, "wrong key", 60)
+                wrong(key)
             return None
         run = db.execute(select(Run.project_id, Run.status, Run.cancel_requested, Run.model_key_hash).where(Run.id == run_id)).first()
     if run is None or not run.model_key_hash or not hmac.compare_digest(hashlib.sha256(key.encode()).hexdigest(), run.model_key_hash):
-        raise Refused(401, "wrong key", 60)
+        wrong(key)
     if run.status != "running" or run.cancel_requested:
         raise Refused(409, "the run is not active", 60)
     return run.project_id

@@ -80,6 +80,11 @@ during the test can still put that one into the evidence.
 `https://staging.example.com/openapi.json`. The registered version has to be the one in the description. Every call goes to the server of that
 address, also when the description names another one.
 
+**Alarms.** The page Alarms shows when somebody used a planted key, when a tool asked for a forbidden address, and when many sign-ins were refused.
+Run the tool "Alarm drill" after each update. Messages go to Slack and email if they are connected, and to any other system with `PG_WEBHOOK_URL` and `PG_WEBHOOK_SECRET`.
+Such a message is JSON with `id`, `project`, `created_at`, `subject` and `body`. The receiver has to compute HMAC-SHA256 over the header `X-PG-Time`, a dot and the
+body with the secret, compare it with `X-PG-Signature` (`sha256=...`), and refuse a time that is more than five minutes old.
+
 ## The tool engine
 Every tool runs in a container of its own, without a network. It reaches only its target and the model, through the worker, which
 writes each request down. There is no way to run a tool without this. So the worker needs a container engine:

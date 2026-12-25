@@ -300,7 +300,7 @@ test("coverage names what was not tested", async ({ page }) => {
 });
 
 // In halves, so that the workers share the long ones evenly.
-const paths = (run: number, other: number) => ["/", "/#/findings", "/#/finding/1", `/#/run/${run}`, `/#/evals?tab=compare&base=${run}&new=${other}`, "/#/evals?tab=datasets", "/#/defence", "/#/paths", "/#/scorecard", "/#/tool/promptfoo", "/#/tool/inspect", "/#/tool/zap", "/#/tool/mcp-inspector", "/#/tool/trivy", "/#/tool/deepeval", "/#/dashboards", "/#/coverage", "/#/schedules", "/#/system", "/#/admin", "/#/activity"];
+const paths = (run: number, other: number) => ["/", "/#/findings", "/#/finding/1", `/#/run/${run}`, `/#/evals?tab=compare&base=${run}&new=${other}`, "/#/evals?tab=datasets", "/#/defence", "/#/paths", "/#/scorecard", "/#/tool/promptfoo", "/#/tool/inspect", "/#/tool/zap", "/#/tool/mcp-inspector", "/#/tool/trivy", "/#/tool/deepeval", "/#/dashboards", "/#/coverage", "/#/schedules", "/#/system", "/#/admin", "/#/activity", "/#/alarms"];
 for (const colorScheme of ["light", "dark"] as const) for (const width of [1440, 390]) for (const half of [0, 1]) {
   test(`accessible in ${colorScheme} at ${width}px without sideways scrolling, half ${half + 1}`, async ({ browser, baseURL, request }) => {
     test.setTimeout(150_000);

@@ -68,6 +68,7 @@ export function Center({ view, setView, wall }: { view: "analyst" | "executive";
       <button className="btn" onClick={() => void (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen())}><Icon name="expand" />{wall ? "Leave wall mode" : "Wall mode"}</button>
       <a className="btn" download href={file("/api/reports/evidence.zip", { days: "30" })}><Icon name="down" />Evidence of 30 days</a><a className="btn primary" download href={file("/api/reports/findings.pdf")}><Icon name="down" />PDF report</a></Head>
     {!!s?.problems.length && <div role="alert" className="note bad"><Icon name="warn" /><span>{s.problems.join(". ")}. <a href="#/system">Open System</a></span></div>}
+    {!!s?.alarms && <div role="alert" className="note bad"><Icon name="warn" /><span>{s.alarms === 1 ? "One alarm has" : `${s.alarms} alarms have`} not been looked at. <a href="#/alarms">Open Alarms</a></span></div>}
     {s && runs.data && <Figures s={s} live={live} review={waiting.length} />}
     {live.length > 0 && !executive && <Panel title="Live jobs" flush><RunTable runs={live} label="Live jobs" /></Panel>}
     {late.length > 0 && <Panel title="Missed runs" side={<a href="#/schedules">Schedules</a>} flush><Table label="Missed runs" heads={["Planned for", "Tool", "Target", "Why it did not run"]}>{late.slice(0, 5).map((m) => <tr key={m.id}><td>{when(m.due_at)}</td><td>{m.tool}</td><td>{m.target}</td><td className="wraps">{m.reason}</td></tr>)}</Table></Panel>}

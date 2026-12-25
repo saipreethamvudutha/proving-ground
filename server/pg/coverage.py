@@ -42,6 +42,7 @@ CHECKS = [
     ("Supply chain", "Packages and secrets inside container images", "trivy-image", None),
     ("Infrastructure", "Settings in Docker files", "trivy", None),
     ("Infrastructure", "Cloud accounts and running clusters", None, "No cloud account is connected"),
+    ("The platform itself", "A tool that uses a planted key is noticed and ended", "drill", None),
     ("Infrastructure", "Recovery after an attack", "person", "Needs an exercise with the team"),
 ]
 

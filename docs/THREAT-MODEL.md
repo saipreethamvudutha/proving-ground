@@ -44,6 +44,8 @@ browser ──HTTPS──> entry (Caddy) ──> API ──> PostgreSQL <── 
 | Stolen CI token | Belongs to one project, acts as a tester, expires, is stored only as a hash, and ends when its creator is switched off | Tests |
 | The key of a target ends up in evidence or a tool | Tools never get it. A door inside the worker adds it for one exact address during one run, and removes it from answers | Tests with a target that repeats its key |
 | The session of a test account ends up in evidence or a tool | An API tool gets a stand-in. ZAP gets the session in its environment, and it is removed from reports before they are stored | `test_accounts.py`, and a search of all files of real runs |
+| A tool or a thief looks for keys | Planted keys in each sandbox and wherever people put them, and an alarm when one is used | `test_alarms.py`, and the alarm drill |
+| Somebody guesses tokens | An alarm after 10 refused sign-ins within 5 minutes | `test_alarms.py` |
 | Tests written to always pass | A second reviewer has to approve each version of a suite. Rules are fixed forms, so no code comes from a browser. A new version ends the value of older runs for the gate | Tests |
 | Removing evidence to hide something | Only somebody with access to the server can do it, not the web interface. The hash, the result and the day of removal stay, and files that something rests on are kept | Tests |
 | Stolen backup | AES-256 with a passphrase that is not stored with it | `check_restore.sh` |
@@ -58,6 +60,7 @@ browser ──HTTPS──> entry (Caddy) ──> API ──> PostgreSQL <── 
   engine its own machine if you test code you do not trust.
 - **ZAP and Nuclei have a network.** It should reach only the website under test. Your firewall or an internal container network decides that.
 - **A new session during a test.** A target that hands out a second session in the text of an answer can put it into the evidence. Use accounts that exist only for tests.
+- **Some scanners have no planted keys.** ZAP, Nuclei and OSV-Scanner have their own containers without the door of the sandbox.
 - **The worker can change findings.** It has to, because retests close them. So a worker that was taken over could close one. The activity log and the history of the finding would show it.
 - **Promptfoo's viewer reads results.** The worker hands it the finished file with Promptfoo's own import command, outside the sandbox and
   next to the engine socket. A flaw in that import would be serious, so it gets no keys and only the one file.

@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session as DbSession
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import api_admin, auth, boards, evidence, findings, gate, queue, report, reports, tracing
+from . import api_admin, api_alarms, auth, boards, evidence, findings, gate, queue, report, reports, tracing
 from .config import ROOT, settings
 from .connectors import CONNECTORS
 from .db import Session
@@ -36,7 +36,7 @@ app = FastAPI(title="Proving Ground API", version="0.1.0", lifespan=lifespan, do
 # These checks stop other websites in the user's browser from driving the API.
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver", urlsplit(settings.public_url).hostname])
 
-for part in (router, api_admin.router, reports.router, auth.router):
+for part in (router, api_admin.router, api_alarms.router, reports.router, auth.router):
     app.include_router(part)
 
 

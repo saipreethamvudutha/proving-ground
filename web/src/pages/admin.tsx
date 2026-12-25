@@ -7,7 +7,7 @@ const SUITES: Record<string, string[]> = { promptfoo: ["quality", "security", "b
 const two = (n: number) => String(n).padStart(2, "0");
 
 /** One place for "do it, say what happened, load again". */
-function useAct(...reload: (() => Promise<void>)[]) {
+export function useAct(...reload: (() => Promise<void>)[]) {
   const [note, setNote] = useState("");
   const act = async (path: string, body: unknown, done: string) => { try { await post(path, body); setNote(done); await Promise.all(reload.map((r) => r())); return true; } catch (e) { setNote(message(e)); return false; } };
   return { act, note: note && <div className="note" role="status">{note}</div> };
@@ -33,7 +33,7 @@ export function Schedules() {
 }
 
 const CALLER: Record<string, string> = { agent: "Practice agents", guard: "Guardrails", judge: "Grading model", attacker: "Attacking model" };
-const CHANNEL: Record<string, string> = { slack: "Slack", email: "Email", jira: "Jira", github: "GitHub" };
+const CHANNEL: Record<string, string> = { slack: "Slack", email: "Email", jira: "Jira", github: "GitHub", webhook: "Your own system" };
 const SENT = { waiting: ["wait", "clock", "Waiting"], sending: ["busy", "clock", "Being sent"], sent: ["good", "check", "Sent"], failed: ["bad", "cross", "Not delivered"], unknown: ["warn", "warn", "May have arrived"] } as const;
 
 export function SystemPage({ me }: { me: Me }) {
@@ -51,7 +51,7 @@ export function SystemPage({ me }: { me: Me }) {
       <td>{CALLER[r.source] ?? r.source}</td><td className="num">{r.calls}</td><td className="num">{r.errors}</td><td className="num">{r.retries}</td><td className="num">{r.median_ms} ms</td><td className="num">{r.p95_ms} ms</td><td className="num">{r.waited_ms} ms</td><td className="num">{r.tokens_in.toLocaleString("en")}</td><td className="num">{r.tokens_out.toLocaleString("en")}</td><td className="num">{m.limits.priced ? r.cost.toFixed(4) : "Local model"}</td></tr>)}</Table>}
       <p className="pad dim">Limits: {m.limits.concurrency} calls at once, {m.limits.requests_per_minute || "any number of"} requests and {m.limits.tokens_per_minute ? m.limits.tokens_per_minute.toLocaleString("en") : "any number of"} tokens a minute{m.limits.priced && `, ${m.limits.spend_per_day} spent a day`}. Answers are never cached.</p></>}</State></Panel>
     <Panel title="Connections" side="Tested against local stand-ins only, not against the real services" flush><State error={sys.error} loading={!s}>{s && <Table label="Connections" heads={["Service", "State", "Used for", ""]}>{Object.entries(s.channels).map(([c, on]) => <tr key={c}><td>{CHANNEL[c]}</td><td><Tag tone={on ? "good" : "wait"} icon={on ? "check" : "stop"}>{on ? "Set up" : "Not set up"}</Tag></td>
-      <td className="wraps">{c === "jira" || c === "github" ? "Tickets for findings, when a person asks for one" : "New urgent findings, missed runs and broken runs"}{!on && ". Fill in its settings in .env, or server.env on a server"}</td><td>{on && may("admin") && me.projects[0] && <button className="btn small" onClick={() => void act("/api/integrations/test", { channel: c, project_id: Number(picked()) || me.projects[0].id }, "A test message is on its way. See below.")}>Send a test to {CHANNEL[c]}</button>}</td></tr>)}</Table>}</State></Panel>
+      <td className="wraps">{c === "jira" || c === "github" ? "Tickets for findings, when a person asks for one" : "Alarms, new urgent findings, missed runs and broken runs"}{!on && ". Fill in its settings in .env, or server.env on a server"}</td><td>{on && may("admin") && me.projects[0] && <button className="btn small" onClick={() => void act("/api/integrations/test", { channel: c, project_id: Number(picked()) || me.projects[0].id }, "A test message is on its way. See below.")}>Send a test to {CHANNEL[c]}</button>}</td></tr>)}</Table>}</State></Panel>
     <Panel title="Messages" side="The latest 100" flush><State error={box.error} loading={!box.data} empty={box.data?.length === 0 && "Nothing has been sent."}><Table label="Messages" heads={["Time", "Service", "Subject", "State", "Problem", ""]}>{box.data?.map((m) => <tr key={m.id}><td>{when(m.created_at)}</td><td>{CHANNEL[m.channel]}</td><td className="cut">{m.link ? <Out href={m.link}>{m.subject}</Out> : m.subject}</td>
       <td><Tag tone={SENT[m.state][0]} icon={SENT[m.state][1]}>{SENT[m.state][2]}</Tag></td><td className="wraps">{m.error}</td><td>{(m.state === "failed" || m.state === "unknown") && may("tester") && <button className="btn small" onClick={() => void act(`/api/outbox/${m.id}/retry`, {}, "It will be sent again.")}>Send again</button>}</td></tr>)}</Table></State></Panel></>;
 }

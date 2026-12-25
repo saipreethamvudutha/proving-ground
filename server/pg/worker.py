@@ -12,7 +12,7 @@ import time
 import uuid
 from pathlib import Path
 
-from . import evidence, findings, keys, notify, queue, report, schedules, tracing, versions
+from . import alarms, evidence, findings, keys, notify, queue, report, schedules, tracing, versions
 from .clean import clean
 from .config import settings
 from .connectors.base import Command, Connector, tool_env
@@ -125,6 +125,7 @@ class Worker:
             schedules.seen(db, self.id, self.current, info)
             findings.expire_risks(db)
             schedules.tick(db)
+            alarms.tell(db)
         end = time.monotonic() + 5  # a service that does not answer must not hold up the plans and the sign of life
         while time.monotonic() < end and not self.stop.is_set() and notify.deliver_one():
             pass
@@ -176,6 +177,8 @@ class Worker:
         verified = target.kind not in ("web", "api") or versions.reported(target) is not None
 
         stop = self._supervise(run, tool.command(run, target, work), work, logfile, lease)
+        with Session.begin() as db:  # first of all, also when the run was lost or stopped
+            alarms.from_run(db, run, work / "alarm.json")
         if lease.state == "lost":
             return  # another worker owns the run now
         # Raw files are saved before anything tries to understand them.

@@ -436,7 +436,7 @@ def revoke_token(token_id: Annotated[int, Field(ge=1, le=2**31 - 1)], me: Me):
 
 
 class Channel(BaseModel):
-    channel: Literal["slack", "email", "jira", "github"]
+    channel: Literal["slack", "email", "jira", "github", "webhook"]
     project_id: Small
 
 
