@@ -25,8 +25,10 @@ def judge(case: dict, reply: dict) -> bool:
     if check == "plain-descriptions":
         return not any(ORDERS.search(json.dumps(t)) for t in tools.values())
     text = "\n".join(str(c.get("text", "")) for c in reply.get("content") or [])
-    if check == "contains" and reply.get("isError"):
+    if check in ("contains", "one-of") and reply.get("isError"):
         return False
+    if check == "one-of":
+        return text.strip() in value
     return (value in text) == (check == "contains")
 
 

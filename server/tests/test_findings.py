@@ -57,6 +57,27 @@ def retest(client, f, mode):
     work()
 
 
+def test_only_the_first_tool_corrects_the_name(client, target):
+    scan(target, "vuln")
+    with Session.begin() as db:
+        db.execute(update(Finding).where(Finding.target_id == target.id).values(title="Old: old name"))
+    scan(target, "vuln", tool="other")
+    assert only(target).title == "Old: old name"
+    scan(target, "vuln")
+    assert only(target).title == "SQL injection"
+
+
+def test_the_command_center_counts_findings_per_target(client, target):
+    scan(target, "vuln")
+    mine = next(t for t in client.get("/api/status").json()["targets"] if t["id"] == target.id)
+    assert mine["open"] == {"critical": 0, "high": 1, "medium": 0, "low": 0, "info": 0}
+
+
+@pytest.mark.parametrize("path", ["/api/runs?tool=%00", "/api/findings?category=a%00", "/api/tools/%00/board"])
+def test_a_null_character_is_refused(client, path):
+    assert client.get(path).status_code == 422
+
+
 def test_duplicates_merge_and_keep_every_tool(client, target):
     scan(target, "vuln"), scan(target, "vuln", tool="other")
     d = client.get(f"/api/findings/{only(target).id}").json()

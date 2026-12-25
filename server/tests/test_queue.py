@@ -197,3 +197,40 @@ def test_slow_parsing_keeps_the_lease(target, monkeypatch):
     assert worker().run_once() is None
     t.join(10)
     assert (get(run_id).status, get(run_id).attempts) == ("passed", 1)
+
+
+def test_the_version_that_was_tested_is_recorded(target):
+    run_id = add(target, "ok")
+    with Session.begin() as db:  # somebody registers a new version while the run waits
+        db.get(Target, target.id).version = "2"
+    worker().run_once()
+    assert get(run_id).target_version == "2"
+
+
+@pytest.mark.parametrize("how", ["missing tool", "crash", "lost worker"])
+def test_a_run_that_breaks_sends_a_message(target, monkeypatch, how):
+    from pg.models import Activity, Outbox
+    monkeypatch.setattr(settings, "slack_webhook", "http://127.0.0.1:9/x")
+    run_id = add(target, "crash")
+    with Session.begin() as db:
+        run = db.get(Run, run_id)
+        run.trigger = "Scheduled"
+        if how == "lost worker":
+            run.status, run.attempts, run.max_attempts, run.lease_until = "running", 1, 1, text("now() - interval '1 minute'")
+    worker(installed=how != "missing tool").run_once()
+    assert get(run_id).status == "error"
+    with Session() as db:
+        said = [m.subject for m in db.scalars(select(Outbox).where(Outbox.project_id == target.project_id))]
+        logged = db.scalars(select(Activity.action).where(Activity.project_id == target.project_id)).all()
+    assert len(said) == 1 and f"Run {run_id} gave no valid result" in said[0] and logged.count("run.error") == 1
+
+
+def test_a_silent_message_service_does_not_stop_the_housekeeping(monkeypatch):
+    from pg import notify
+    now = [0.0]
+    monkeypatch.setattr(time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(notify, "deliver_one", lambda: now.__setitem__(0, now[0] + 15) or True)  # always one more, and each takes 15 seconds
+    w = worker()
+    w.told = -1
+    w.housekeeping()
+    assert now[0] == 15

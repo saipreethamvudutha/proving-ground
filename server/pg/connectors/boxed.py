@@ -210,6 +210,15 @@ class Nuclei(Boxed):
         return Outcome(cases, {"requests": sent, "request_errors": failed}, f"nuclei-templates@{commit}", checked=sent, broken="; ".join(problems))
 
 
+def rated(score) -> tuple[str, str]:
+    """The advisory has no word for the severity, so the CVSS score that OSV-Scanner read from it decides."""
+    try:
+        n = float(score)
+    except (TypeError, ValueError):
+        return "UNKNOWN", "The advisory gives no severity. Read it before you decide"
+    return next((w for low, w in ((9, "CRITICAL"), (7, "HIGH"), (4, "MEDIUM")) if n >= low), "LOW"), f"CVSS score {n:g} in the advisory"
+
+
 class Osv(Boxed):
     name, title, version = "osv", "OSV-Scanner", "2.8.1"
     target_kind = "code"
@@ -246,7 +255,7 @@ class Osv(Boxed):
         meta, log, cases, scanned = json.loads((workdir / "meta.json").read_text()), console(workdir), [], set()
         # One line for each file it read, also when nothing was found in it.
         packages = 0
-        for file, n in re.findall(r"^Scanned /src/(\S+) file and found (\d+) package", log, re.M):
+        for file, n in re.findall(r"^Scanned /src/(.+?) file and found (\d+) package", log, re.M):
             scanned.add(file)
             packages += int(n)
         data = json.loads((workdir / "osv.json").read_text("utf-8")) if (workdir / "osv.json").is_file() else {"results": []}
@@ -261,8 +270,12 @@ class Osv(Boxed):
                     level = next((s for v in about if (s := (v.get("database_specific") or {}).get("severity"))), "UNKNOWN")
                     title = next((v["summary"] for v in about if v.get("summary")), cve)
                     more = intel.lookup(cve) if cve.startswith("CVE-") else {}
-                    level = {"MODERATE": "MEDIUM"}.get(level, level)
-                    why = f"Severity {level.lower()} in the GitHub advisory" + (". Listed in CISA KEV as exploited" if more.get("kev") else "")
+                    level, why = {"MODERATE": "MEDIUM"}.get(level, level), f"Severity {level.lower()} in the advisory"
+                    if any(n.startswith("MAL-") for n in names):
+                        level, why = "CRITICAL", "The package itself is malicious. Remove it and replace every secret the machine held"
+                    elif level == "UNKNOWN" or level not in LEVEL:
+                        level, why = rated(g.get("max_severity"))
+                    why += (". Listed in CISA KEV as exploited" if more.get("kev") else "")
                     cases.append(Case(f"{cve} {pkg}", False, {"package": pkg, "installed": version, "rule": cve, "message": title, "file": file, "severity": level, "names": names}, "osv.json",
                                       finding={"identity": ["dependency", pkg, cve], "rule": cve, "category": "dependency", "title": vuln_title(pkg, title),
                                                "severity": "critical" if more.get("kev") else LEVEL.get(level, "info"), "severity_reason": why, "location": f"{file}: {pkg} {version}",

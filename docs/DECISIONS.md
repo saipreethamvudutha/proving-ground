@@ -244,6 +244,21 @@ OSV-Scanner and Syft, and places in the code for Semgrep, Gitleaks and ModelScan
 "Official dashboards" in the menu lists Promptfoo, Inspect View, Phoenix and the reports of garak and ZAP. They open in their own tab.
 Langfuse is not in that list because it was never installed. Phoenix does the tracing instead, for the reasons in D20.
 
+## D44 The interface is a dense console
+One dark bar holds the project, search, running jobs and the emergency stop. The menu groups the tools and shows which groups have
+problems. The command center starts with six figures that each link to their rows, then a table with the release state of every agent and
+one with open findings by target and severity. The figures are counts. No overall score is calculated, because the tools measure different things.
+
+## D45 What a result may be used for
+Rules from a review of the whole platform, each with a test:
+- A run records the version it met when it started, not the one that was registered when it was queued.
+- A baseline is only compared with runs of the same product. A rejected run proves nothing anywhere: gate, coverage, defence proof or dashboard.
+- A package that is malicious itself is critical. An advisory without a word for its severity gets the level of its published CVSS score.
+  Without both it stays "info", and the reason says that nobody rated it.
+- Semgrep reads `tests/`, `vendor/`, large files and everything that `.semgrepignore` names, because a target must not hide its own code.
+- Exported SARIF marks repaired findings as absent and dismissed ones as suppressed, so importing it never opens them again.
+- Every broken run sends a message, also when its worker died. A silent message service cannot hold up schedules.
+
 ## Measurements
 Model: first load 130 s in total, later short answers 0.7 to 1.7 s. garak with
 10 prompts: 15 to 23 s. Promptfoo with 6 cases: 7 to 13 s.

@@ -28,8 +28,11 @@ def comparison(base: Run, new: Run) -> dict:
 
 
 def baseline_for(db: Session, run: Run) -> Run | None:
-    return db.scalar(select(Run).join(Baseline, Baseline.run_id == Run.id)
-                     .where(Run.tool == run.tool, Run.params["suite"].astext == run.params.get("suite"), Run.project_id == run.project_id, Run.review != "rejected")
+    """The newest one for the same product. Another product answers other questions well, so it says nothing here."""
+    target = db.get(Target, run.target_id)
+    same = Target.product == target.product if target.product else Target.id == target.id
+    return db.scalar(select(Run).join(Baseline, Baseline.run_id == Run.id).join(Target, Target.id == Run.target_id)
+                     .where(same, Run.tool == run.tool, Run.params["suite"].astext == run.params.get("suite"), Run.project_id == run.project_id, Run.review != "rejected")
                      .order_by(Baseline.id.desc()).limit(1))
 
 
@@ -54,7 +57,7 @@ def counts_as_evidence(run: Run) -> tuple[bool, str]:
 
 
 def evaluate(db: Session, target: Target) -> dict:
-    out = {"target": target.name, "target_id": target.id, "version": target.version}
+    out = {"target": target.name, "target_id": target.id, "version": target.version, "baseline": "none", "serious": 0}
     for part, suite in (("eval", "quality"), ("security", "security")):
         run, reasons = latest(db, target, suite), []
         if run is None:
@@ -79,9 +82,12 @@ def evaluate(db: Session, target: Target) -> dict:
                 if few or not run.summary.get("cases"):
                     reasons.append(f"{plural(few, 'case has', 'cases have')} fewer than {MIN_TRIES[suite]} tries")
             base = baseline_for(db, run)
+            if part == "eval" and base:
+                out["baseline"] = "current"
             if part == "eval" and run.status != "error" and base and base.id != run.id:
                 c = comparison(base, run)
                 if not c["cases"]:
+                    out["baseline"] = "outdated"
                     reasons.append("Nothing can be compared with the approved baseline. Approve a baseline of the current suite")
                 worse = sum(x["change"] == "worse" and not x["could_be_random"] for x in c["cases"])
                 if worse:
@@ -91,8 +97,11 @@ def evaluate(db: Session, target: Target) -> dict:
         if part == "security":
             n = db.scalar(select(func.count()).select_from(Finding).where(
                 Finding.target_id == target.id, Finding.severity.in_(("critical", "high")), findings.is_open()))
+            out["serious"] = n
             if n:
                 reasons.append(f"{plural(n, 'critical or high finding is', 'critical or high findings are')} open")
-        out[part] = {"passed": not reasons, "reasons": reasons, "run_id": run.id if run else None}
+        out[part] = {"passed": not reasons, "reasons": reasons, "run_id": run.id if run else None, "status": run.status if run else "",
+                     "cases_ok": run.summary.get("cases_ok") if run else None, "cases_total": run.summary.get("cases_total") if run else None,
+                     "review": "" if run is None else run.review or ("waiting" if run.trigger == "Dashboard" else "automatic")}
     out["passed"] = out["eval"]["passed"] and out["security"]["passed"]
     return out

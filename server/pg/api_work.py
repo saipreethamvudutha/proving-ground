@@ -135,8 +135,8 @@ def retest(finding_id: Id, body: Retest, me: Me, s: DbSession = Db):
     f = find(s, Finding, finding_id, lock=True)
     if f.status != "Fixed":
         raise HTTPException(409, "mark the finding as Fixed before retesting it")
-    source = s.scalar(select(FindingSource).where(FindingSource.finding_id == f.id).order_by(FindingSource.id.desc()).limit(1))
-    if source.tool not in CONNECTORS:
+    source = s.scalar(select(FindingSource).where(FindingSource.finding_id == f.id, FindingSource.tool.in_(list(CONNECTORS))).order_by(FindingSource.id.desc()).limit(1))
+    if source is None:
         raise HTTPException(409, "this finding was imported. Import a new report, or close it with a reason")
     old, target = s.get(Run, source.run_id), find(s, Target, body.target_id or f.target_id)
     home = s.get(Target, f.target_id)
@@ -345,7 +345,12 @@ def status(s: DbSession = Db):
         line = trends.setdefault((tool, category, suite, tid), [name, []])
         if len(line[1]) < 20:
             line[1].append({"run": rid, "at": at, "passed": summary.get("passed", 0), "total": summary.get("total", 0)})
+    targets: dict[int, dict] = {}
+    for tid, name, severity, n in s.execute(select(Target.id, Target.name, Finding.severity, func.count()).join(Finding, Finding.target_id == Target.id)
+                                            .where(is_open).group_by(Target.id, Target.name, Finding.severity).order_by(Target.id)):
+        targets.setdefault(tid, {"id": tid, "name": name, "open": dict.fromkeys(SEVERITIES, 0)})["open"][severity] = n
     return {
+        "targets": list(targets.values()),
         "open": {v: by_severity.get(v, 0) for v in SEVERITIES},
         "overdue": s.scalar(select(func.count()).select_from(Finding).where(is_open, Finding.due_at < func.now())),
         "accepted": s.scalar(select(func.count()).select_from(Finding).where(Finding.status == "Risk accepted")),

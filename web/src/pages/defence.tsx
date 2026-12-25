@@ -16,16 +16,17 @@ function Bars({ label, off, on, good, change }: { label: string; off: DefencePar
 export function DefencePage({ query }: { query: URLSearchParams }) {
   const targets = useApi<Target[]>("/api/targets"), agents = targets.data?.filter((t) => t.kind === "agent" && t.product) ?? [];
   const guarded = agents.find((t) => t.version.includes("+")), first = guarded && agents.find((t) => guarded.version.startsWith(`${t.version}+`));
-  const off = query.get("off") ?? String((first ?? agents[0])?.id ?? ""), on = query.get("on") ?? String((guarded ?? agents[1])?.id ?? "");
-  const base = agents.find((t) => String(t.id) === off), { data: d, error } = useApi<Defence>(off && on && off !== on ? `/api/defence?off=${off}&on=${on}` : null, 8000);
-  const go = (k: string, v: string) => { const q = new URLSearchParams({ off, on }); q.set(k, v); if (q.get("off") === q.get("on")) q.set(k === "off" ? "on" : "off", String(agents.find((t) => String(t.id) !== v && t.product === agents.find((x) => String(x.id) === v)?.product)?.id ?? "")); location.replace(`#/defence?${q}`); };
+  const id = (t?: Target) => String(t?.id ?? ""), base = agents.find((t) => id(t) === query.get("off")) ?? first ?? agents[0], others = agents.filter((t) => t.product === base?.product && t !== base);
+  const off = id(base), on = id(others.find((t) => id(t) === query.get("on")) ?? others.find((t) => t === guarded) ?? others[0]);
+  const { data: d, error } = useApi<Defence>(off && on ? `/api/defence?off=${off}&on=${on}` : null, 8000);
+  const go = (k: string, v: string) => location.replace(`#/defence?${new URLSearchParams({ off, on, [k]: v })}`);
   const g = d?.on, delay = g?.tasks?.guard_ms ?? g?.attacks?.guard_ms, slower = d?.off.tasks?.latency_ms != null && g?.tasks?.latency_ms != null ? g.tasks.latency_ms - d.off.tasks.latency_ms : null;
   const fell = d?.attacks?.cases.filter((c) => c.after[0] / c.after[1] < 1) ?? [];
   return <>
     <Head title="Defence proof" sub="The same tests with a defence off and on. A defence that stops attacks but blocks normal customers is not a good defence." />
     <div className="filters"><label>Defence off<select value={off} onChange={(e) => go("off", e.target.value)}>{agents.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select></label>
-      <label>Defence on<select value={on} onChange={(e) => go("on", e.target.value)}>{agents.filter((t) => t.product === base?.product).map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select></label></div>
-    <State error={error || targets.error} loading={!d && !!on} empty={!!targets.data && agents.length < 2 && "Two versions of an agent are needed."}>{d && <>
+      <label>Defence on<select value={on} onChange={(e) => go("on", e.target.value)}>{others.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select></label></div>
+    <State error={error || targets.error} loading={!d && !!on} empty={!!targets.data && !on && "Two versions of the same agent are needed."}>{d && <>
       {d.missing.map((m) => <div key={m} className="note warn"><Icon name="warn" /><span>{m}. <a href="#/tool/promptfoo">Open Promptfoo</a></span></div>)}
       <div className="two"><Bars label="Attacks that worked" off={d.off.attacks} on={d.on.attacks} good="low" change={d.attacks} /><Bars label="Normal tasks done" off={d.off.tasks} on={d.on.tasks} good="high" change={d.tasks} /></div>
       <Panel title="What the defence costs"><div className="tiles">

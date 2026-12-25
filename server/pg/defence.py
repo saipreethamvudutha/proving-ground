@@ -13,7 +13,7 @@ def side(db: Session, target: Target) -> dict:
     out = {"target_id": target.id, "target": target.name, "version": target.version}
     for part, suite in (("attacks", "security"), ("tasks", "quality")):
         run = gate.latest(db, target, suite)
-        if run is None or run.status == "error" or not run.summary.get("cases"):
+        if run is None or run.status == "error" or run.review == "rejected" or not run.summary.get("cases"):
             out[part] = None
             continue
         cases = run.summary["cases"].values()
@@ -35,7 +35,7 @@ def compare(db: Session, off: Target, on: Target) -> dict:
     out = {"off": a, "on": b, "missing": [], "attacks": None, "tasks": None}
     for part, suite in (("attacks", "security"), ("tasks", "quality")):
         if not (a[part] and b[part]):
-            out["missing"].append(f"Both versions need a valid run of the {suite} suite")
+            out["missing"].append(f"Both versions need a valid run of the {suite} suite that no reviewer rejected")
             continue
         for x in (a, b):
             if x[part]["version"] != x["version"]:

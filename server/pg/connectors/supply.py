@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 
 from ..config import settings
-from .base import Case, Command, Health, Outcome, dist_version, venv_python
+from .base import Case, Command, Health, Outcome, dist_version, gaps, venv_python
 from .scanners import EXE, LEVEL, Cached, Scanner, list_files, source_folder
 
 
@@ -60,5 +60,11 @@ class ModelScan(Scanner):
                 "identity": ["model", file, "unsafe-operator"], "rule": "unsafe-operator", "category": "supply", "title": "Model file runs code when it is loaded", "severity": LEVEL[i["severity"]],
                 "severity_reason": f"ModelScan rates it {i['severity']}: {i['description']}", "location": file, "refs": {"cwe": ["CWE-502"]}}))
         scanned = {clean(f) for f in data["summary"]["scanned"].get("scanned_files", [])}
+        # A damaged or encrypted model file is skipped without an error. An ordinary file that is no model is not a gap.
+        skipped = {clean(x["source"]) for x in data["summary"].get("skipped", {}).get("skipped_files") or [] if x.get("category") != "SCAN_NOT_SUPPORTED"}
+        present = set(meta["files"])
+        # Inside an archive ModelScan names "model.pt:data.pkl", and the finding names "model.pt".
+        scanned |= {f.rsplit(":", 1)[0] for f in scanned} & present
+        gone = {f if f in present else f.rsplit(":", 1)[0] for f in skipped}
         errors = [str(e)[:200] for e in data.get("errors") or []]
-        return Outcome(cases, {"files": len(scanned)}, "modelscan built-in rules", checked=len(scanned), scanned=scanned, present=set(meta["files"]), broken="; ".join(errors))
+        return Outcome(cases, {"files": len({f if f in present else f.rsplit(":", 1)[0] for f in scanned}), **gaps(gone)}, "modelscan built-in rules", checked=len(scanned), scanned=scanned - gone, present=present, broken="; ".join(errors))

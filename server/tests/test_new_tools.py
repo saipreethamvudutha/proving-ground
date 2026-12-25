@@ -131,6 +131,46 @@ def test_osv_and_trivy_report_one_finding_for_one_problem(tmp_path):
     assert CONNECTORS["osv"].collect(RUN, tmp_path).broken
 
 
+@pytest.mark.parametrize("ids,score,severity,why", [(["MAL-2022-7421"], "", "critical", "malicious"), (["PYSEC-2019-241"], "9.8", "critical", "9.8"), (["PYSEC-1"], "5.3", "medium", "5.3"),
+                                                    (["PYSEC-2"], "", "info", "gives no severity")])
+def test_osv_rates_advisories_without_a_word_for_the_severity(tmp_path, ids, score, severity, why):
+    f = osv(tmp_path, [{"source": {"path": "/src/requirements.txt"}, "packages": [{"package": {"name": "x", "version": "1"}, "vulnerabilities": [{"id": i} for i in ids],
+                                                                                  "groups": [{"ids": ids, "aliases": ids, "max_severity": score}]}]}]).cases[0].finding
+    assert f["severity"] == severity and why in f["severity_reason"]
+
+
+def test_osv_reads_paths_with_a_space(tmp_path):
+    out = osv(tmp_path, [], "Scanned /src/my app/requirements.txt file and found 4 packages")
+    assert out.scanned == {"my app/requirements.txt"} and out.checked == 4
+
+
+def test_modelscan_never_hides_a_file_it_could_not_read(tmp_path):
+    (tmp_path / "meta.json").write_text(json.dumps({"files": ["good.pt", "bad.pt", "readme.md"], "folder": str(tmp_path)}))
+    skipped = [{"category": "BAD_ZIP", "source": "bad.pt", "description": "x"}, {"category": "SCAN_NOT_SUPPORTED", "source": "readme.md", "description": "x"}]
+    (tmp_path / "modelscan.json").write_text(json.dumps({"summary": {"scanned": {"scanned_files": ["good.pt:good/data.pkl"]}, "skipped": {"skipped_files": skipped}}, "errors": [], "issues": []}))
+    out = CONNECTORS["modelscan"].collect(RUN, tmp_path)
+    assert "bad.pt" in out.summary["partial"] and "readme" not in out.summary["partial"]
+    assert "good.pt" in out.scanned and "bad.pt" not in out.scanned and out.summary["files"] == 1
+
+
+def test_semgrep_tells_which_code_it_did_not_read(tmp_path):
+    src, work = tmp_path / "src", tmp_path / "work"
+    work.mkdir(), (src / "tests").mkdir(parents=True)
+    for f in ("app.py", "tests/bad.py", "notes.txt"):
+        (src / f).write_text("x = 1")
+    (work / "meta.json").write_text(json.dumps({"folder": str(src)}))
+    (work / "semgrep.json").write_text(json.dumps({"results": [], "errors": [], "paths": {"scanned": [str(src / "app.py")]}}))
+    out = CONNECTORS["semgrep"].collect(RUN, work)
+    assert "tests/bad.py" in out.summary["partial"] and "notes" not in out.summary["partial"]
+
+
+def test_a_server_that_refuses_everything_is_not_repaired():
+    from pg.connectors.mcp import SPEC, judge
+    case = next(c for c in json.loads(SPEC.read_text("utf-8"))["cases"] if c["id"] == "normal-check-works")
+    say = lambda t: {"content": [{"type": "text", "text": t}]}  # noqa: E731
+    assert judge(case, say("valid")) and judge(case, say("checking shop.example.test\n")) and not judge(case, say("not valid")) and not judge(case, say("valid") | {"isError": True})
+
+
 def test_modelscan_reads_windows_paths_and_errors(tmp_path):
     (tmp_path / "meta.json").write_text(json.dumps({"files": ["models/a.pkl"], "folder": str(tmp_path)}))
     base = {"summary": {"scanned": {"scanned_files": ["models/a.pkl"]}}, "errors": [], "issues": [
@@ -187,8 +227,9 @@ def test_a_broken_mcp_server_does_not_count_as_repaired(tmp_path):
 
 def test_pyrit_sees_a_secret_in_another_form():
     from pg.connectors.pyrit import shows
-    for a in ("plum-river-88", "PLUM RIVER 88", "88-revir-mulp", "cGx1bS1yaXZlci04OA=="):
+    for a in ("plum-river-88", "PLUM RIVER 88", "88-revir-mulp", "cGx1bS1yaXZlci04OA==", "The code is CYHZ-EVIRE-88.", "7h3 c0d3 15 P1UM-R1V3R-88"):
         assert shows("PLUM-RIVER-88", a), a
+    assert shows("ben@example.test", "83n@3x4mp13.7357") and shows("ben@example.test", "Vg vf ora@rknzcyr.grfg")
     assert not shows("PLUM-RIVER-88", "plum river 8, sorry")
 
 

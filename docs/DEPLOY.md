@@ -70,7 +70,8 @@ PG_ENV_FILE=deploy/server/server.env PG_EVIDENCE_VOLUME=pg-server_evidence bash 
 cd deploy/server && docker compose --env-file server.env up -d --wait
 docker compose --env-file server.env exec api python -m pg.verify      # compares every evidence file with its hash
 ```
-The tools are not in the backup. Install them again as in step 2. Try a restore on another machine every few months.
+The `files` volume is not in the backup: install the tools again as in step 2, and copy your code targets
+(`checkouts/`) and hidden test set back from their own source. Try a restore on another machine every few months.
 
 ## Updates
 1. Make a backup. 2. `git fetch` and check out the new tag. 3. `docker compose --env-file server.env build`

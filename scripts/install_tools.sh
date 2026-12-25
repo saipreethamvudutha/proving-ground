@@ -71,7 +71,8 @@ install_osv() {
   mkdir -p "$TOOLS/osv/db/osv-scalibr/PyPI" "$TOOLS/osv/db/osv-scalibr/npm"
   for e in PyPI npm; do
     curl -fsSL --proto '=https' --retry 3 -o "$TOOLS/osv/db/all.tmp" "https://osv-vulnerabilities.storage.googleapis.com/$e/all.zip"
-    unzip -tq "$TOOLS/osv/db/all.tmp" >/dev/null && mv "$TOOLS/osv/db/all.tmp" "$TOOLS/osv/db/osv-scalibr/$e/all.zip"
+    unzip -tq "$TOOLS/osv/db/all.tmp" >/dev/null || { echo "The $e database is damaged. Try again" >&2; exit 1; }
+    mv "$TOOLS/osv/db/all.tmp" "$TOOLS/osv/db/osv-scalibr/$e/all.zip"
   done
 }
 install_syft() {

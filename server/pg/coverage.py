@@ -54,7 +54,7 @@ def build(db: Session) -> list[dict]:
         elif tool not in CONNECTORS:
             row["note"] = "The tool is not connected"
         else:
-            q = select(Run).where(Run.tool == tool, Run.status.in_(("passed", "failed")), ~Run.params.has_key("case"))  # noqa: W601
+            q = select(Run).where(Run.tool == tool, Run.status.in_(("passed", "failed")), Run.review != "rejected", ~Run.params.has_key("case"))  # noqa: W601
             if more:
                 q = q.where(Run.params["suite"].astext == more)
             latest = {}

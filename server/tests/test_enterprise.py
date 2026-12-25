@@ -888,3 +888,29 @@ def test_the_api_of_a_server_asks_the_workers(two, issuer, monkeypatch):
     with Session.begin() as db:
         assert report.channels(db)["jira"] and not notify.channels()["jira"]
         db.execute(WorkerSeen.__table__.delete())
+
+
+def test_settled_findings_stay_settled_in_sarif(target):
+    from pg.models import Finding
+    c = TestClient(api.app)
+    states = {"Closed fixed": ("Closed", "fixed"), "Retested": ("Retested", ""), "Not an issue": ("Closed", "not an issue"), "Live": ("Confirmed", "")}
+    with Session.begin() as db:
+        proof = Run(project_id=target.project_id, target_id=target.id, tool="fake", category="security", trigger="CI/CD", status="passed", params={}, summary={}, timeout_s=1, memory_mb=1, max_attempts=1)
+        db.add(proof)
+        db.flush()
+        for name, (status, resolution) in states.items():
+            db.add(Finding(project_id=target.project_id, target_id=target.id, key=name.ljust(64, "x"), title=name, category="code", severity="high", severity_reason="", location="a.py:1", refs={},
+                           status=status, resolution=resolution, retest_run_id=proof.id if resolution == "fixed" or status == "Retested" else None, owner="o", due_at=text("now()")))
+    data = c.get(f"/api/reports/findings.sarif?target_id={target.id}").json()
+    kind = {r["message"]["text"]: (r.get("baselineState"), bool(r.get("suppressions"))) for r in data["runs"][0]["results"]}
+    assert kind == {"Closed fixed": ("absent", False), "Retested": ("absent", False), "Not an issue": (None, True), "Live": (None, False)}
+    r = c.post(f"/api/import/sarif?target_id={target.id}", content=json.dumps(data), headers=H).json()
+    assert r["results"] == 1
+    with Session() as db:
+        assert {f.title: f.status for f in db.scalars(select(Finding).where(Finding.target_id == target.id))} == {k: s for k, (s, _) in states.items()}
+
+
+def test_an_unfinished_scan_is_not_imported_as_clean(target):
+    body = {"version": "2.1.0", "runs": [{"tool": {"driver": {"name": "x"}}, "invocations": [{"executionSuccessful": False}], "results": []}]}
+    r = TestClient(api.app).post(f"/api/import/sarif?target_id={target.id}", json=body, headers=H)
+    assert r.status_code == 422 and "did not finish" in r.json()["detail"]

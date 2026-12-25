@@ -3,7 +3,7 @@ import socket
 import threading
 from contextlib import asynccontextmanager
 from typing import Annotated
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 from fastapi import FastAPI, HTTPException, Path, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
@@ -46,6 +46,8 @@ async def guard(request: Request, call_next):
     path, size = request.url.path, request.headers.get("content-length", "0")
     if "transfer-encoding" in request.headers or not size.isdigit() or int(size) > (10 * 1048576 if path == "/api/import/sarif" else 1048576):
         return JSONResponse({"detail": "the request is too large"}, 413)
+    if "\x00" in path or "\x00" in unquote(request.url.query):  # PostgreSQL can not even compare with it
+        return JSONResponse({"detail": "the address contains a character that is not allowed"}, 422)
     # Everything that is not a page, a sign-in step or the health check needs a known person.
     if path.startswith("/api/") and path != "/api/health" or path in ("/docs", "/redoc", "/openapi.json", "/docs/oauth2-redirect"):
         me = await run_in_threadpool(auth.identify, request)
@@ -108,12 +110,17 @@ def targets(s: DbSession = Db):
             for t in s.scalars(select(Target).order_by(Target.id))]
 
 
+def sees_viewers(me) -> bool:
+    """The viewers of the tools show every project, so on a server they are for administrators only, see viewer_access."""
+    return not settings.oidc_issuer or me.may("admin")
+
+
 @app.get("/api/tools")
-def tools(s: DbSession = Db):
+def tools(me: Me, s: DbSession = Db):
     out, health = [], report.health(s, list(CONNECTORS.values()))
     for c in CONNECTORS.values():
         inside, public = settings.viewers.get(c.viewer, ("", None))
-        out.append({"name": c.name, "title": c.title, "category": c.category, "official_ui": c.official_ui, "ui_url": public,
+        out.append({"name": c.name, "title": c.title, "category": c.category, "official_ui": c.official_ui, "ui_url": public if sees_viewers(me) else None,
                     "target_kind": c.target_kind, "ui_running": bool(inside) and reachable(inside), **vars(health[c.name])})
     return out
 
@@ -134,7 +141,7 @@ OFFICIAL = (("promptfoo", "Promptfoo", "Every question, answer and check of the 
 def dashboards(me: Me, s: DbSession = Db):
     """The original interfaces of the tools. They open in their own tab and are never copied."""
     places = settings.viewers | ({"phoenix": (settings.trace_url, settings.trace_public_url)} if settings.trace_url else {})
-    may = not settings.oidc_issuer or me.may("admin")  # they show every project, see viewer_access
+    may = sees_viewers(me)
     return {"viewers": [{"name": n, "title": title, "about": about, "url": places[n][1] if may else None, "running": reachable(places[n][0]), "allowed": may} for n, title, about in OFFICIAL if n in places],
             "reports": boards.reports(s)}
 
@@ -204,7 +211,7 @@ def run_detail(run_id: Id, me: Me, s: DbSession = Db):
     counted, why = gate.counts_as_evidence(run)
     return run_json(run, s.get(Target, run.target_id)) | {"counts_as_evidence": counted, "why": why, "results_total": many, "mine": me.user_id is not None and run.requested_by_id == me.user_id,
         "results": [{k: getattr(r, k) for k in ("id", "case_id", "passed", "detail", "evidence_id")} | {"traces": [
-            f"{settings.trace_public_url}/redirects/traces/{tracing.trace_id(r.id, n)}" for n in range(len(tracing.answers(r.detail)))] if settings.trace_url else []}
+            f"{settings.trace_public_url}/redirects/traces/{tracing.trace_id(r.id, n)}" for n in range(len(tracing.answers(r.detail)))] if settings.trace_url and sees_viewers(me) else []}
             for r in results],
         "evidence": [{"id": e.id, "name": e.name, "sha256": e.sha256, "size": e.size, "intact": evidence.verify(e)}
                      for e in files]}

@@ -37,10 +37,10 @@ export interface Report { tool: string; target: string; run_id: number; at: stri
 export interface Dashboards { viewers: { name: string; title: string; about: string; url: string | null; running: boolean; allowed: boolean }[]; reports: Report[] }
 export interface Overview { live: Run[]; eval: Run[]; security: Run[] }
 export interface ActivityRow { id: number; at: string; actor: string; action: string; detail: Record<string, unknown> }
-export interface GatePart { passed: boolean; reasons: string[]; run_id: number | null }
-export interface Gate { target: string; target_id: number; version: string; eval: GatePart; security: GatePart; passed: boolean }
+export interface GatePart { passed: boolean; reasons: string[]; run_id: number | null; status: Status | ""; cases_ok: number | null; cases_total: number | null; review: "" | "waiting" | "automatic" | "accepted" | "rejected" }
+export interface Gate { target: string; target_id: number; version: string; baseline: "none" | "current" | "outdated"; serious: number; eval: GatePart; security: GatePart; passed: boolean }
 export interface Trend { tool: string; category: Category; suite: string; target_id: number; target: string; points: { run: number; at: string; passed: number; total: number }[] }
-export interface PlatformStatus { open: Record<Severity, number>; overdue: number; accepted: number; kev: number; gates: Gate[]; trends: Trend[] }
+export interface PlatformStatus { targets: { id: number; name: string; open: Record<Severity, number> }[]; open: Record<Severity, number>; overdue: number; accepted: number; kev: number; gates: Gate[]; trends: Trend[] }
 export interface FindingsSummary { views: Record<string, number>; categories: string[]; tools: string[]; targets: { id: number; name: string }[] }
 export interface Finding {
   id: number; title: string; category: string; severity: Severity; severity_reason: string; location: string; status: FindingStatus; resolution: string;
@@ -67,6 +67,7 @@ export interface Regression { case_id: string; suite: string; ask: string; check
 
 /** The project chosen in the menu. Empty means all projects this person may see. The server decides what that is. */
 export const project = () => { try { return localStorage.getItem("pg.chosen") ?? ""; } catch { return ""; } };
+export const forget = () => { try { localStorage.removeItem("pg.chosen"); } catch { /* storage is switched off */ } };
 export const choose = (id: string) => { localStorage.setItem("pg.chosen", id); location.reload(); };
 export const file = (path: string, params: Record<string, string> = {}) => { const q = new URLSearchParams({ ...params, ...(project() && { project: project() }) }).toString(); return q ? `${path}?${q}` : path; };
 

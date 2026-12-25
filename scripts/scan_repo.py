@@ -32,7 +32,7 @@ def run(args: list, ok=(0, 1), **kw) -> subprocess.CompletedProcess:
 def semgrep(src: Path, out: Path) -> list[tuple[str, str, str]]:
     scripts = TOOLS / "semgrep" / ("Scripts" if os.name == "nt" else "bin")
     for _ in range(3):  # on Windows it sometimes can not open its own temporary file and skips a file of ours, more often with several jobs
-        run([scripts / f"semgrep{EXE}", "scan", "--metrics=off", "--no-git-ignore", "--jobs", "1", "--json", "--output", out / "semgrep.json", *[f"--exclude=/{w}" for w in WEAK],
+        run([scripts / f"semgrep{EXE}", "scan", "--metrics=off", "--no-git-ignore", "--x-ignore-semgrepignore-files", "--jobs", "1", "--json", "--output", out / "semgrep.json", *[f"--exclude=/{w}" for w in WEAK],
              *[x for r in RULES for x in ("--config", TOOLS / "semgrep-rules" / r)], "."], cwd=src,
             env=os.environ | {"SEMGREP_ENABLE_VERSION_CHECK": "0", "PYTHONUTF8": "1", "PATH": f"{scripts}{os.pathsep}{os.environ['PATH']}"})
         data = json.loads((out / "semgrep.json").read_text("utf-8"))

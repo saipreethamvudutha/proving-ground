@@ -9,7 +9,7 @@ const PATHS: Record<string, string> = {
   moon: "M13.5 9.6A5.8 5.8 0 0 1 6.4 2.5a5.8 5.8 0 1 0 7.1 7.1z", pin: "M8 1.8l1.9 3.9 4.2.6-3 3 .7 4.3L8 11.6l-3.8 2 .7-4.3-3-3 4.2-.6z", check: "M3 8.5l3.2 3.2L13 5", cross: "M4 4l8 8M12 4l-8 8",
   grid: "M2 2h5v5H2zM9 2h5v5H9zM2 9h5v5H2zM9 9h5v5H9z", shield: "M8 1.8 3 3.8v4c0 3.200 2 5.300 5 6.400 3-1.100 5-3.200 5-6.400v-4z", path: "M3.500 5a1.500 1.500 0 1 0 0-3 1.500 1.500 0 0 0 0 3zM12.500 14a1.500 1.500 0 1 0 0-3 1.500 1.500 0 0 0 0 3zM5 3.500h5a2.250 2.250 0 0 1 0 4.500H6a2.250 2.250 0 0 0 0 4.500h5",
   warn: "M8 2 1.6 13.5h12.8zM8 6.5v3.2M8 11.6v.1", clock: "M8 14A6 6 0 1 0 8 2a6 6 0 0 0 0 12zM8 4.8V8l2.2 1.5", stop: "M4.5 4.5h7v7h-7z", expand: "M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5 9 7M2.5 13.5 7 9", out: "M9.5 2.5h4v4M13.5 2.5 7.5 8.5M11.5 9.5v4h-9v-9h4",
-  same: "M3 8h10", window: "M2 3h12v10H2zM2 6h12M4.200 4.500h.1M6 4.500h.1", people: "M6 7.500a2.300 2.300 0 1 0 0-4.600 2.300 2.300 0 0 0 0 4.600zM1.800 13.200c0-2.300 1.900-4 4.200-4s4.200 1.700 4.200 4M10.500 7.400a2 2 0 1 0-.6-3.900M11.800 9.400c1.500.4 2.500 1.800 2.500 3.500", person: "M8 7.500a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5zM3.200 13.800c0-2.600 2.100-4.300 4.800-4.300s4.800 1.700 4.800 4.300", plug: "M5.500 2v3M10.500 2v3M3.800 5h8.400v2.500a4.200 4.200 0 0 1-8.400 0zM8 11.700V14",
+  same: "M3 8h10", right: "M6 3.500 10.500 8 6 12.500", window: "M2 3h12v10H2zM2 6h12M4.200 4.500h.1M6 4.500h.1", people: "M6 7.500a2.300 2.300 0 1 0 0-4.600 2.300 2.300 0 0 0 0 4.600zM1.800 13.200c0-2.300 1.900-4 4.200-4s4.200 1.700 4.200 4M10.500 7.400a2 2 0 1 0-.6-3.900M11.800 9.400c1.500.4 2.500 1.800 2.500 3.500", person: "M8 7.500a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5zM3.200 13.800c0-2.600 2.100-4.300 4.800-4.300s4.800 1.700 4.800 4.300", plug: "M5.500 2v3M10.500 2v3M3.800 5h8.400v2.500a4.200 4.200 0 0 1-8.400 0zM8 11.700V14",
   file: "M4 1.800h5l3 3v9.400H4zM9 1.800v3h3", up: "M8 13V3.5M4 7.2 8 3.3l4 3.9", down: "M8 3v9.5M4 8.8l4 3.9 4-3.9",
 };
 export const Icon = ({ name }: { name: string }) => (
@@ -28,10 +28,11 @@ export const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 export const Sev = ({ s }: { s: Severity }) => <span className={`sev ${s}`}><i aria-hidden="true" />{cap(s)}</span>;
 
 export const when = (s: string | null) => s ? new Date(s).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "Not yet";
+export const some = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 export const day = (s: string) => new Date(s).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
 export function due(s: string) {
-  const d = Math.ceil((+new Date(s) - Date.now()) / 864e5);
-  return d < 0 ? `${-d} days overdue` : d === 0 ? "Due today" : `Due in ${d} days`;
+  const at = new Date(s), late = +at < Date.now(), d = Math.abs(Math.round((new Date(at).setHours(0, 0, 0, 0) - new Date().setHours(0, 0, 0, 0)) / 864e5));
+  return late ? (d ? `${some(d, "day")} overdue` : "Overdue since today") : d ? `Due in ${some(d, "day")}` : "Due today";
 }
 export const took = (r: Run) => r.started_at && r.finished_at ? `${((+new Date(r.finished_at) - +new Date(r.started_at)) / 1000).toFixed(1)} s` : "";
 const REVIEW = { accepted: ["good", "check", "Reviewed"], rejected: ["bad", "cross", "Rejected"] } as const;
@@ -49,13 +50,13 @@ function result(r: Run) {
   if (r.status === "error") return "No valid result";
   if (r.status === "cancelled") return "Stopped before it finished";
   if (r.summary.hidden) return `${passed} of ${total} hidden cases passed`;
-  if (r.summary.imported) return `${total} issues imported`;
-  if (r.summary.inventory) return `${total} packages listed`;
+  if (r.summary.imported) return `${some(total, "issue")} imported`;
+  if (r.summary.inventory) return `${some(total, "package")} listed`;
   if (r.summary.judged) return `Judge accepted ${passed} of ${total}, not validated`;
-  if (r.summary.requests) return `${total - passed} issues in ${r.summary.requests} requests`;
-  if (r.summary.pages) return `${total - passed} issues on ${r.summary.pages} pages`;
-  if (r.summary.packages) return `${total - passed} issues in ${r.summary.packages} packages`;
-  if (checked) return total ? `${total} issues in ${checked} files` : `No issues in ${checked} files`;
+  if (r.summary.requests) return `${some(total - passed, "issue")} in ${some(r.summary.requests, "request")}`;
+  if (r.summary.pages) return `${some(total - passed, "issue")} on ${some(r.summary.pages, "page")}`;
+  if (r.summary.packages) return `${some(total - passed, "issue")} in ${some(r.summary.packages, "package")}`;
+  if (checked) return total ? `${some(total, "issue")} in ${some(checked, "file")}` : `No issues in ${some(checked, "file")}`;
   if (!total) return "No tests ran";
   if (cases_total) return `${cases_ok} of ${cases_total} cases within limit`;
   if (r.category === "eval") return `${passed} of ${total} passed`;
@@ -119,9 +120,9 @@ export function TrendChart({ t }: { t: Trend }) {
 }
 
 export function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
-  const ref = useRef<HTMLDialogElement>(null);
+  const ref = useRef<HTMLDialogElement>(null), outside = useRef(false); // selecting text and letting go outside must not close it
   useEffect(() => { ref.current?.showModal(); }, []);
-  return <dialog ref={ref} onClose={onClose} onClick={(e) => { if (e.target === ref.current) ref.current?.close(); }} aria-label={title}><div className="dialog"><h2>{title}</h2>{children}</div></dialog>;
+  return <dialog ref={ref} onClose={onClose} onPointerDown={(e) => { outside.current = e.target === ref.current; }} onClick={(e) => { if (outside.current && e.target === ref.current) ref.current?.close(); }} aria-label={title}><div className="dialog"><h2>{title}</h2>{children}</div></dialog>;
 }
 export function Fields({ value }: { value: Record<string, unknown> }) {
   const show = (v: unknown) => (typeof v === "string" ? v : JSON.stringify(v, null, 2));

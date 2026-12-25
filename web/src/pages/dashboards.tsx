@@ -4,7 +4,7 @@ import { Head, Icon, Out, Panel, State, Table, Tag, when } from "../ui";
 /** The original interfaces of the tools. They stay as their makers built them. */
 export function Dashboards() {
   const { data: d, error } = useApi<All>("/api/dashboards", 10000), tools = useApi<Tool[]>("/api/tools");
-  const own = new Set([...(d?.viewers.map((v) => v.name) ?? []), ...(d?.reports.map((r) => r.tool) ?? [])]), rest = tools.data?.filter((t) => !own.has(t.name)) ?? [], title = (n: string) => tools.data?.find((t) => t.name === n)?.title ?? n;
+  const rest = tools.data?.filter((t) => !t.official_ui) ?? [], title = (n: string) => tools.data?.find((t) => t.name === n)?.title ?? n;
   return <><Head title="Official dashboards" sub="The original interface of each tool, exactly as its makers built it. Each one opens in a new tab." />
     <State error={error} loading={!d}>{d && <>
       <div className="doors">{d.viewers.map((v) => <article key={v.name} className="panel doorway"><header><h2>{v.title}</h2><Tag tone={v.running ? "good" : "bad"} icon={v.running ? "check" : "cross"}>{v.running ? "Running" : "Stopped"}</Tag></header><p>{v.about}</p>

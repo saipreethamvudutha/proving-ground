@@ -39,7 +39,7 @@ def add_run(db, t, suite, cases, details=(), **params):
     from pg.connectors.promptfoo import suite_version
     r = Run(project_id=t.project_id, target_id=t.id, tool="promptfoo", category="security" if suite == "security" else "eval", trigger="Dashboard",
             params={"suite": suite} | params, target_version=t.version, dataset_version=suite_version(suite, t.project_id), timeout_s=1, max_attempts=1, memory_mb=1,
-            status="failed", summary={"cases": {k: {"passed": p, "total": n, "hash": "h"} for k, (p, n) in cases.items()}, "median_latency_ms": 900})
+            status="failed", summary={"cases": {k: {"passed": p, "total": n, "ok": p == n, "hash": "h"} for k, (p, n) in cases.items()}, "median_latency_ms": 900})
     db.add(r)
     db.flush()
     ev = Evidence(run_id=r.id, name="x", path="x", sha256="0", size=0)

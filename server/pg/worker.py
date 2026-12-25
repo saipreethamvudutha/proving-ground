@@ -124,7 +124,8 @@ class Worker:
             schedules.seen(db, self.id, self.current, info)
             findings.expire_risks(db)
             schedules.tick(db)
-        while notify.deliver_one() and not self.stop.is_set():
+        end = time.monotonic() + 5  # a service that does not answer must not hold up the plans and the sign of life
+        while time.monotonic() < end and not self.stop.is_set() and notify.deliver_one():
             pass
 
     def _keep_house(self) -> None:
@@ -155,6 +156,7 @@ class Worker:
         with Session.begin() as db:
             if queue.finish(db, run.id, self.id, status, error=clean(error)[:4000], **values):
                 db.add(Activity(actor=self.id, action=f"run.{status}", detail={"run": run.id}, project_id=run.project_id))
+                notify.about_run(db, run.id)
 
     def _execute(self, run: Run, tool: Connector | None, work: Path, logfile: Path, lease: Lease) -> None:
         with Session() as db:
@@ -164,7 +166,8 @@ class Worker:
         health = tool.health() if tool else None
         if not health or not health.installed:
             return self._finish(run, "error", f"tool not installed: {run.tool}. {health.message if health else ''}")
-        about = {"tool_version": health.version, **versions.check(target, tool.uses_model)}
+        # The version may have changed while the run waited, so the one that is tested now is recorded.
+        about = {"tool_version": health.version, "target_version": target.version, **versions.check(target, tool.uses_model)}
         verified = target.kind != "web" or versions.reported(target) is not None
 
         stop = self._supervise(run, tool.command(run, target, work), work, logfile, lease)

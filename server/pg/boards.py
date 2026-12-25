@@ -4,7 +4,7 @@ from collections import Counter
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from .models import Evidence, Result, Run, Target
+from .models import Evidence, Finding, FindingSource, Result, Run, Target
 
 LEVELS = ("critical", "high", "medium", "low", "info")
 WORDS = {"error": "high", "warning": "medium", "moderate": "medium", "informational": "info", "unknown": "info"}
@@ -24,13 +24,18 @@ def level(v) -> str:
 
 def latest(db: Session, tool: str) -> list[tuple[Run, Target]]:
     """The newest valid run for each target and suite. A run of a single case says nothing about the whole."""
-    ids = (select(func.max(Run.id)).where(Run.tool == tool, Run.status.in_(("passed", "failed")), ~Run.params.has_key("case"))
+    ids = (select(func.max(Run.id)).where(Run.tool == tool, Run.status.in_(("passed", "failed")), Run.review != "rejected", ~Run.params.has_key("case"))
            .group_by(Run.target_id, Run.params["suite"].astext))
     return [(r, t) for r, t in db.execute(select(Run, Target).join(Target).where(Run.id.in_(ids)).order_by(Target.id, Run.id))]
 
 
 def results(db: Session, run: Run) -> list[Result]:
-    return list(db.scalars(select(Result).where(Result.run_id == run.id).order_by(Result.passed, Result.id).limit(MOST_RESULTS)))
+    rows = list(db.scalars(select(Result).where(Result.run_id == run.id).order_by(Result.passed, Result.id).limit(MOST_RESULTS)))
+    # The finding knows more than the tool, for example that attackers already use the problem. Both pages show the same level.
+    known = {i: v for i, v in db.execute(select(FindingSource.result_id, Finding.severity).join(Finding).where(FindingSource.run_id == run.id))}
+    for r in rows:
+        r.level = known.get(r.id) or level(r.detail.get("severity"))
+    return rows
 
 
 def matrix(title: str, note: str, runs: list[tuple[Run, Target]], cells: list[dict[str, dict]], groups: dict[str, str] | None = None) -> dict:
@@ -79,7 +84,7 @@ def table(title: str, note: str, heads: list[str], rows: list[list]) -> dict:
 
 
 def by_level(rows: list[Result], title: str = "By severity") -> dict:
-    n = Counter(level(r.detail.get("severity")) for r in rows)
+    n = Counter(r.level for r in rows)
     return {"title": title, "rows": [{"label": x.capitalize(), "value": n[x], "level": x} for x in LEVELS if n[x]]}
 
 
@@ -103,11 +108,11 @@ def judge(db, runs):
 def website(db, runs):
     bars, tables = [], []
     for run, target in runs:
-        rows = sorted((r for r in results(db, run) if not r.passed), key=lambda r: LEVELS.index(level(r.detail.get("severity"))))
+        rows = sorted((r for r in results(db, run) if not r.passed), key=lambda r: LEVELS.index(r.level))
         bars.append(by_level(rows, f"Alerts on {target.name}"))
         where = lambda d: d.get("matched") or next((e.get("uri") for e in d.get("examples") or [] if isinstance(e, dict)), "")  # noqa: E731
         tables.append(table(f"Alerts, {target.name}", f"Run {run.id}", ["Severity", "Alert", "Places", "Example"],
-                            [[{"level": level(r.detail.get("severity"))}, short(r.detail.get("message")), str(r.detail.get("places") or 1), {"code": short(where(r.detail))}] for r in rows]))
+                            [[{"level": r.level}, short(r.detail.get("message")), str(r.detail.get("places") or 1), {"code": short(where(r.detail))}] for r in rows]))
     return {"bars": bars, "tables": tables}
 
 
@@ -132,15 +137,15 @@ def packages(db, runs):
         for r in rows:
             if r.detail.get("package"):
                 found.setdefault((str(r.detail["package"]).lower(), str(r.detail.get("installed") or "")), []).append(r)
-        worst = sorted(found.items(), key=lambda x: (min(LEVELS.index(level(r.detail.get("severity"))) for r in x[1]), -len(x[1])))
+        worst = sorted(found.items(), key=lambda x: (min(LEVELS.index(r.level) for r in x[1]), -len(x[1])))
         tell = run.tool == "trivy"  # OSV-Scanner's report does not say in which version it is fixed
         tables.append(table(f"Packages to update, {target.name}", "The worst first", ["Worst", "Package", "Installed", "Vulnerabilities", *(["Have a fix"] if tell else [])],
-                            [[{"level": min((level(r.detail.get("severity")) for r in rs), key=LEVELS.index)}, name, {"code": short(version)}, str(len(rs)), *([f"{sum(bool(r.detail.get('fixed_in')) for r in rs)} of {len(rs)}"] if tell else [])]
+                            [[{"level": min((r.level for r in rs), key=LEVELS.index)}, name, {"code": short(version)}, str(len(rs)), *([f"{sum(bool(r.detail.get('fixed_in')) for r in rs)} of {len(rs)}"] if tell else [])]
                              for (name, version), rs in worst]))
-        other = sorted((r for r in rows if not r.detail.get("package")), key=lambda r: LEVELS.index(level(r.detail.get("severity"))))
+        other = sorted((r for r in rows if not r.detail.get("package")), key=lambda r: LEVELS.index(r.level))
         if other:
             tables.append(table("Unsafe settings", "In Docker and deployment files", ["Severity", "File", "Problem"],
-                                [[{"level": level(r.detail.get("severity"))}, {"code": short(r.detail.get("file"))}, short(r.detail.get("message"))] for r in other]))
+                                [[{"level": r.level}, {"code": short(r.detail.get("file"))}, short(r.detail.get("message"))] for r in other]))
     return {"bars": bars, "tables": tables}
 
 
@@ -162,7 +167,7 @@ BUILD = {"promptfoo": suites, "inspect": suites, "garak": garak, "pyrit": pyrit,
 
 def reports(db: Session, tool: str | None = None) -> list[dict]:
     """The newest report page that a tool wrote itself, for each target."""
-    ids = (select(func.max(Evidence.id)).join(Run, Run.id == Evidence.run_id).where(Evidence.name.like("%.html"), Run.status.in_(("passed", "failed")), *([Run.tool == tool] if tool else []))
+    ids = (select(func.max(Evidence.id)).join(Run, Run.id == Evidence.run_id).where(Evidence.name.like("%.html"), Run.status.in_(("passed", "failed")), Run.review != "rejected", ~Run.params.has_key("case"), *([Run.tool == tool] if tool else []))
            .group_by(Run.tool, Run.target_id))
     rows = db.execute(select(Evidence, Run, Target).join(Run, Run.id == Evidence.run_id).join(Target, Target.id == Run.target_id).where(Evidence.id.in_(ids)).order_by(Run.tool, Target.id))
     return [{"tool": r.tool, "target": t.name, "run_id": r.id, "at": r.finished_at, "evidence_id": e.id} for e, r, t in rows]
@@ -170,6 +175,7 @@ def reports(db: Session, tool: str | None = None) -> list[dict]:
 
 def build(db: Session, tool: str) -> dict:
     runs = latest(db, tool)
+    runs = [x for x in runs if x[0].params.get("suite")] or runs  # runs from before the suites existed can never be replaced by newer ones
     made = BUILD[tool](db, runs) if tool in BUILD and runs else {}
     return {"matrices": [], "bars": [], "tables": [], **made, "reports": reports(db, tool),
             "runs": [{"id": r.id, "target": t.name, "version": r.target_version, "suite": r.params.get("suite") or "", "at": r.finished_at, "old": r.target_version != t.version} for r, t in runs]}

@@ -1,5 +1,6 @@
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import func
 
 from pg import api, boards
 from pg.connectors import CONNECTORS
@@ -72,3 +73,25 @@ def test_board_addresses():
 
 def test_every_tool_has_a_board():
     assert {n for n in CONNECTORS if n != "fake"} <= set(boards.BUILD)
+
+
+def test_rejected_runs_and_single_retests_are_not_the_newest_result(target, monkeypatch):
+    with Session() as db:
+        whole = add(db, target, "garak", [("a#1", True, {})])
+        add(db, target, "garak", [("a#1", True, {})], params={"case": "a"})
+        no = add(db, target, "garak", [("a#1", True, {})])
+        no.review, no.reviewed_by, no.reviewed_at, no.review_note = "rejected", "r", func.now(), "wrong"
+        db.flush()
+        b = mine(db, "garak", target, monkeypatch)
+        assert [r["id"] for r in b["runs"]] == [whole.id] == [r["run_id"] for r in b["reports"] if r["target"] == target.name]
+
+
+def test_a_board_shows_the_level_of_the_finding(target, monkeypatch):
+    from sqlalchemy import select
+    from pg import findings
+    with Session() as db:
+        run = add(db, target, "osv", [("CVE-1", False, {"package": "a", "installed": "1", "severity": "MEDIUM"})])
+        row = db.scalar(select(Result).where(Result.run_id == run.id))
+        findings.ingest(db, run, row, {"identity": ["dependency", "a", "CVE-1"], "rule": "CVE-1", "category": "dependency", "title": "a", "severity": "critical", "refs": {"kev": True}})
+        db.flush()
+        assert mine(db, "osv", target, monkeypatch)["tables"][0]["rows"][0][0] == {"level": "critical"}

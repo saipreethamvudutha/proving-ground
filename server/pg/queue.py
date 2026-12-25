@@ -2,6 +2,7 @@
 from datetime import timedelta
 from sqlalchemy import func, select, text, update
 from sqlalchemy.orm import Session, aliased
+from . import notify
 from .clean import clean
 from .config import settings
 from .models import Activity, Control, Run, Target
@@ -46,8 +47,11 @@ def recover(db: Session) -> None:
     expired = (Run.status == "running", Run.lease_until < func.now())
     done = dict(finished_at=func.now(), worker_id=None, lease_until=None)
     db.execute(update(Run).where(*expired, Run.cancel_requested).values(status="cancelled", **done))
-    db.execute(update(Run).where(*expired, Run.attempts >= Run.max_attempts).values(
-        status="error", error="worker was lost and no attempts are left", **done))
+    lost = db.execute(update(Run).where(*expired, Run.attempts >= Run.max_attempts).values(
+        status="error", error="worker was lost and no attempts are left", **done).returning(Run.id, Run.project_id)).all()
+    for run_id, project_id in lost:
+        db.add(Activity(actor="platform", action="run.error", detail={"run": run_id}, project_id=project_id))
+        notify.about_run(db, run_id)
     db.execute(update(Run).where(*expired).values(status="queued", worker_id=None, lease_until=None))
 
 

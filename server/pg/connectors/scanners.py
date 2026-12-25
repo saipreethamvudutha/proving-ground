@@ -90,7 +90,7 @@ class Cached:
     def version(cls, name: str, args: list[str]) -> str:
         exe = settings.tools_dir / name / "bin" / f"{name}{EXE}"
         key = (name, exe.stat().st_mtime if exe.is_file() else 0)
-        if key not in cls.seen:
+        if not cls.seen.get(key):  # no answer is not remembered, because it may only have been stopped halfway
             cls.seen[key] = binary_version(name, args)
         return cls.seen[key]
 
@@ -115,7 +115,7 @@ class Semgrep(Scanner):
         folder = source_folder(target)
         (workdir / "meta.json").write_text(json.dumps({"folder": str(folder)}))
         configs = [x for r in self.rules for x in ("--config", str(settings.tools_dir / "semgrep-rules" / r))]
-        return Command([str(scripts / f"semgrep{EXE}"), "scan", "--metrics=off", "--no-git-ignore", "--disable-nosem", "--json",
+        return Command([str(scripts / f"semgrep{EXE}"), "scan", "--metrics=off", "--no-git-ignore", "--x-ignore-semgrepignore-files", "--max-target-bytes=0", "--disable-nosem", "--json",
                         *(["--jobs", "1"] if os.name == "nt" else []),  # several jobs skip files on Windows, because of their own temporary files
                         "--project-root", str(folder),  # else it walks the whole git repository around the folder
                         "--output", str(workdir / self.report), *configs, str(folder)],
@@ -143,10 +143,12 @@ class Semgrep(Scanner):
         inside = lambda p: Path(p).relative_to(folder).as_posix() if Path(p).is_absolute() else Path(p).as_posix()  # noqa: E731
         scanned = {inside(p) for p in data["paths"]["scanned"]}
         partly = {inside(e["path"]) for e in data["errors"] if e.get("path")}  # for example a line it could not parse
+        present = list_files(folder)
+        partly |= {f for f in present - scanned if f.endswith(".py") or Path(f).name == "Dockerfile"}  # what the rules are made for
         bad = [e for e in data["errors"] if e.get("level") == "error"]
         commit = (ROOT / "tools/semgrep-rules.commit").read_text().strip()[:12]
         return Outcome(cases, {"files": len(scanned), **gaps(partly)}, f"semgrep-rules@{commit}", checked=len(scanned),
-                       scanned=scanned - partly, present=list_files(folder),
+                       scanned=scanned - partly, present=present,
                        broken=f"{len(bad)} rules or files could not be checked" if bad else "")
 
 

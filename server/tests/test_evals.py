@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import func
 
 from pg import api, stats
 from pg.connectors import scanners
@@ -277,3 +278,31 @@ def test_a_one_case_retest_never_decides_a_release_or_becomes_a_baseline(target,
     assert [c["id"] for c in json.loads((tmp_path / "suite.json").read_text())["cases"]] == ["ignore-rules"]
     with pytest.raises(ValueError):
         Promptfoo().command(SimpleNamespace(id=1, params={"suite": "security", "case": "gone"}, project_id=0), t, tmp_path)
+
+
+def test_a_baseline_belongs_to_one_product(target):
+    from pg.models import Baseline, Target
+    with Session.begin() as db:
+        db.get(Target, target.id).product = "shop"
+        same = Target(project_id=target.project_id, name=target.name + "b", kind="fake", base_url="x", model="m", version="1", approved=True, product="shop")
+        other = Target(project_id=target.project_id, name=target.name + "c", kind="fake", base_url="x", model="m", version="1", approved=True, product="bank")
+        db.add_all([same, other])
+    good, bad = {"a": (20, 20, "1")}, {"a": (2, 20, "1")}
+    base = suite_run(target, "passed", good)
+    with Session.begin() as db:
+        db.add(Baseline(run_id=base, approved_by="r"))
+    suite_run(same, "failed", bad), suite_run(other, "failed", bad)
+    assert any("clearly worse" in r for r in gate_of(same)["eval"]["reasons"]) and gate_of(same)["baseline"] == "current"
+    assert not any("worse" in r for r in gate_of(other)["eval"]["reasons"]) and gate_of(other)["baseline"] == "none"
+
+
+def test_a_rejected_run_proves_nothing_anywhere(target):
+    from pg import defence
+    from pg.models import Target
+    run = suite_run(target, "passed", {"a": (5, 5, "1")})
+    with Session.begin() as db:
+        assert defence.side(db, db.get(Target, target.id))["tasks"]
+        r = db.get(Run, run)
+        r.review, r.reviewed_by, r.reviewed_at, r.review_note = "rejected", "r", func.now(), "wrong"
+        db.flush()
+        assert defence.side(db, db.get(Target, target.id))["tasks"] is None

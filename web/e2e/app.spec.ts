@@ -130,6 +130,35 @@ test("filters, search and saved views", async ({ page }) => {
   await expect(page.getByText("3 shown")).toBeVisible();
 });
 
+test("a project that is not yours any more never empties the platform", async ({ page }) => {
+  await page.goto("/"); await page.evaluate(() => localStorage.setItem("pg.chosen", "999")); await page.reload();
+  await expect(page.getByRole("region", { name: "Release readiness" }).getByRole("row").nth(1)).toBeVisible();
+  expect(await page.evaluate(() => localStorage.getItem("pg.chosen"))).toBeNull();
+});
+
+test("the cursor stays in place while a search is corrected", async ({ page }) => {
+  await page.goto("/#/findings");
+  const box = page.getByLabel("Search", { exact: true });
+  await box.fill("semgep"); await expect(page).toHaveURL(/q=semgep/);
+  await box.press("ArrowLeft"); await box.press("ArrowLeft"); await box.pressSequentially("rrr", { delay: 300 });
+  await expect(box).toHaveValue("semgrrrep"); await expect(page).toHaveURL(/q=semgrrrep/);
+});
+
+test("a cancelled decision leaves nothing behind", async ({ page }) => {
+  const f = { id: 7, title: "Sample", category: "code", severity: "high", severity_reason: "", location: "a.py:1", status: "New", resolution: "", owner: "o", due_at: new Date(Date.now() + 36e5).toISOString(), refs: {}, target: "t", target_id: 1, tools: ["semgrep"],
+    moves: ["Confirmed", "Risk accepted"], sources: [], events: [], created_at: "2026-01-01T00:00:00Z", last_seen_at: "2026-01-01T00:00:00Z", retest_run_id: null, risk_owner: "", risk_reason: "", risk_expires: null };
+  let sent: Record<string, unknown> = {};
+  await page.route("**/api/findings/7", (r) => r.fulfill({ json: f })); await page.route("**/api/findings/7/move", (r) => { sent = r.request().postDataJSON(); return r.fulfill({ json: { id: 7, status: "Confirmed" } }); });
+  await page.goto("/#/finding/7"); await page.getByRole("button", { name: "Accept the risk" }).click();
+  const dialog = page.getByRole("dialog"), reason = dialog.getByLabel("Reason");
+  await reason.fill("Abandoned words");
+  const at = (await reason.boundingBox())!; // selecting text and letting go outside keeps the dialog open
+  await page.mouse.move(at.x + 20, at.y + 15); await page.mouse.down(); await page.mouse.move(5, 5); await page.mouse.up();
+  await expect(reason).toHaveValue("Abandoned words");
+  await dialog.getByRole("button", { name: "Cancel" }).click(); await page.getByRole("button", { name: "Confirm" }).click();
+  await expect(page.getByText("Status changed to Confirmed.")).toBeVisible(); expect(sent.note).toBe("");
+});
+
 test("compare versions says what changed and what is not proven", async ({ page, request }) => {
   const [a, b] = [await suiteRun(request, "vulnerable"), await suiteRun(request, "fixed")];
   await page.goto(`/#/evals?tab=compare&base=${a}&new=${b}`);
@@ -210,7 +239,7 @@ test("a run started by hand needs a review before it counts", async ({ page, req
   await dialog.getByRole("button", { name: "Reject run" }).click(); await expect(dialog).toBeVisible();
   await dialog.getByLabel("Reason").fill("Wrong model was loaded"); await dialog.getByRole("button", { name: "Reject run" }).click();
   await expect(page.getByText("Rejected by local user")).toBeVisible();
-  await page.goto("/"); await expect(page.getByText(/was rejected by local user/)).toBeVisible();
+  await page.goto("/"); await page.getByRole("button", { name: /^\d+ reasons? blocking Support agent \(fixed\)/ }).click(); await expect(page.getByText(/was rejected by local user/)).toBeVisible();
 });
 
 test("schedules can be added and switched off", async ({ page }) => {

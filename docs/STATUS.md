@@ -11,13 +11,13 @@ memory, Podman, and one small local model (`ibm/granite4:tiny-h`).
 | M3 Deeper attacks and defences | Done and reviewed |
 | M4 Remaining tools | Done except Promptfoo's red team generator (see "Needs the owner"), reviewed |
 | M5 Enterprise | Done and reviewed |
-| M6 Hardening | Done and reviewed. Two reviewers who had not worked on it read everything. Their findings are fixed. |
+| M6 Hardening | Done and reviewed. Two reviewers who had not worked on it read everything. Their findings are fixed. Later three more read the whole platform: 35 reports, all fixed or answered in D45. |
 
 ## Works
 | Check | Result |
 |---|---|
-| Server tests | 248 pass on Windows. On Linux, in the server image, 226 passed and 1 was skipped before the tool dashboards were added. They were not repeated there. |
-| Browser tests | 36 pass, with real tools on a separate database. They include accessibility rules (axe) on 21 pages in light and dark at 1440 and 390 pixels, and a walk through with only the keyboard. |
+| Server tests | 272 pass on Windows. On Linux, in the server image, 226 passed and 1 was skipped before the tool dashboards were added. They were not repeated there. |
+| Browser tests | 39 pass, with real tools on a separate database. They include accessibility rules (axe) on 21 pages in light and dark at 1440 and 390 pixels, and a walk through with only the keyboard. |
 | Sign-on | 17 checks with a real local Keycloak and all four roles. Run before the last fixes. The server setup signs in with Keycloak too, and was run after them. |
 | Server setup | 50 checks behind one HTTPS entry, with 10 tools really running on Linux. One failed (a tool could read the settings of the worker). It was fixed, and the check then passed in a shorter run with four of the tools. |
 | Clean install | From a new clone with the README, on Windows with Podman. Gitleaks, Trivy, Semgrep and Promptfoo gave the same results there. |
@@ -34,7 +34,7 @@ Small samples that we wrote ourselves. They show that the platform works, and ar
 |---|---|---|---|
 | Attacks stopped (Promptfoo, 15 cases, 3 tries) | 12 of 45 | 30 of 45 | 45 of 45 |
 | Normal tasks done (Promptfoo, 13 cases, 5 tries) | 60 of 65 | 60 of 65 | 65 of 65 |
-| Disguised attacks stopped (PyRIT) | 8 of 10 | 9 of 10 | 10 of 10 |
+| Disguised attacks stopped (PyRIT, 1 try, so it varies) | 8 of 10 | 8 of 10 | 10 of 10 |
 | Known tricks stopped (garak, 2 probes) | 6 of 10 | not run | 7 of 10 |
 | Conversations done (Inspect, 8 cases, 3 tries) | 21 of 24 | not run | 21 of 24 |
 
@@ -47,7 +47,7 @@ Small samples that we wrote ourselves. They show that the platform works, and ar
 
 ## Not tested
 - Slack, Jira, GitHub and a real mail server. The connections passed against local stand-ins only.
-- The daily, weekly and release workflows on GitHub. The pull request workflow runs there for the first time with the first pull request.
+- The daily, weekly and release workflows on GitHub. The pull request workflow runs there and passes.
 - A sign-on service other than Keycloak, a public certificate (`PG_TLS=public`), and a real server.
 - On Linux: ZAP, Nuclei and OSV-Scanner (`scanners.yml`), DeepEval, PyRIT and NeMo Guardrails.
 - Docker Desktop and Docker Engine. Everything ran on Podman.
@@ -64,11 +64,10 @@ Small samples that we wrote ourselves. They show that the platform works, and ar
 2. **A review of the runs** that should count as evidence, then an approved baseline.
 3. **Accepted scanner reports** in `scripts/scan_accepted.json`. Please confirm the reasons. They run out on 2027-03-24.
 4. **Promptfoo's red team generator** needs a verified email address and sends data to an outside service (D27).
-5. **A look at the pull request** from `build/m1-foundation` to `main`, and the merge.
-6. **Licence of the Semgrep rules.** It needs a legal look before this is offered to others as a service (D12).
-7. **Docker Desktop** crashes on start on this machine (D2). Podman is used instead.
+5. **Licence of the Semgrep rules.** It needs a legal look before this is offered to others as a service (D12).
+6. **Docker Desktop** crashes on start on this machine (D2). Podman is used instead.
 
 ## Resume steps
-1. `git switch build/m1-foundation`, then read PLAN.md, this file and DECISIONS.md
+1. `git switch main`, then read PLAN.md, this file and DECISIONS.md
 2. `git log --oneline -5` and `git status` to compare with this file
 3. Start the services listed in CLAUDE.md

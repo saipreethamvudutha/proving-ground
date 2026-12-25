@@ -81,8 +81,10 @@ def sarif(found) -> dict:
     for f, target, src in found:
         rule = src[-1].rule if src else f.category
         rules.setdefault(rule, {"id": rule, "properties": {"tags": sorted({f.category, *(f.refs.get("cwe") or [])})}})
-        suppressed = {"suppressions": [{"kind": "external", "status": "accepted", "justification": f.risk_reason}]} if f.status == "Risk accepted" else {}
-        results.append({"ruleId": rule, "level": LEVELS[f.severity], "message": {"text": f.title}, "locations": [place(f.location)], "partialFingerprints": {"provingGround/v1": f.key}, **suppressed,
+        # Readers of the file must not take a repaired or dismissed problem for a live one.
+        settled = {"suppressions": [{"kind": "external", "status": "accepted", "justification": f.risk_reason if f.status == "Risk accepted" else "Closed as not an issue"}]} \
+            if f.status == "Risk accepted" or (f.status == "Closed" and f.resolution != "fixed") else {"baselineState": "absent"} if f.status in ("Retested", "Closed") else {}
+        results.append({"ruleId": rule, "level": LEVELS[f.severity], "message": {"text": f.title}, "locations": [place(f.location)], "partialFingerprints": {"provingGround/v1": f.key}, **settled,
                         "properties": {"findingId": f.id, "severity": f.severity, "category": f.category, "status": f.status, "target": target, "tools": sorted({x.tool for x in src}), "owner": f.owner,
                                        "refs": f.refs}})
     return {"$schema": "https://json.schemastore.org/sarif-2.1.0.json", "version": "2.1.0", "runs": [{"tool": {"driver": {
@@ -227,9 +229,11 @@ def read_sarif(data: dict) -> list[dict]:
         tool, ours = words(driver["name"], 60) or "unknown", driver["name"] == "Proving Ground"
         if not isinstance(run.get("results"), list):
             raise ValueError(f"the run of {tool} has no results, so nothing shows that it checked anything")
+        if any(i.get("executionSuccessful") is False for i in run.get("invocations") or []):
+            raise ValueError(f"the scan by {tool} did not finish, so its results are not complete")
         rules = {r["id"]: r for r in driver.get("rules") or [] if isinstance(r, dict) and isinstance(r.get("id"), str)}
         for r in run["results"]:
-            if r.get("kind", "fail") != "fail" or r.get("suppressions"):
+            if r.get("kind", "fail") != "fail" or r.get("suppressions") or r.get("baselineState") == "absent":
                 continue
             rule = words(r.get("ruleId"), 200) or "no rule"
             about, props = rules.get(r.get("ruleId"), {}), r.get("properties") or {}

@@ -57,6 +57,9 @@ def ingest(db: Session, run: Run, result: Result, info: dict) -> Finding:
         db.add(FindingEvent(finding_id=f.id, actor=run.tool, from_status="New", to_status="New", note="First reported", run_id=run.id))
     else:
         f.last_seen_at, f.location = func.now(), location or f.location
+        # The tool that named it may correct the name. Another tool may not, or the title would change all the time.
+        if run.tool == db.scalar(select(FindingSource.tool).where(FindingSource.finding_id == f.id).order_by(FindingSource.id).limit(1)):
+            f.title = clean(info["title"])[:300]
         f.refs = {**f.refs, **{k: v for k, v in refs.items() if v is not None}}  # newer facts win, for example a new KEV entry
         if SEVERITIES.index(severity) < SEVERITIES.index(f.severity):
             db.add(FindingEvent(finding_id=f.id, actor=run.tool, from_status=f.status, to_status=f.status,
