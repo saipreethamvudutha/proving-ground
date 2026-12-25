@@ -13,7 +13,7 @@
  },
  {
   "rule": "dangerous-subprocess-use-audit",
-  "place": "server/pg/connectors/scanners.py",
+  "place": "server/pg/connectors/promptfoo.py",
   "reason": "Fixed program and argument list without a shell. Nothing from a request reaches it unchecked.",
   "until": "2027-03-24"
  },

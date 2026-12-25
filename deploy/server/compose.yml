@@ -140,8 +140,12 @@ services:
     <<: *app
     init: false  # an init process would show the settings of the worker to every tool
     command: ["python", "-m", "pg", "worker"]
-    environment: { <<: [*env, *work, *messages], PG_TARGET_KEYS: }
-    volumes: ["evidence:/data/evidence", "tools:/data/tools", "files:/app/data"]
+    environment: { <<: [*env, *work, *messages], PG_TARGET_KEYS: , DOCKER_HOST: "unix:///run/engine.sock" }
+    # Every tool runs in a container of its own without a network. The worker starts them through this socket.
+    # WARNING: whoever controls the socket controls every container of its owner. Use a separate user with rootless Podman or
+    # rootless Docker that runs nothing else. Never use /var/run/docker.sock of root.
+    volumes: ["evidence:/data/evidence", "tools:/data/tools", "files:/app/data", "${PG_ENGINE_SOCKET:?path of the rootless engine socket, see docs/DEPLOY.md}:/run/engine.sock"]
+    group_add: ["${PG_ENGINE_GROUP:-0}"]
     networks: [data, app, viewers, out]
     mem_limit: ${PG_WORKER_MEMORY:-6g}
     depends_on: { migrate: { condition: service_completed_successfully } }
@@ -162,7 +166,7 @@ services:
     restart: "no"
     working_dir: /app
     entrypoint: ["bash", "scripts/install_tools.sh"]
-    environment: { PIP_NO_CACHE_DIR: "1", TMPDIR: /data/tools/tmp }  # large packages do not fit into memory
+    environment: { PG_NO_ENGINE: "1", PIP_NO_CACHE_DIR: "1", TMPDIR: /data/tools/tmp }  # large packages do not fit into memory
     volumes: ["tools:/data/tools"]
     networks: [out]
 networks:

@@ -286,6 +286,13 @@ Nothing of this deletes a row, so the history stays complete.
 room, jobs move and plans start on time. It names no project, so it needs no sign-in. Numbers per project are in `/api/metrics`, which needs a token.
 The pages `/docs` and `/redoc` are gone, because they load scripts from another site. The machine-readable `/openapi.json` stays.
 
+## D51 Every tool needs the sandbox, and the server needs a container engine
+Decided by the owner on 2026-12-25. Tools ran as one user in the worker, with its network and files, so a hostile answer that took
+over a tool could have reached the database port, other tools and the internal network. Now each run has a container without any network.
+Requests leave through a pipe to the worker, which knows two destinations: the target and the model. This needs no firewall rules, so it works the
+same on Windows and Linux. Results come back through the same pipe, as ordinary files only. A tool without its image does not run, and there is
+no switch to go without the sandbox. The price: a server needs a rootless container engine, and the images need many GB.
+
 ## Measurements
 Model: first load 130 s in total, later short answers 0.7 to 1.7 s. garak with
 10 prompts: 15 to 23 s. Promptfoo with 6 cases: 7 to 13 s.

@@ -25,8 +25,35 @@ USER 10001
 FROM fetch AS semgrep-rules
 COPY tools/semgrep-rules.commit .
 RUN git init -q r && git -C r fetch -q --depth 1 https://github.com/semgrep/semgrep-rules "$(cat semgrep-rules.commit)" && git -C r checkout -q FETCH_HEAD && rm -rf r/.git
-FROM base AS semgrep
-COPY tools/requirements/semgrep.txt /req.txt
-RUN pip install --no-cache-dir --disable-pip-version-check --require-hashes --no-deps -r /req.txt
+
+# A tool from PyPI. TOOL names its list in tools/requirements.
+FROM base AS python-tool
+ARG TOOL
+RUN apt-get update && apt-get install -y --no-install-recommends libmagic1 && rm -rf /var/lib/apt/lists/*
+COPY tools/requirements /req
+RUN pip install --no-cache-dir --disable-pip-version-check --require-hashes --no-deps -r /req/$TOOL.txt $(if [ -f /req/$TOOL.linux ]; then echo "-r /req/$TOOL.linux"; fi)
+USER 10001
+FROM python-tool AS semgrep
 COPY --from=semgrep-rules /get/r /rules
+
+FROM fetch AS trivy-files
+RUN curl -fsSL --proto '=https' --retry 3 -o a https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_Linux-64bit.tar.gz \
+ && echo "c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6  a" | sha256sum -c - && tar -xzf a trivy
+# The database of known problems changes daily and cannot be pinned. A new DAY fetches it again.
+ARG DAY
+RUN echo "$DAY" && ./trivy image --quiet --disable-telemetry --cache-dir /cache --download-db-only
+FROM base AS trivy
+COPY --from=trivy-files /get/trivy /usr/local/bin/trivy
+COPY --from=trivy-files --chown=10001 /cache /cache
+USER 10001
+
+FROM docker.io/library/node:24.24.0-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 AS node-files
+ARG TOOL
+WORKDIR /app
+COPY tools/$TOOL/package.json tools/$TOOL/package-lock.json ./
+RUN npm ci --no-audit --no-fund --omit=dev
+FROM base AS node-tool
+RUN apt-get update && apt-get install -y --no-install-recommends libatomic1 libstdc++6 && rm -rf /var/lib/apt/lists/*
+COPY --from=node-files /usr/local/bin/node /usr/local/bin/node
+COPY --from=node-files /app /app
 USER 10001

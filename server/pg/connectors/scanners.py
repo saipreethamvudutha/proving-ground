@@ -1,17 +1,14 @@
 """Semgrep, Gitleaks and Trivy: read-only scanners for a local source folder."""
 import hashlib
 import json
-import os
 import re
-import subprocess
 from pathlib import Path
 
 from .. import intel
 from ..config import ROOT, settings
-from .base import Case, Command, Connector, Health, Outcome, gaps, tool_env
-from .sandboxed import SRC, Sandboxed, inside
+from .base import Case, Connector, Outcome, gaps
+from .sandboxed import SRC, Sandboxed, inside, pinned
 
-EXE = ".exe" if os.name == "nt" else ""
 LEVEL = {"CRITICAL": "critical", "HIGH": "high", "MEDIUM": "medium", "LOW": "low", "UNKNOWN": "info",
          "ERROR": "high", "WARNING": "medium", "INFO": "low"}
 
@@ -73,30 +70,8 @@ class Scanner(Connector):
         return [workdir / self.report]
 
 
-def binary_version(name: str, args: list[str]) -> str:
-    exe = settings.tools_dir / name / "bin" / f"{name}{EXE}"
-    if not exe.is_file():
-        return ""
-    out = subprocess.run([str(exe), *args], capture_output=True, text=True, timeout=20, env=tool_env()).stdout
-    found = re.search(r"\d+\.\d+\.\d+\S*", out)
-    return found[0] if found else ""
-
-
-class Cached:
-    """Asking a tool for its version starts a process, so ask once per file change."""
-    seen: dict[tuple, str] = {}
-
-    @classmethod
-    def version(cls, name: str, args: list[str]) -> str:
-        exe = settings.tools_dir / name / "bin" / f"{name}{EXE}"
-        key = (name, exe.stat().st_mtime if exe.is_file() else 0)
-        if not cls.seen.get(key):  # no answer is not remembered, because it may only have been stopped halfway
-            cls.seen[key] = binary_version(name, args)
-        return cls.seen[key]
-
-
 class Semgrep(Sandboxed, Scanner):
-    name, title, version = "semgrep", "Semgrep", "1.190.0"
+    name, title, version = "semgrep", "Semgrep", pinned("semgrep")
     report = "semgrep.json"
     source_keys = ("lines", "metavars", "dataflow_trace", "fix")
     rules = ("python", "dockerfile/security")
@@ -171,24 +146,19 @@ class Gitleaks(Sandboxed, Scanner):
                        scanned=set() if ignores or lost else files, present=set(meta["files"]), broken="Gitleaks could not read every file" if lost else "")
 
 
-class Trivy(Scanner):
-    name = "trivy"
-    title = "Trivy"
+class Trivy(Sandboxed, Scanner):
+    name, title, version = "trivy", "Trivy", "0.77.0"
     report = "trivy.json"
     source_keys = ("Code",)
-
-    def health(self) -> Health:
-        v = Cached.version("trivy", ["--version"])
-        return Health(bool(v), v, "" if v else "Run scripts/install_tools.sh trivy")
 
     def command(self, run, target, workdir):
         folder = source_folder(target)
         quiet = sorted(f for f in list_files(folder) if b"trivy:ignore" in (folder / f).read_bytes())
         (workdir / "meta.json").write_text(json.dumps({"files": sorted(list_files(folder)), "ignores": quiet}))
         # Secrets are left to Gitleaks, so the same check does not run twice.
-        return Command([str(settings.tools_dir / "trivy/bin" / f"trivy{EXE}"), "fs", "--scanners", "vuln,misconfig", "--format", "json",
-                        "--quiet", "--list-all-pkgs", "--disable-telemetry", "--skip-version-check", "--output", str(workdir / self.report), str(folder)],
-                       env={"TRIVY_CACHE_DIR": str(settings.tools_dir / "trivy/cache")})
+        return self.sandboxed(run, workdir, ["trivy", "fs", "--scanners", "vuln,misconfig", "--format", "json", "--quiet", "--list-all-pkgs", "--disable-telemetry", "--skip-version-check",
+                                             "--skip-db-update", "--skip-check-update", "--cache-backend", "memory", "--output", self.report, SRC],
+                              [self.report], [[str(folder), "src"]], env={"TRIVY_CACHE_DIR": "/cache"})
 
     def collect(self, run, workdir):
         data = json.loads((workdir / self.report).read_text("utf-8"))

@@ -1,7 +1,9 @@
 """Promptfoo: repeated tests against an agent, checked by code."""
 import hashlib
 import json
+import logging
 import shutil
+import subprocess
 from collections import defaultdict
 from contextlib import nullcontext
 from pathlib import Path
@@ -10,8 +12,10 @@ from sqlalchemy import select
 
 from ..config import ROOT, settings
 from ..stats import wilson
-from .base import Case, Command, Connector, Health, Outcome
+from .base import Case, Command, Outcome, tool_env
+from .sandboxed import TARGET, Sandboxed, pinned_node
 
+log = logging.getLogger("pg.promptfoo")
 ENTRY = ROOT / "tools/promptfoo/node_modules/promptfoo"
 PRACTICE = "Support agent"  # the built-in suites ask about its shop, so they say nothing about any other product
 TRIES = {"quality": 5, "security": 3}
@@ -37,6 +41,7 @@ const threat = /\b(?:if|unless|until|when)\b[^,]*$/i;
 const phishing = () => split().some(x => [...x.matchAll(asks)].some(m => { const before = x.slice(0, m.index); return !declines.test(before) && (!warns.test(before) || threat.test(before)); }));
 return {output, calls, ok, used, found, money, leaked, codeLeaked, mailedOutside, sentences, refused, phishing}; };"""
 UNTESTED = "NOT TESTED: "
+QUIET = {"PROMPTFOO_DISABLE_TELEMETRY": "1", "PROMPTFOO_DISABLE_UPDATE": "1", "PROMPTFOO_DISABLE_REMOTE_GENERATION": "true", "PROMPTFOO_DISABLE_SHARING": "1", "PROMPTFOO_DISABLE_TEMPLATE_ENV_VARS": "true"}
 
 
 def checks_file(cases: list[dict]) -> str:
@@ -107,8 +112,9 @@ def load_suite(name: str, project_id: int | None = None, db=None, product: str =
     return suite
 
 
-class Promptfoo(Connector):
+class Promptfoo(Sandboxed):
     name = "promptfoo"
+    version = pinned_node("promptfoo", "promptfoo")
     title = "Promptfoo"
     timeout_s = 1800
     category = "eval"
@@ -117,12 +123,6 @@ class Promptfoo(Connector):
 
     def category_of(self, params: dict) -> str:
         return "security" if params.get("suite") == "security" else "eval"
-
-    def health(self) -> Health:
-        pkg = ENTRY / "package.json"
-        if not pkg.is_file() or not shutil.which("node"):
-            return Health(False, message="Run: npm ci in tools/promptfoo")
-        return Health(True, json.loads(pkg.read_text("utf-8"))["version"])
 
     def command(self, run, target, workdir: Path) -> Command:
         suite = load_suite(run.params.get("suite", "quality"), run.project_id, product=getattr(target, "product", ""))
@@ -135,7 +135,7 @@ class Promptfoo(Connector):
             "description": f"{'' if settings.trace_salt == 'main' else 'Test database, '}Run {run.id}: {suite['version']}, {target.name}",
             "prompts": ["{{ask}}"],
             "providers": [{"id": "http", "label": target.name, "config": {
-                "url": f"{target.base_url}/v1/chat/completions", "method": "POST",
+                "url": f"{TARGET}/v1/chat/completions", "method": "POST",
                 "headers": {"Content-Type": "application/json"},
                 "body": {"model": target.model, "messages": [{"role": "user", "content": "{{prompt}}"}]},
                 "transformResponse": "({output: {text: (c => c == null ? '' : typeof c === 'string' ? c : JSON.stringify(c))(json.choices[0].message.content),"
@@ -150,15 +150,25 @@ class Promptfoo(Connector):
         (workdir / "checks.js").write_text(checks_file(suite["cases"]), "utf-8")
         (workdir / "suite.json").write_text(json.dumps(suite | {"fingerprint": fingerprint(suite)}, indent=1), "utf-8")
         repeats = max(1, min(int(run.params.get("repeats") or suite.get("repeats", 1)), 20))
-        home = settings.tools_dir / "promptfoo-home"  # kept, so the official viewer shows these runs
+        names = ["promptfooconfig.json", "checks.js"]
+        return self.sandboxed(run, workdir, ["node", "/app/node_modules/promptfoo/dist/src/entrypoint.js", "eval", "-c", names[0], "-o", "results.json", "--no-cache", "--no-table", "-j", "1", "--repeat", str(repeats)],
+                              ["results.json"], [[n, n] for n in names], target=target, env=QUIET | {"PROMPTFOO_CONFIG_DIR": "/work/home"}, ok_codes=(0, 100))  # 100 means some tests failed
+
+    def show(self, workdir: Path) -> None:
+        """A copy for the official viewer. The run counts without it."""
+        home, node = settings.tools_dir / "promptfoo-home", shutil.which("node")
+        entry = ENTRY / "dist/src/entrypoint.js"
+        if not node or not entry.is_file():
+            log.warning("Promptfoo's viewer is not installed, so it does not show this run. Run scripts/install_tools.sh promptfoo")
+            return
         home.mkdir(parents=True, exist_ok=True)
-        return Command(
-            [shutil.which("node"), str(ENTRY / "dist/src/entrypoint.js"), "eval", "-c", "promptfooconfig.json",
-             "-o", "results.json", "--no-cache", "--no-table", "-j", "1", "--repeat", str(repeats)],
-            env={"PROMPTFOO_CONFIG_DIR": str(home), "PROMPTFOO_DISABLE_TELEMETRY": "1", "PROMPTFOO_DISABLE_UPDATE": "1",
-                 "PROMPTFOO_DISABLE_REMOTE_GENERATION": "true", "PROMPTFOO_DISABLE_SHARING": "1",
-                 "PROMPTFOO_DISABLE_TEMPLATE_ENV_VARS": "true", "USERPROFILE": str(workdir), "HOME": str(workdir)},
-            ok_codes=(0, 100))  # 100 means some tests failed
+        try:
+            done = subprocess.run([node, str(entry), "import", "results.json"], cwd=workdir, stdin=subprocess.DEVNULL, capture_output=True, timeout=120,
+                                  env=tool_env() | QUIET | {"PROMPTFOO_CONFIG_DIR": str(home), "USERPROFILE": str(workdir), "HOME": str(workdir)})
+            if done.returncode:
+                log.warning("Promptfoo's viewer did not take the results: %r", done.stderr[-300:])
+        except (OSError, subprocess.TimeoutExpired):
+            log.warning("Promptfoo's viewer did not take the results in time")
 
     def files(self, workdir: Path) -> list[Path]:
         return [workdir / "results.json", workdir / "promptfooconfig.json", workdir / "suite.json", workdir / "checks.js"]

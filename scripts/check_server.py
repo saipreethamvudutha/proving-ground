@@ -52,6 +52,15 @@ def sign_in(name: str) -> httpx.Client:
     return c
 
 
+def engine_socket() -> str:
+    """Where the engine listens on its own machine. With Podman on Windows that is inside its virtual machine."""
+    if path := os.environ.get("PG_ENGINE_SOCKET"):
+        return path
+    if podman := shutil.which("podman"):
+        return subprocess.run([podman, "info", "--format", "{{.Host.RemoteSocket.Path}}"], capture_output=True, text=True, check=True).stdout.strip().removeprefix("unix://")
+    return "/var/run/docker.sock"
+
+
 def wait_run(c: httpx.Client, run: int, seconds: int) -> dict:
     for _ in range(seconds):
         r = c.get(f"{APP}/api/runs/{run}").json()
@@ -184,7 +193,8 @@ def main(a) -> int:
     post(f"/api/runs/{run}/cancel", {})
     check("a running tool can be cancelled", (s := wait_run(admin, run, 60)["status"]) == "cancelled", s)
     left = compose("exec", "-T", "worker", "sh", "-c", "cat /proc/[0-9]*/cmdline 2>/dev/null | tr '\\0' ' '", capture_output=True).stdout
-    check("and leaves no process behind", "promptfoo" not in left, left[-300:])
+    boxes = subprocess.run([shutil.which("docker"), "ps", "-a", "--filter", f"name=-{run}-1", "--format", "{{.Names}}"], env=ENV, capture_output=True, text=True).stdout
+    check("and leaves no process and no sandbox behind", "pg.sandbox" not in left and "pg-run-" not in boxes, left[-300:] + boxes)
     r = compose("exec", "-T", "worker", "sh", "-c", "touch /app/x 2>&1; id -u; ls /entry 2>&1 | head -1", capture_output=True).stdout
     check("the worker is not root and can not change the program", "Read-only file system" in r and "10001" in r, r)
     r = compose("exec", "-T", "phoenix", "python", "-c", "import urllib.request as u; u.urlopen('https://example.com', timeout=5)", capture_output=True)
@@ -249,7 +259,7 @@ if __name__ == "__main__":
         SETTINGS.write_text("\n".join(f"{k}={v}" for k, v in {
         "PG_DOMAIN": DOMAIN, "PG_PORT_SUFFIX": f":{PORT}", "PG_HTTPS_PORT": PORT, "PG_HTTP_PORT": 8480, "PG_TLS": "internal", "PG_DB_PASSWORD": secrets.token_urlsafe(16),
         "PG_OIDC_ISSUER": f"https://{DOMAIN}:8451/realms/proving-ground", "PG_OIDC_CLIENT_SECRET": secrets.token_urlsafe(16), "PG_MODEL_URL": "http://model:9000", "PG_MODEL_KEY": "model-key", "PG_TARGET_KEYS": json.dumps({"https://agent.invalid": "Authorization: Bearer x"}), "PG_MODEL": "none", "PG_BACKUP_PASSPHRASE": secrets.token_urlsafe(16), "PG_MODEL_REQUESTS_PER_MINUTE": 77, "PG_SLACK_WEBHOOK": "https://slack.invalid/x", "PG_VIEWER_TOKEN": "k1" + secrets.token_urlsafe(32),
-        "PG_KEYCLOAK_ADMIN_PASSWORD": secrets.token_urlsafe(16), "PG_PRACTICE_PASSWORD": PASSWORD, "PG_WORKER_MEMORY": "3g"}.items()), "utf-8")
+        "PG_KEYCLOAK_ADMIN_PASSWORD": secrets.token_urlsafe(16), "PG_PRACTICE_PASSWORD": PASSWORD, "PG_WORKER_MEMORY": "1500m", "PG_ENGINE_SOCKET": engine_socket()}.items()), "utf-8")
     ENV = {k: v for k, v in os.environ.items() if not k.startswith("PG_")}
     if os.name == "nt":
         ENV.setdefault("DOCKER_HOST", "npipe:////./pipe/docker_engine")

@@ -15,10 +15,9 @@ memory, Podman, and one small local model (`ibm/granite4:tiny-h`).
 | M7 Ready for other teams | Done. A review of the plan found 15 gaps, and a review of the new code found 10 bugs. All are fixed (D46 to D50). |
 
 ## M8 in progress (branch `build/sandbox`)
-- The sandbox without a network works on Windows with Podman. 21 tests cover it: a hostile tool cannot get out, and it ends with the worker.
-- Gitleaks, Syft and Semgrep run in it, with exactly the same results as before.
-- **Not yet in the sandbox:** Trivy, ModelScan, Promptfoo, garak, Inspect, PyRIT, DeepEval, MCP Inspector and MCP Scanner.
-- **Not yet done:** the server setup. Without a container engine in the worker, a server would lose the three tools above, so this branch must not be merged before that works.
+- Every tool runs in a sandbox (D51), and each ran for real on Windows with Podman through the platform, except ZAP and Nuclei, which had containers
+  before and did not change. Results are in line with the runs before. 21 tests cover the sandbox itself.
+- Not tested yet: the server setup with the engine, on Linux.
 - M8 checks 8.3 to 8.9 have not been started.
 
 ## Works
@@ -58,7 +57,7 @@ Small samples that we wrote ourselves. They show that the platform works, and ar
 - Slack, Jira, GitHub and a real mail server. The connections passed against local stand-ins only.
 - The daily, weekly and agent release workflows on GitHub. The pull request workflow runs there and passes.
 - A sign-on service other than Keycloak, a public certificate (`PG_TLS=public`), and a real server.
-- On Linux: ZAP, Nuclei and OSV-Scanner (`scanners.yml`), DeepEval, PyRIT and NeMo Guardrails.
+- On Linux: ZAP, Nuclei, DeepEval, PyRIT and NeMo Guardrails.
 - Keys against a real model server or agent that asks for one. They passed against local stand-ins.
 - Inspect, PyRIT and DeepEval on an agent other than the practice agent. They refuse it (D46).
 - Docker Desktop and Docker Engine. Everything ran on Podman.

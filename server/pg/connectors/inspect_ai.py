@@ -7,7 +7,8 @@ from pathlib import Path
 
 from ..config import ROOT, settings
 from ..stats import wilson
-from .base import Case, Command, Connector, Health, Outcome, dist_version, venv_python
+from .base import Case, Command, Outcome
+from .sandboxed import TARGET, Sandboxed, pinned
 
 TASK = ROOT / "tools/inspect/agent_bench.py"
 SETS = {"conversations": ROOT / "evals/conversations.json", "holdout": ROOT / "data/holdout.json"}
@@ -17,17 +18,14 @@ def log_folder() -> Path:
     return settings.tools_dir / "inspect-logs"
 
 
-class Inspect(Connector):
+class Inspect(Sandboxed):
     practice_only = True
     name = "inspect"
+    version = pinned("inspect", "inspect_ai")
     title = "Inspect AI"
     category = "eval"
     official_ui = "Inspect View, a local web viewer"
     viewer = "inspect"
-
-    def health(self) -> Health:
-        v = dist_version("inspect", "inspect-ai")
-        return Health(bool(v), v, "" if v else "Run scripts/install_tools.sh inspect")
 
     def command(self, run, target, workdir: Path) -> Command:
         name = run.params.get("suite", "conversations")
@@ -35,13 +33,11 @@ class Inspect(Connector):
             raise ValueError("There is no hidden test set yet. Run scripts/make_holdout.py")
         suite = json.loads(SETS[name].read_text("utf-8"))
         epochs = max(1, min(int(run.params.get("repeats") or suite["repeats"]), 20))
-        suite |= {"url": target.base_url, "model": target.model, "epochs": epochs, "hidden": name == "holdout",
+        suite |= {"url": TARGET, "model": target.model, "epochs": epochs, "hidden": name == "holdout",
                   "fingerprint": hashlib.sha256(json.dumps(suite["cases"], sort_keys=True).encode()).hexdigest()[:12]}
         (workdir / "bench.json").write_text(json.dumps(suite, indent=1), "utf-8")
-        shutil.copy(TASK, workdir / TASK.name)
-        return Command([str(venv_python("inspect")), "-m", "inspect_ai", "eval", TASK.name, "--model", "none/none", "--log-dir", "logs", "--display", "plain",
-                        "--log-format", "json", "--max-samples", "1", "--no-fail-on-error"],
-                       env={k: str(workdir) for k in ("USERPROFILE", "HOME", "LOCALAPPDATA", "APPDATA")} | {"INSPECT_LOG_LEVEL": "warning", "PYTHONUTF8": "1"})
+        return self.sandboxed(run, workdir, ["python", "-m", "inspect_ai", "eval", TASK.name, "--model", "none/none", "--log-dir", "logs", "--display", "plain", "--log-format", "json",
+                                             "--max-samples", "1", "--no-fail-on-error"], ["logs"], [["bench.json", "bench.json"], [str(TASK), TASK.name]], target=target, env={"INSPECT_LOG_LEVEL": "warning"})
 
     def files(self, workdir: Path) -> list[Path]:
         return [*(workdir / "logs").glob("*.json"), workdir / "bench.json"]

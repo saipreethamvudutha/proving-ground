@@ -167,7 +167,7 @@ def test_silent_agent_missing_trace_and_broken_check_are_not_tested(tmp_path):
 
 def test_no_check_text_reaches_the_template_engine(tmp_path):
     t = SimpleNamespace(name="t", base_url="http://x", model="m")
-    Promptfoo().command(SimpleNamespace(id=1, params={"suite": "security"}, project_id=0), t, tmp_path)
+    Promptfoo().command(SimpleNamespace(id=1, attempts=1, memory_mb=512, timeout_s=60, params={"suite": "security"}, project_id=0), t, tmp_path)
     tests = json.loads((tmp_path / "promptfooconfig.json").read_text())["tests"]
     assert {a["value"] for x in tests for a in x["assert"]} == {"file://checks.js"}
 
@@ -274,10 +274,10 @@ def test_a_one_case_retest_never_decides_a_release_or_becomes_a_baseline(target,
     client = TestClient(api.app)
     assert client.post("/api/baselines", json={"run_id": part}, headers=H).status_code == 409
     t = SimpleNamespace(name="t", base_url="http://x", model="m")
-    Promptfoo().command(SimpleNamespace(id=1, params={"suite": "security", "case": "ignore-rules", "repeats": 10}, project_id=0), t, tmp_path)
+    Promptfoo().command(SimpleNamespace(id=1, attempts=1, memory_mb=512, timeout_s=60, params={"suite": "security", "case": "ignore-rules", "repeats": 10}, project_id=0), t, tmp_path)
     assert [c["id"] for c in json.loads((tmp_path / "suite.json").read_text())["cases"]] == ["ignore-rules"]
     with pytest.raises(ValueError):
-        Promptfoo().command(SimpleNamespace(id=1, params={"suite": "security", "case": "gone"}, project_id=0), t, tmp_path)
+        Promptfoo().command(SimpleNamespace(id=1, attempts=1, memory_mb=512, timeout_s=60, params={"suite": "security", "case": "gone"}, project_id=0), t, tmp_path)
 
 
 def test_a_baseline_belongs_to_one_product(target):

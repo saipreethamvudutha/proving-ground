@@ -147,7 +147,8 @@ class Box:
     def run(self) -> int:
         self.pipe = subprocess.Popen([shutil.which("docker") or "docker", *self.argv()], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=dict(os.environ) | engine_env())
         results, room = io.BytesIO(), self.spec["results_mb"] * 1048576
-        with httpx.Client(timeout=httpx.Timeout(300, connect=10), follow_redirects=False, trust_env=False, limits=httpx.Limits(max_connections=8)) as self.client, ThreadPoolExecutor(8) as pool:
+        with httpx.Client(timeout=httpx.Timeout(300, connect=10), follow_redirects=False, trust_env=False, limits=httpx.Limits(max_connections=64)) as self.client:
+            pool = ThreadPoolExecutor(64)  # a tool may keep several streams open
             try:
                 self.files()
                 self.send(b"G", 0, json.dumps({"argv": self.spec["argv"], "env": self.spec["env"], "results": self.spec["results"]}).encode())
@@ -171,9 +172,9 @@ class Box:
                 self.code = None
                 print(f"sandbox: {exc}", flush=True)
             finally:
+                pool.shutdown(wait=False, cancel_futures=True)
                 self.pipe.kill()
                 docker("rm", "-f", self.spec["name"], capture_output=True)
-        self.log.close()
         if self.code is None:
             print("the sandbox ended before the tool did", flush=True)
             return 125
@@ -226,4 +227,6 @@ def main(path: str) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1]))
+    ended = main(sys.argv[1])
+    sys.stdout.flush()
+    os._exit(ended)  # an open stream of the target must not hold up the end

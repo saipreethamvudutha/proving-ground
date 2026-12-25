@@ -178,11 +178,12 @@ class Worker:
         if lease.state == "lost":
             return  # another worker owns the run now
         # Raw files are saved before anything tries to understand them.
-        saved = self._save(run, [logfile, *tool.files(work)])
+        saved = self._save(run, [logfile, *([sent] if (sent := work / "requests.jsonl").is_file() and sent.stat().st_size else []), *tool.files(work)])
         if stop:
             return self._finish(run, "cancelled" if stop == "cancelled" else "error",
                                 "" if stop == "cancelled" else stop, **about)
         outcome = tool.collect(run, work)
+        tool.show(work)
         if not verified:
             outcome.summary["version_unverified"] = True
         try:  # a target that fell over during the test gives quiet results that look good

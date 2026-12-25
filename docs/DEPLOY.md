@@ -23,16 +23,17 @@ worker, gateway ──> your targets, model server, Slack, email, Jira, GitHub
 ```bash
 python3 scripts/init_env.py --server      # writes deploy/server/server.env with random passwords
 nano deploy/server/server.env             # fill in the name, sign-on and model server
+bash scripts/install_tools.sh images      # as the user of the tool engine, see "The tool engine"
 cd deploy/server
 docker compose --env-file server.env build
-docker compose --env-file server.env run --rm tools gitleaks trivy feeds semgrep syft phoenix inspect
+docker compose --env-file server.env run --rm tools feeds phoenix inspect
 docker compose --env-file server.env up -d --wait
 ```
 With Podman, replace the `build` line by `podman build -f deploy/server/Dockerfile --target app -t localhost/proving-ground:0.1.0 .`
 in the main folder, and add `--no-build` to `up`.
 
-The tools are downloaded into a volume, so an update of the platform does not remove them. The full set
-needs many GB. The entry listens on 127.0.0.1 at first. Sign in, look around, then set `PG_LISTEN` and run `up` again.
+The images of all tools need many GB. Name only the ones you want, for example `images gitleaks trivy promptfoo`. A tool without
+its image shows as not installed. The viewers and the lists of known problems are downloaded into a volume, so an update of the platform does not remove them. The entry listens on 127.0.0.1 at first. Sign in, look around, then set `PG_LISTEN` and run `up` again.
 
 Open the ports 443 and, for administrators, 8445 (Promptfoo), 8447 (Inspect) and 8449 (Phoenix) in your firewall.
 
@@ -52,15 +53,19 @@ inside the worker that adds the key, so it never appears in their files, logs or
 An agent or MCP server has to answer `/health` with `{"version": "..."}`, so that every result belongs to a known
 version. An ordinary website has no such address. Its runs then say that the version was not verified.
 
+## The tool engine
+Every tool runs in a container of its own, without a network. It reaches only its target and the model, through the worker, which
+writes each request down. There is no way to run a tool without this. So the worker needs a container engine:
+1. Create a user that runs nothing else, with rootless Podman or rootless Docker. Whoever controls its socket controls all of its
+   containers, so never use the engine of root.
+2. Set `PG_ENGINE_SOCKET` to its socket, for example `/run/user/1001/podman/podman.sock`. With rootless Podman or Docker the group
+   `PG_ENGINE_GROUP` stays 0.
+3. In a checkout of this repository, run `bash scripts/install_tools.sh images` as that user. Run it again after an update of the platform.
+
 ## Web scanners
-ZAP, Nuclei and OSV-Scanner run in containers of their own, so the worker needs a container engine.
-**Warning:** every other tool in the worker can then use that engine too. Do not switch this on when you test targets that you
-do not trust, until each run has a sandbox of its own (M8 in [PLAN.md](PLAN.md)).
-1. Create a user that runs nothing else, with rootless Podman or rootless Docker.
-2. Set `PG_ENGINE_SOCKET` to its socket, and add `-f compose.yml -f scanners.yml` to every command.
-3. In a checkout of this repository, run `bash scripts/install_tools.sh images` as that user. It needs nothing but the engine.
-   Then fetch their data into the tools volume: `docker compose --env-file server.env run --rm tools nuclei osv`.
-4. Create a container network that can reach only the website under test, and name both in
+ZAP and Nuclei need one more thing. They run in a network of their own, because they open many connections.
+1. Fetch the data of Nuclei and OSV-Scanner into the tools volume: `docker compose --env-file server.env run --rm tools nuclei osv`.
+2. Create a container network that can reach only the website under test, and name both in
    `PG_WEB_TARGETS`. Your firewall enforces "only": a normal network can reach everything.
 
 ## Backups
@@ -86,7 +91,8 @@ install them again as in step 2. Try a restore on another machine every few mont
 1. Make a backup. 2. `git fetch` and check out the new tag. 3. `docker compose --env-file server.env build`
 4. `docker compose --env-file server.env up -d --wait`. The database is updated before the new version starts.
 To go back, restore the backup with the old version. Run
-`docker compose --env-file server.env run --rm tools trivy feeds osv` weekly for new vulnerability data.
+`docker compose --env-file server.env run --rm tools feeds osv` weekly for new vulnerability data, and
+`bash scripts/install_tools.sh images trivy` as the user of the engine.
 
 ## Is it healthy?
 Let your monitoring ask `https://pg.example.com/api/ready`. It answers 200 when all is well, and 503 with the reasons in

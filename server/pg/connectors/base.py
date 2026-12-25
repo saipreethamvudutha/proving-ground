@@ -98,6 +98,9 @@ class Connector(ABC):
         """Raw output worth keeping, also after a crash. Missing files are fine."""
         return []
 
+    def show(self, workdir: Path) -> None:
+        """Give the official viewer a copy. Called after the results were read, never for hidden tests."""
+
     def cleanup(self, run: Run) -> None:
         """Remove what outlives the process. Called after every job, also when it was cancelled."""
 
