@@ -27,10 +27,10 @@ was the problem really repaired.
   and compares what each scanner found with a list of planted flaws.
 - **Notices thieves.** Each sandbox holds planted keys, and you can put more wherever you like. Using one
   raises an alarm and ends the tool.
-- **Keeps evidence.** Files are hashed, never changed, and exported with a manifest. Runs that
+- **Keeps evidence.** Files are hashed, never changed, and exported as a signed package. Runs that
   a person starts count only after somebody else reviewed them.
 - **Fits into a company.** OpenID Connect sign-on, four roles, separate projects, schedules,
-  an emergency stop, an activity log, a CI release gate, SARIF, PDF and CSV.
+  an emergency stop, an activity log that can go to your log system, a CI release gate, SARIF, PDF and CSV.
 
 ## Try it on your own machine
 Needs Python 3.12, Node 24, Git, Docker or Podman with Compose, and

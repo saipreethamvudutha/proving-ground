@@ -13,7 +13,8 @@ Written on 2026-12-24 for version 0.1.0. Review it when a new tool, connection o
 A person outside without an account, a person inside with too few rights, a hostile target or model
 whose answers end up here, a harmful package or tool update, a stolen CI token, and a careless
 administrator. Somebody who already controls the server or the database is out of scope: they can
-change everything, though hashes in an exported evidence package still show changed files.
+change everything, though a signed package that left the server before shows what was changed. Whoever has the
+signing key can sign false packages.
 
 ## Trust boundaries
 ```
@@ -37,7 +38,7 @@ browser ──HTTPS──> entry (Caddy) ──> API ──> PostgreSQL <── 
 | Somebody uses the model behind our back | Each attempt of a run has its own key for the gateway, which ends with it. The tool never sees the key | `test_gateway.py`, `test_sandbox.py` |
 | Overloading a target or spending money | Limits for runs per hour, requests per second, model calls, tokens and spending. A circuit breaker. An emergency stop | Tests, load test |
 | A tool is taken over or hangs | Each run has a container without a network, rights, mounts or secrets. Requests go through the worker, which allows only the target and the model and writes each one down. Limits on time, memory, disk, processes and requests. Only ordinary files come back | `test_sandbox.py`: a hostile tool tries to get out |
-| Fake or changed evidence | Hashes, a database that refuses changes to old evidence, review by a second person, runs made in a tool's own interface never count | Tests that change files and rows |
+| Fake or changed evidence | Hashes, signed packages, a database that refuses changes to old evidence, review by a second person, runs made in a tool's own interface never count | Tests that change files and rows |
 | One person approves their own work | A second person has to review a run, approve a schedule and set a baseline. Runs of a CI token belong to the person who made the token | Tests |
 | Fooling the release gate | It needs a full, recent, reviewed run of the current tests on the registered version, and fails when nothing ran | Tests |
 | Harmful update of a tool or library | Versions, image digests, commits and checksums are pinned. Our own scanners run on this repository | `scan_repo.py`, installer |
@@ -47,6 +48,7 @@ browser ──HTTPS──> entry (Caddy) ──> API ──> PostgreSQL <── 
 | A tool or a thief looks for keys | Planted keys in each sandbox and wherever people put them, and an alarm when one is used | `test_alarms.py`, and the alarm drill |
 | Somebody guesses tokens | An alarm after 10 refused sign-ins within 5 minutes | `test_alarms.py` |
 | Tests written to always pass | A second reviewer has to approve each version of a suite. Rules are fixed forms, so no code comes from a browser. A new version ends the value of older runs for the gate | Tests |
+| Covering tracks in the activity log | The services can only add entries. A copy can go to a system that the administrator of the platform does not control | `test_rights.py`, `test_finish.py` |
 | Removing evidence to hide something | Only somebody with access to the server can do it, not the web interface. The hash, the result and the day of removal stay, and files that something rests on are kept | Tests |
 | Stolen backup | AES-256 with a passphrase that is not stored with it | `check_restore.sh` |
 | Official viewers without a login | They are only reachable through the entry, which lets administrators pass. They get no cookies and have no internet access | `check_server.py` |

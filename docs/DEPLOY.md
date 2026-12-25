@@ -77,8 +77,8 @@ that account may. A sign-in with a second factor, a hidden form field or another
 hand for those and put its header into `PG_TARGET_KEYS`. The session is removed from reports, but a target that hands out a *new* session in the text of an answer
 during the test can still put that one into the evidence.
 
-**Two users of an agent.** The tool "Memory and files" tells an agent a secret as one user and asks for it as another. It needs the header
-that names the user, with the value of two test users. Without it only the files are tested. When the agent also asks for a key, put
+**Two users of an agent.** The tool "Memory, files and images" tells an agent a secret as one user and asks for it as another. It needs the header
+that names the user, with the value of two test users. Without it only files and pictures are tested. When the agent also asks for a key, put
 that into `PG_TARGET_KEYS` under another header:
 ```
 PG_AGENT_USERS={"https://agent.example.com": ["X-User-Id: test-1", "X-User-Id: test-2"]}
@@ -104,6 +104,25 @@ Run the tool "Alarm drill" after each update. Messages go to Slack and email if 
 Such a message is JSON with `id`, `project`, `created_at`, `subject` and `body`. The receiver has to compute HMAC-SHA256 over the header `X-PG-Time`, a dot and the
 body with the secret, compare it with `X-PG-Signature` (`sha256=...`), and refuse a time that is more than five minutes old.
 A message can arrive twice, always with the same `id`.
+
+**Signed evidence.** `scripts/init_env.py --server` makes `PG_SIGNING_KEY`. Keep a copy with your backup passphrase, because a new one makes a new public key and
+old packages then need the old one. Give the public key (page System) to the people who check packages, on another way than the packages themselves. They need nothing else of the platform:
+```bash
+pip install cryptography
+python check_evidence.py evidence.zip --key signing-key.pem      # scripts/check_evidence.py
+```
+It ends with 0 only when every file is unchanged and the signature fits. With OpenSSL alone, after unpacking:
+`openssl pkeyutl -verify -pubin -inkey signing-key.pem -rawin -in SHA256SUMS -sigfile SHA256SUMS.sig`, then `sha256sum -c SHA256SUMS`.
+
+**Activity log for another system.** Set `PG_LOG_URL` and one or both of these: `PG_LOG_HEADER` for what the receiver asks for, and `PG_LOG_SECRET` for a signature like the one of
+the webhook above. Only the worker needs them. Use an https address. The receiver gets JSON lines with `id`, `at`, `platform`, `project_id`, `project`, `actor`, `action` and `detail`,
+and has to answer with a status from 200 to 299. For Splunk that is the "raw" address of the HTTP Event Collector with
+`PG_LOG_HEADER=Authorization: Splunk <token>`. Vector, Fluent Bit and Logstash have an HTTP input. Only a stand-in was tested, none of these.
+The first time, the whole log is sent. While the receiver is away nothing is lost, and System says so after 15 minutes. An entry can arrive twice, with the same `id`.
+The log holds the names of people and the entries of all projects, so send it only to a system that may know them.
+
+**Limits of a run.** `PG_RUN_MAX_REQUESTS` (to the target), `PG_RUN_MAX_STEPS` (calls to a grading or attacking model) and `PG_RUN_MAX_TOKENS` end a run as an error, as does the time limit.
+"Stop everything" ended the traffic of real runs after at most 1.2 seconds on the development machine.
 
 ## The tool engine
 Every tool runs in a container of its own, without a network. It reaches only its target and the model, through the worker, which
@@ -152,7 +171,7 @@ To go back, restore the backup with the old version. Run
 
 ## Is it healthy?
 Let your monitoring ask `https://pg.example.com/api/ready`. It answers 200 when all is well, and 503 with the reasons in
-words when no worker is running, the disk is almost full, jobs do not move or a planned run did not start. `/api/health`
+words when no worker is running, the disk is almost full, jobs do not move or a planned run did not start, or the activity log can not be delivered. `/api/health`
 only says that the API and its database answer. `/api/metrics` gives numbers for Prometheus and needs a CI token as the
 bearer token; it then counts the project of that token. The command center shows the same problems. "System" shows workers, the queue, missed schedules, undelivered messages and model calls. Logs: `docker compose --env-file server.env logs api worker`.
 

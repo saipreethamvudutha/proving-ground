@@ -133,6 +133,7 @@ reviews show that its scope is not enforced and that decoys took over its contai
 | 10.6 | Cluster settings are scanned from files, and a report about a cloud account is imported |
 | 10.7 | One command installs and starts everything, and a second start skips what is done |
 | 10.8 | A user guide with pictures explains each task |
+| 10.9 | Orders written in a picture are found on the vulnerable practice agent and not on the fixed one |
 
 ## M9 Evidence for audits such as SOC 2 (set aside by the owner on 2026-12-25)
 

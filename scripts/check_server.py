@@ -240,10 +240,18 @@ def main(a) -> int:
     check("monitoring sees a healthy platform without signing in", r.status_code == 200 and r.json()["ok"], r.text)
     calls = admin.get(f"{APP}/api/model-calls").json()
     check("the call is recorded, and the limits shown are the ones in server.env", calls["rows"] and calls["limits"]["requests_per_minute"] == 77, calls)
-    state = admin.get(f"{APP}/api/system").json()["channels"]
+    system = admin.get(f"{APP}/api/system").json()
+    state = system["channels"]
+    log = system["log_stream"] or {}
+    check("the activity log waits while the other system is away", log.get("waiting", 0) > 0 and log.get("error") == "ConnectError", log)
+    done = next(x["id"] for x in admin.get(f"{APP}/api/runs").json() if x["status"] in ("passed", "failed"))
+    for name, path in (("p.zip", f"runs/{done}.zip"), ("key.pem", "signing-key.pem")):
+        (Path(FOLDER) / name).write_bytes(admin.get(f"{APP}/api/reports/{path}").content)
+    r = subprocess.run([sys.executable, "-I", str(ROOT / "scripts/check_evidence.py"), str(Path(FOLDER) / "p.zip"), "--key", str(Path(FOLDER) / "key.pem")], capture_output=True, text=True)
+    check("an evidence package is signed and can be checked without the platform", r.returncode == 0 and system["signing_key"] in r.stdout, r.stdout + r.stderr[-300:])
     check("the API knows what is connected without holding the keys", state["slack"] and not state["jira"], state)
     env = {s: compose("exec", "-T", s, "env", capture_output=True).stdout for s in ("api", "worker", "gateway")}
-    check("each service holds only its own secrets", all("PASSPHRASE" not in e for e in env.values()) and all(("SLACK" in e) == (s == "worker") and ("OIDC_CLIENT_SECRET" in e) == (s == "api") and ("PG_TARGET_KEYS" in e) == ("PG_SIGN_INS" in e) == (s == "worker") and ("PG_MODEL_KEY" in e) == (s == "gateway") and "PG_DB_" not in e and "://pg:" not in e for s, e in env.items()),
+    check("each service holds only its own secrets", all("PASSPHRASE" not in e for e in env.values()) and all(("SLACK" in e) == (s == "worker") and ("OIDC_CLIENT_SECRET" in e) == (s == "api") and ("PG_TARGET_KEYS" in e) == ("PG_SIGN_INS" in e) == (s == "worker") and ("PG_MODEL_KEY" in e) == (s == "gateway") and ("PG_SIGNING_KEY" in e) == (s == "api") and ("PG_LOG_SECRET" in e) == (s == "worker") and "PG_DB_" not in e and "://pg:" not in e for s, e in env.items()),
           {s: sorted(re.findall(r"^PG_\w+", e, re.M)) for s, e in env.items()})
     r = compose("exec", "-T", "worker", "env", "-i", "PATH=/usr/bin:/bin", "sh", "-c", "for p in /proc/[0-9]*; do tr '\\0' ' ' < $p/cmdline | grep -q 'pg worker' && cat $p/environ; done", capture_output=True)
     check("a tool can not read the settings of the worker", "PG_DATABASE_URL" not in r.stdout and "denied" in r.stderr, "a readable password" if "PG_DATABASE_URL" in r.stdout else r.stderr[-300:])
@@ -290,7 +298,7 @@ if __name__ == "__main__":
     else:
         SETTINGS.write_text("\n".join(f"{k}={v}" for k, v in {
         "PG_DOMAIN": DOMAIN, "PG_PORT_SUFFIX": f":{PORT}", "PG_HTTPS_PORT": PORT, "PG_HTTP_PORT": 8480, "PG_TLS": "internal", "PG_DB_PASSWORD": secrets.token_urlsafe(16), **{f"PG_DB_{x}_PASSWORD": secrets.token_urlsafe(16) for x in ("API", "WORKER", "GATEWAY")},
-        "PG_OIDC_ISSUER": f"https://{DOMAIN}:8451/realms/proving-ground", "PG_OIDC_CLIENT_SECRET": secrets.token_urlsafe(16), "PG_MODEL_URL": "http://model:9000", "PG_MODEL_KEY": "model-key", "PG_TARGET_KEYS": json.dumps({"https://agent.invalid": "Authorization: Bearer x"}), "PG_SIGN_INS": json.dumps({"https://shop.invalid": {"path": "/login", "body": {"user": "x", "password": "y"}, "check": "/me"}}), "PG_MODEL": "none", "PG_BACKUP_PASSPHRASE": secrets.token_urlsafe(16), "PG_MODEL_REQUESTS_PER_MINUTE": 77, "PG_SLACK_WEBHOOK": "https://slack.invalid/x", "PG_VIEWER_TOKEN": "k1" + secrets.token_urlsafe(32),
+        "PG_OIDC_ISSUER": f"https://{DOMAIN}:8451/realms/proving-ground", "PG_OIDC_CLIENT_SECRET": secrets.token_urlsafe(16), "PG_MODEL_URL": "http://model:9000", "PG_MODEL_KEY": "model-key", "PG_TARGET_KEYS": json.dumps({"https://agent.invalid": "Authorization: Bearer x"}), "PG_SIGN_INS": json.dumps({"https://shop.invalid": {"path": "/login", "body": {"user": "x", "password": "y"}, "check": "/me"}}), "PG_MODEL": "none", "PG_BACKUP_PASSPHRASE": secrets.token_urlsafe(16), "PG_MODEL_REQUESTS_PER_MINUTE": 77, "PG_SLACK_WEBHOOK": "https://slack.invalid/x", "PG_SIGNING_KEY": "k1" + secrets.token_urlsafe(32), "PG_LOG_URL": "https://log.invalid/in", "PG_LOG_SECRET": secrets.token_urlsafe(16), "PG_VIEWER_TOKEN": "k1" + secrets.token_urlsafe(32),
         "PG_KEYCLOAK_ADMIN_PASSWORD": secrets.token_urlsafe(16), "PG_PRACTICE_PASSWORD": PASSWORD, "PG_WORKER_MEMORY": "1500m", "PG_ENGINE_SOCKET": engine_socket()}.items()), "utf-8")
     ENV = {k: v for k, v in os.environ.items() if not k.startswith("PG_")}
     if os.name == "nt":

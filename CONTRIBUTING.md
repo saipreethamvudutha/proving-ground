@@ -10,7 +10,7 @@ git clone https://github.com/saipreethamvudutha/proving-ground && cd proving-gro
 python -m venv .venv
 .venv/bin/python -m pip install --require-hashes --no-deps -r server/requirements.txt   # Windows: .venv/Scripts/python
 .venv/bin/python scripts/init_env.py          # writes .env with random passwords
-ollama pull ibm/granite4:tiny-h
+ollama pull ibm/granite4:tiny-h && ollama pull granite3.2-vision:2b
 bash scripts/install_tools.sh gitleaks trivy feeds semgrep promptfoo   # or no names for all tools (many GB)
 .venv/bin/python scripts/make_samples.py      # sample code with planted flaws
 .venv/bin/python scripts/make_holdout.py      # a hidden test set that only this machine has
