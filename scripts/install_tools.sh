@@ -35,8 +35,8 @@ binary() { # name url sha256
   cp -r "$tmp/out/." "$TOOLS/$1/bin/"
   rm -rf "$tmp"
 }
-sandbox() { # name version stage   The image that the platform runs the tool in, see server/pg/connectors/sandboxed.py
-  local tag=localhost/pg-tool-$1:$2-2 engine=docker
+sandbox() { # name version stage build   The image that the platform runs the tool in, see server/pg/connectors/sandboxed.py
+  local tag=localhost/pg-tool-$1:$2-${4:-2} engine=docker
   if [ -n "${PG_NO_ENGINE:-}" ]; then echo "note: make the image of $1 with 'scripts/install_tools.sh images $1' as the user of the engine"; return 0; fi
   docker version >/dev/null 2>&1 || { echo "$1 needs a running container engine, because it only runs in a sandbox" >&2; FAILED=1; return 0; }
   [[ "$(docker version 2>/dev/null)" == *[Pp]odman* ]] && engine=podman  # both may be installed, so ask the engine that runs the tools
@@ -72,7 +72,7 @@ install_gitleaks() {
   local u=https://github.com/gitleaks/gitleaks/releases/download/v8.30.1
   if [ $OS = windows ]; then binary gitleaks $u/gitleaks_8.30.1_windows_x64.zip d29144deff3a68aa93ced33dddf84b7fdc26070add4aa0f4513094c8332afc4e
   else binary gitleaks $u/gitleaks_8.30.1_linux_x64.tar.gz 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb; fi
-  sandbox gitleaks 8.30.1
+  sandbox gitleaks 8.30.1 gitleaks 3
 }
 install_trivy() {
   local u=https://github.com/aquasecurity/trivy/releases/download/v0.77.0
@@ -125,7 +125,7 @@ install_promptfoo() { (cd tools/promptfoo && npm ci --no-audit --no-fund --silen
 BOXED=(gitleaks trivy semgrep promptfoo garak inspect pyrit syft deepeval modelscan mcpscan mcp_inspector zap nuclei osv)
 make_image() {
   case $1 in
-    gitleaks) sandbox gitleaks 8.30.1 ;; trivy) sandbox trivy 0.77.0 ;; semgrep) sandbox semgrep "$(pin semgrep)" ;;
+    gitleaks) sandbox gitleaks 8.30.1 gitleaks 3 ;; trivy) sandbox trivy 0.77.0 ;; semgrep) sandbox semgrep "$(pin semgrep)" ;;
     promptfoo) sandbox promptfoo "$(pin_node promptfoo promptfoo)" node-tool ;; inspect) sandbox inspect "$(pin inspect inspect_ai)" python-tool ;;
     zap) image $ZAP ;; nuclei) image $NUCLEI ;; osv) image $OSV ;;
     *) "install_$1" ;;

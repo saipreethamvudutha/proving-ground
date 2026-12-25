@@ -42,12 +42,13 @@ def inside(path: str, folder: Path) -> str:
 class Sandboxed(Connector):
     boxed = True
     version = ""
+    pack = ""  # the tool whose image this one shares
     build = 2  # raise it when tools/sandbox changes without a new version of the tool
     _seen: dict[str, tuple[float, bool]] = {}
 
     @property
     def image(self) -> str:
-        return f"localhost/pg-tool-{self.name}:{self.version}-{self.build}"
+        return f"localhost/pg-tool-{self.pack or self.name}:{self.version}-{self.build}"
 
     def health(self) -> Health:
         """Without its image a tool does not run at all. It never falls back to running without the sandbox."""
@@ -55,7 +56,7 @@ class Sandboxed(Connector):
         if time.monotonic() - at > (60 if ok else 5) or not at:
             ok = container.has_image(self.image)
             self._seen[self.image] = (time.monotonic(), ok)
-        return Health(ok, self.version if ok else "", "" if ok else f"Run scripts/install_tools.sh {self.name}, and check that the container engine is running")
+        return Health(ok, self.version if ok else "", "" if ok else f"Run scripts/install_tools.sh {self.pack or self.name}, and check that the container engine is running")
 
     def sandboxed(self, run, workdir: Path, argv: list[str], results: list[str], copy_in=(), env=None, target=None, model="", ok_codes=(0,)) -> Command:
         """`target` and `model` are the places the tool may talk to. A scanner of files names none."""

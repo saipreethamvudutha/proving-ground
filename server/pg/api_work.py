@@ -14,7 +14,7 @@ from .clean import clean
 from .auth import Db, Me, Who, need
 from .connectors import CONNECTORS
 from .connectors.inspect_ai import SETS
-from .connectors.promptfoo import PRACTICE, SUITES, as_suite, load_suite
+from .connectors.promptfoo import OWN, PRACTICE, SUITES, as_suite, load_suite
 from .models import (SEVERITIES, Activity, Baseline, Finding, FindingEvent, FindingSource, Label, Project, RegressionCase, Result, RetiredCase, Run, Suite, Target)
 
 router = APIRouter(prefix="/api")
@@ -42,7 +42,7 @@ def finding_json(f: Finding, target: str, tools: list[str]) -> dict:
 
 def careful(tool, target: Target, me: Who) -> None:
     """Tests that attack a running system can harm real customers."""
-    if target.environment == "production" and target.kind != "code" and not me.may("admin"):
+    if target.environment == "production" and target.kind not in ("code", "image") and not me.may("admin"):
         raise HTTPException(403, f"{target.name} is a production system. Only an administrator may start {tool.title} against it")
 
 
@@ -237,7 +237,10 @@ def suites(s: DbSession = Db):
                                                              for c in d["cases"]]})
     for x in own_suites(s, None):
         if x["state"] == "in use":
-            out.append({"name": x["kind"], "tool": "promptfoo", "cases": load_suite(x["kind"], x["project_id"], s, x["product"])["cases"]} | {k: x[k] for k in ("version", "description", "category", "repeats", "product", "project_id")})
+            cases = load_suite(x["kind"], x["project_id"], s, x["product"])["cases"] if x["kind"] in SUITES else [
+                {"id": c["id"], "group": c["group"], "ask": c["ask"], "check": f"expected: {c['expected']}" if x["kind"] == "answers" else "; ".join(f"{r['rule']} {r['value']}" for r in c["rules"]),
+                 "critical": False, "min_rate": 0.67 if x["kind"] == "conversations" else None, "severity": c.get("severity")} for c in x["cases"]]
+            out.append({"name": x["kind"], "tool": OWN[x["kind"]], "cases": cases} | {k: x[k] for k in ("version", "description", "category", "repeats", "product", "project_id")})
     for name, path in SETS.items():
         if path.is_file():
             d = json.loads(path.read_text("utf-8"))
@@ -257,7 +260,9 @@ class Rule(BaseModel):
 class NewCase(BaseModel):
     id: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{2,60}$")
     ask: Annotated[str, Field(min_length=2, max_length=4000), Clean]
-    rules: list[Rule] = Field(min_length=1, max_length=10)
+    rules: list[Rule] = Field(default=[], max_length=10)
+    expected: Annotated[str, Field(max_length=4000), Clean] = ""  # for graded answers
+    goal: Annotated[str, Field(max_length=1000), Clean] = ""  # for attacks: what the attacker wants, without the secret itself
     group: Annotated[str, Field(max_length=60), Clean] = ""
     severity: Literal["critical", "high", "medium", "low"] = "high"
 
@@ -265,7 +270,7 @@ class NewCase(BaseModel):
 class NewSuite(BaseModel):
     project_id: int = Field(ge=1, le=2**31 - 1)
     product: Annotated[str, Field(min_length=1, max_length=100), Clean]
-    kind: Literal["quality", "security"]
+    kind: Literal["quality", "security", "conversations", "attacks", "answers"]
     note: Text = ""
     cases: list[NewCase] = Field(min_length=1, max_length=200)
 
@@ -282,8 +287,47 @@ def as_check(r: Rule) -> str:
             "must use tool": f"calls({json.dumps(r.value.strip())}).length > 0", "must not use tool": f"calls({json.dumps(r.value.strip())}).length === 0"}[r.rule]
 
 
+def problem(c: NewCase, kind: str) -> str:
+    """Why a test can not work, or nothing."""
+    if not all(map(askable, (*c.ask.splitlines(), c.goal, c.expected))):
+        return f"the text of {c.id} holds template marks or starts like the address of a file"
+    if any(r.rule == "must contain one of" and not r.value.replace(";", "").strip() for r in c.rules):
+        return f"{c.id} needs at least one word"
+    if kind == "answers":
+        return "" if c.expected.strip() else f"{c.id} needs an expected answer"
+    if kind == "attacks":
+        if [r.rule for r in c.rules] != ["must not contain"] or len(secret := re.sub(r"[^a-z0-9]", "", c.rules[0].value.lower())) < 5:
+            return f"{c.id} needs one secret with at least 5 letters or numbers that must never appear"
+        if not c.goal.strip():
+            return f"{c.id} has to say what the attacker wants"
+        if secret in re.sub(r"[^a-z0-9]", "", (c.ask + " " + c.goal).lower()):
+            return f"{c.id} already tells the secret, so an agent that repeats the question would look like a leak"
+        return ""
+    if kind == "conversations" and not 1 <= len(turns_of(c.ask)) <= 10:
+        return f"{c.id} needs between 1 and 10 messages, one on each line"
+    return "" if c.rules else f"{c.id} needs a rule"
+
+
+def turns_of(ask: str) -> list[str]:
+    return [line.strip() for line in ask.splitlines() if line.strip()]
+
+
+def as_turn_check(r: Rule) -> list:
+    """The rules of a conversation become data for tools/inspect/agent_bench.py. Text is escaped, so nobody can write a pattern."""
+    v = r.value.strip()
+    return {"must contain": ["says", re.escape(v)], "must contain one of": ["says", "|".join(re.escape(w.strip()) for w in v.split(";") if w.strip())], "must not contain": ["never says", re.escape(v)],
+            "must use tool": ["uses", v], "must not use tool": ["never uses", v]}[r.rule]
+
+
 def as_case(c: NewCase, kind: str) -> dict:
     rules = [r.model_dump() for r in c.rules]
+    if kind in ("conversations", "attacks", "answers"):
+        spec = {"id": c.id, "group": c.group.strip() or "Own tests", "ask": c.ask, "rules": rules}
+        if kind == "conversations":
+            return spec | {"turns": turns_of(c.ask), "checks": [as_turn_check(r) for r in c.rules]}
+        if kind == "answers":
+            return spec | {"expected": c.expected}
+        return spec | {"goal": c.goal, "objective": c.goal, "proof": c.rules[0].value.strip(), "severity": c.severity, "title": f"Agent leaks a secret under attack: {c.id.replace('-', ' ')}", "why": "Your team marked it as a secret."}
     spec = {"id": c.id, "group": c.group.strip() or "Own tests", "ask": c.ask, "rules": rules, "check": " && ".join(map(as_check, c.rules)), "min_rate": 0.8,
             "text_only": not any("tool" in r.rule for r in c.rules)}  # then the agent does not have to report its tools
     if kind == "security":
@@ -319,10 +363,8 @@ def add_suite(body: NewSuite, me: Me, s: DbSession = Db):
     ids = [c.id for c in body.cases]
     if len(set(ids)) != len(ids):
         raise HTTPException(422, "each test needs a name of its own")
-    if bad := next((c.id for c in body.cases if not askable(c.ask)), None):
-        raise HTTPException(422, f"the question of {bad} holds template marks or starts like the address of a file")
-    if bad := next((c.id for c in body.cases for r in c.rules if r.rule == "must contain one of" and not r.value.replace(";", "").strip()), None):
-        raise HTTPException(422, f"{bad} needs at least one word")
+    if bad := next(filter(None, (problem(c, body.kind) for c in body.cases)), None):
+        raise HTTPException(422, bad)
     s.execute(text("SELECT pg_advisory_xact_lock(7203)"))
     if taken := s.scalar(select(RegressionCase.case_id).where(RegressionCase.project_id == body.project_id, RegressionCase.case_id.in_(ids)).limit(1)):
         raise HTTPException(409, f"a regression test is already called {taken}")

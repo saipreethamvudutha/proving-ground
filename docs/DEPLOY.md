@@ -42,6 +42,10 @@ Open the ports 443 and, for administrators, 8445 (Promptfoo), 8447 (Inspect) and
 2. Administration: add a target, look at it again, then approve it. Give people access to the project.
 3. Source code goes into the `files` volume below `checkouts/`, for example with
    `docker compose --env-file server.env cp ./my-code worker:/app/data/checkouts/`.
+   A git repository copied with its `.git` folder can also be searched for secrets in its history.
+   A container image is scanned from an archive in the same volume. The platform never pulls or starts it:
+   `docker save my-app:1.4 -o my-app.tar`, then `docker compose --env-file server.env cp my-app.tar worker:/app/data/images/`.
+   Add a target of the kind "image" with the address `data/images/my-app.tar`. Archives have to stay below about 1 GB.
 4. For your own agent, write its tests under Evals, Datasets. See [AGENTS.md](AGENTS.md).
 5. Start a run, let somebody else review it, and add schedules.
 

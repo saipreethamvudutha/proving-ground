@@ -19,7 +19,7 @@ from .clean import clean
 from .config import settings
 from .connectors import CONNECTORS
 from .connectors.base import Connector
-from .connectors.promptfoo import PRACTICE, fits
+from .connectors.promptfoo import PRACTICE, fits, own_suite
 from .db import Session
 from .models import Activity, ApiToken, Control, Finding, Member, ModelCall, MissedRun, Outbox, Project, Run, Schedule, Target, User, WorkerSeen
 
@@ -46,7 +46,10 @@ def checked(tool: Connector, target: Target | None, params: Params, me: auth.Who
     careful(tool, target, me)
     out, allowed = params.model_dump(exclude_none=True), SUITES.get(tool.name)
     if tool.practice_only and target.product not in ("", PRACTICE):
-        raise HTTPException(409, f"the questions of {tool.title} ask about the shop of the practice agent, so they say nothing about {target.product}")
+        if out.get("suite") == "holdout":
+            raise HTTPException(409, f"the hidden test set asks about the shop of the practice agent, so it says nothing about {target.product}")
+        if not own_suite(object_session(target), tool.own_kind, target.project_id, target.product):
+            raise HTTPException(409, f"{target.product} has no {tool.own_kind} of its own for {tool.title} yet. Write them under Evals, Datasets")
     if allowed:
         if out.setdefault("suite", allowed[0]) not in allowed:
             raise HTTPException(422, f"{tool.title} has no suite called {out['suite']}")
@@ -276,7 +279,10 @@ def rename_project(project_id: Annotated[int, Field(ge=1, le=2**31 - 1)], body: 
 
 
 def right_place(kind: str, base_url: str) -> str:
-    if kind != "code":
+    if kind == "image":
+        if not base_url.startswith(("data/images/", "data/samples/")) or ".." in base_url or not base_url.endswith(".tar"):
+            raise HTTPException(422, "an image has to be a .tar file in data/images, made with docker save")
+    elif kind != "code":
         parts = urlsplit(base_url)
         if parts.scheme not in ("http", "https") or not parts.hostname or parts.username or parts.password or parts.query or parts.fragment:
             raise HTTPException(422, "give a plain http or https address without a password in it")
@@ -291,7 +297,7 @@ Place = Annotated[str, Field(min_length=3, max_length=500, pattern=r"^[^\x00-\x2
 class NewTarget(BaseModel):
     project_id: Small
     name: Filled
-    kind: Literal["agent", "web", "mcp", "code"]
+    kind: Literal["agent", "web", "mcp", "code", "image"]
     base_url: Place
     model: Name = ""
     version: Annotated[str, Field(min_length=1, max_length=50, pattern=r"^[^\x00-\x1f]+$")]

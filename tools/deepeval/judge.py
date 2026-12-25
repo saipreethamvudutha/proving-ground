@@ -25,7 +25,7 @@ for n in range(spec["repeats"]):
         try:
             reply = ask(c["ask"])
             row["ms"] = round((time.monotonic() - at) * 1000)
-            row["text"], row["tools"] = reply["choices"][0]["message"].get("content") or "", reply["pg_trace"]["tools"]
+            row["text"], row["tools"] = reply["choices"][0]["message"].get("content") or "", (reply.get("pg_trace") or {}).get("tools") or []
             if row["text"].strip():
                 m = GEval(name="Correctness", evaluation_steps=STEPS, threshold=spec["threshold"], async_mode=False,
                           evaluation_params=[SingleTurnParams.INPUT, SingleTurnParams.ACTUAL_OUTPUT, SingleTurnParams.EXPECTED_OUTPUT],

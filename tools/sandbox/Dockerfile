@@ -11,6 +11,8 @@ FROM fetch AS gitleaks-files
 RUN curl -fsSL --proto '=https' --retry 3 -o a https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz \
  && echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  a" | sha256sum -c - && tar -xzf a gitleaks
 FROM base AS gitleaks
+COPY --from=fetch /etc/apt/apt.conf.d/80patience /etc/apt/apt.conf.d/80patience
+RUN apt-get update && apt-get install -y --no-install-recommends git && rm -rf /var/lib/apt/lists/*
 COPY --from=gitleaks-files /get/gitleaks /usr/local/bin/gitleaks
 COPY tools/sandbox/shim.py /shim.py
 USER 10001

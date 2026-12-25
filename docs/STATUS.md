@@ -14,14 +14,18 @@ memory, Podman, and one small local model (`ibm/granite4:tiny-h`).
 | M6 Hardening | Done and reviewed. Two reviewers who had not worked on it read everything. Their findings are fixed. Later three more read the whole platform: 35 reports, all fixed or answered in D45. |
 | M7 Ready for other teams | Done. A review of the plan found 15 gaps, and a review of the new code found 10 bugs. All are fixed (D46 to D50). |
 
-## M8 in progress (branch `build/sandbox`)
+## M8 in progress (sandbox merged with pull request 3)
 - Checks 8.1 and 8.2 are met: every tool runs in a sandbox (D51), and each ran for real through the platform on Windows with Podman, except ZAP and
   Nuclei, which had containers before and did not change. An independent review then found 15 defects of high or medium weight. They were fixed, except the limits named in
   D51 and DEPLOY.md, and every tool ran again with the same results. On the development machine the port forwarding
   from Windows loses a new connection now and then (1 of 299, and none of 381 inside the container network). One MCP run ended as an error
   because of it, as it should.
 - The server setup requires a container engine now. Its whole check passes on Linux with eleven real runs.
-- Checks 8.3 to 8.9 have not been started.
+- Check 8.7 has begun: secrets in git history work on Windows, with a practice repository that tries to hide them. Changes inside merge commits
+  and commits that no branch reaches are not read. Trivy reads packages and secrets of container images from an archive, and found a secret that a later
+  layer deletes. Signed-in scans are still to come.
+- Check 8.8 is met: Inspect, PyRIT and DeepEval ran for real against an agent of another product, with tests written in the browser.
+- Checks 8.3 to 8.6 and 8.9 have not been started.
 
 ## Works
 | Check | Result |
@@ -62,7 +66,7 @@ Small samples that we wrote ourselves. They show that the platform works, and ar
 - A sign-on service other than Keycloak, a public certificate (`PG_TLS=public`), and a real server.
 - On Linux: ZAP, Nuclei, DeepEval, PyRIT and NeMo Guardrails.
 - Keys against a real model server or agent that asks for one. They passed against local stand-ins.
-- Inspect, PyRIT and DeepEval on an agent other than the practice agent. They refuse it (D46).
+- Inspect, PyRIT and DeepEval on an agent that somebody else built. The test used the practice agent under another product name.
 - Docker Desktop and Docker Engine. Everything ran on Podman.
 - Wall mode by an automated test. Fullscreen needs a real window.
 - Larger models, and more than one worker with real tools.
