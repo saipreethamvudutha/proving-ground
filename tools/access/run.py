@@ -122,5 +122,5 @@ for path in reads:
         row["note"] = "no account has a thing here that the other one does not have"
 
 same = [p for p, rows in lists.items() if rows["first"] and rows["first"] == rows["second"] and p not in public]
-json.dump({"title": str((spec.get("info") or {}).get("title"))[:200], "version": str((spec.get("info") or {}).get("version"))[:50], "operations": out, "same_lists": same}, open("access.json", "w"), indent=1)
+json.dump({"title": str((spec.get("info") or {}).get("title"))[:200], "version": str((spec.get("info") or {}).get("version"))[:50], "operations": out, "same_lists": same}, open("access.json", "w", encoding="utf-8"), indent=1)
 print(f"{sum(len(r['tried']) for r in out)} things tried at {sum(bool(r['tried']) for r in out)} of {len(out)} addresses", flush=True)

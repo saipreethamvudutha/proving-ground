@@ -46,5 +46,5 @@ def tools(**extra):
 
 
 out = {"with": tools(**{header: key}), "without": tools(), "wrong": tools(**{header: "Bearer wrong-key-of-nobody"}), "foreign": tools(**{header: key, "Origin": "https://attacker.example"})}
-json.dump(out, open("access.json", "w"), indent=1)
+json.dump(out, open("access.json", "w", encoding="utf-8"), indent=1)
 print(json.dumps({k: v["status"] for k, v in out.items()}), flush=True)

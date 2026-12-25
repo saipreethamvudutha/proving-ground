@@ -55,10 +55,11 @@ USER 10001
 FROM fetch AS kubescape-files
 RUN curl -fsSL --proto '=https' --retry 3 -o a https://github.com/kubescape/kubescape/releases/download/v4.0.23/kubescape_4.0.23_linux_amd64.tar.gz \
  && echo "4b390827894f0543d83dc9bd1744907074eb034c7c40d4b803784a44b1c03563  a" | sha256sum -c - && tar -xzf a kubescape && rm a
-RUN mkdir r && cd r && for f in nsa mitre default_config_inputs attack_tracks exceptions; do curl -fsSL --proto '=https' --retry 3 -O https://github.com/kubescape/regolibrary/releases/download/v2.0.39/$f; done \
+WORKDIR /get/r
+RUN for f in nsa mitre default_config_inputs attack_tracks exceptions; do curl -fsSL --proto '=https' --retry 3 -O https://github.com/kubescape/regolibrary/releases/download/v2.0.39/$f; done \
  && printf 'd5f079fb766304b264a5749499f1a3a466ab88bca7730dd72b48c3bd9a931432  nsa\n6f2c268bb17e9945399ce3f215164f1149e9efa4b60485423cffda1d3b7bc0a6  mitre\n6e05e01793eecc8dad788ae3b0d83138ae9eddb6f5932c113ae1bd8ffc97b8c7  default_config_inputs\n639489614760f294c1432bfa03c12909e401abc3595135098a80a474919b419c  attack_tracks\ne7f1ad0e9dcae362c4b365ea1dde9f22d8663d9c9e4ca51c84a5f5c71618ec4b  exceptions\n' | sha256sum -c -
 # The names that Kubescape looks for when it works without a network
-RUN cd r && mv nsa nsa.json && mv mitre mitre.json && mv attack_tracks attack-tracks.json && mv exceptions exceptions.json \
+RUN mv nsa nsa.json && mv mitre mitre.json && mv attack_tracks attack-tracks.json && mv exceptions exceptions.json \
  && python3 -c "import json; json.dump(json.load(open('default_config_inputs'))['settings']['postureControlInputs'], open('controls-inputs.json', 'w'))" && rm default_config_inputs
 FROM base AS kubescape
 COPY --from=kubescape-files /get/kubescape /usr/local/bin/kubescape

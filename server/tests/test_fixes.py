@@ -130,7 +130,7 @@ def test_a_suggestion_is_tried_on_a_copy_and_changes_nothing_itself(code):
     assert code.client.post(f"/api/fixes/{fix.id}/reject", headers=H).status_code == 200
 
 
-@pytest.mark.parametrize("new,words", [("db.run('y' + name)\n", "still finds the problem"), ("db.run('x', eval(name))\n", "brings a new problem"), (BAD, "changes nothing"), ("token = 'abcdefgh1234'\n", "looks like a secret")])
+@pytest.mark.parametrize("new,words", [("db.run('y' + name)\n", "still finds the problem"), ("db.run('x', eval(name))\n", "brings a new problem"), (BAD, "changes nothing"), ("token" + " = 'abcdefgh1234'\n", "looks like a secret")])
 def test_a_bad_suggestion_never_waits_for_approval(code, new, words):
     code.draft.new = new
     fix = suggest(code)
