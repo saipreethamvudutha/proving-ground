@@ -1,0 +1,5 @@
+{
+  "name": "pg-mcp-inspector",
+  "private": true,
+  "dependencies": { "@modelcontextprotocol/inspector": "2.13.0" }
+}

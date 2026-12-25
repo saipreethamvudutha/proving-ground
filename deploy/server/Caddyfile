@@ -1,0 +1,73 @@
+# The only door to the platform. Everything behind it needs a sign-in.
+{
+	admin off
+	servers {
+		protocols h1 h2
+	}
+}
+# How this server proves its name. PG_TLS picks one of these.
+(tls_public) {
+}
+(tls_internal) {
+	tls internal
+}
+(tls_files) {
+	tls /certs/cert.pem /certs/key.pem
+}
+(safe) {
+	import tls_{$PG_TLS:public}
+	encode gzip
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		-Server
+	}
+	request_body {
+		max_size 11MB
+	}
+}
+# The official viewers have no sign-in and show the runs of all projects, so the API is asked first: only administrators pass.
+(viewer) {
+	import safe
+	header X-Frame-Options DENY
+	# Another website, or another name in the same domain, may link here but may not read or connect.
+	@foreign {
+		header Sec-Fetch-Site cross-site
+		header Sec-Fetch-Site same-site
+		not {
+			header Sec-Fetch-Mode navigate
+			method GET HEAD
+		}
+	}
+	respond @foreign 403
+	forward_auth api:8100 {
+		uri /api/viewer-access
+	}
+	reverse_proxy {args[0]}:{args[1]} {
+		header_up Host 127.0.0.1:{args[1]}
+		header_up Origin http://127.0.0.1:{args[1]}
+		header_up -Cookie
+		header_up -Referer
+		{block}
+	}
+}
+https://{$PG_DOMAIN}:{$PG_HTTPS_PORT:443} {
+	import safe
+	reverse_proxy api:8100
+}
+https://{$PG_DOMAIN}:{$PG_PROMPTFOO_PORT:8445} {
+	import viewer promptfoo-ui 15500 {
+		header_up -Authorization
+	}
+}
+https://{$PG_DOMAIN}:{$PG_INSPECT_PORT:8447} {
+	import viewer inspect-ui 15575 {
+		header_up Authorization {$PG_VIEWER_TOKEN}
+	}
+}
+https://{$PG_DOMAIN}:{$PG_PHOENIX_PORT:8449} {
+	import viewer phoenix 15606 {
+		header_up Authorization "Bearer {$PG_VIEWER_TOKEN}"
+	}
+}
+import /etc/caddy/extra/*.caddy

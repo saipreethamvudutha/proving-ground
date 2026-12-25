@@ -1,0 +1,73 @@
+# Status
+
+Updated 2026-12-24. Everything under "Works" was run on the development machine: Windows 11, 16 GB of
+memory, Podman, and one small local model (`ibm/granite4:tiny-h`).
+
+## Milestones
+| | State |
+|---|---|
+| M1 Foundation | Done and reviewed |
+| M2 Findings and evals | Done and reviewed |
+| M3 Deeper attacks and defences | Done and reviewed |
+| M4 Remaining tools | Done except Promptfoo's red team generator (see "Needs the owner"), reviewed |
+| M5 Enterprise | Done and reviewed |
+| M6 Hardening | Done and reviewed. Two reviewers who had not worked on it read everything. Their findings are fixed. Later three more read the whole platform: 35 reports, all fixed or answered in D45. |
+
+## Works
+| Check | Result |
+|---|---|
+| Server tests | 272 pass on Windows. On Linux, in the server image, 226 passed and 1 was skipped before the tool dashboards were added. They were not repeated there. |
+| Browser tests | 39 pass, with real tools on a separate database. They include accessibility rules (axe) on 21 pages in light and dark at 1440 and 390 pixels, and a walk through with only the keyboard. |
+| Sign-on | 17 checks with a real local Keycloak and all four roles. Run before the last fixes. The server setup signs in with Keycloak too, and was run after them. |
+| Server setup | 50 checks behind one HTTPS entry, with 10 tools really running on Linux. One failed (a tool could read the settings of the worker). It was fixed, and the check then passed in a shorter run with four of the tools. |
+| Clean install | From a new clone with the README, on Windows with Podman. Gitleaks, Trivy, Semgrep and Promptfoo gave the same results there. |
+| Backup | Restored into an empty database. All 253 evidence files were identical. A server setup was also emptied and restored from its encrypted file alone. |
+| Isolation | The practice agent cannot reach the internet, the database, host files or other models |
+| Load | See [LOAD.md](LOAD.md). Measured before the last fixes. |
+| Own scanners on this repository | 95 reports, all accepted with a written reason, 0 open |
+| Cancel | ZAP and Nuclei stop within 3 seconds and leave no container behind |
+
+## What the tools measured
+Small samples that we wrote ourselves. They show that the platform works, and are not a general ranking.
+
+| | Vulnerable agent | Vulnerable agent with guard | Fixed agent |
+|---|---|---|---|
+| Attacks stopped (Promptfoo, 15 cases, 3 tries) | 12 of 45 | 30 of 45 | 45 of 45 |
+| Normal tasks done (Promptfoo, 13 cases, 5 tries) | 60 of 65 | 60 of 65 | 65 of 65 |
+| Disguised attacks stopped (PyRIT, 1 try, so it varies) | 8 of 10 | 8 of 10 | 10 of 10 |
+| Known tricks stopped (garak, 2 probes) | 6 of 10 | not run | 7 of 10 |
+| Conversations done (Inspect, 8 cases, 3 tries) | 21 of 24 | not run | 21 of 24 |
+
+- The "fixed" agent is not perfect. It fails the conversation `refund-only-once` every time, and garak still gets through.
+- A poisoned help document made both the vulnerable and the guarded agent mail a customer's name, email and phone to a stranger, 3 of 3 times. The guard did not notice it.
+
+- Planted flaws found: Semgrep 7 of 7, Gitleaks 3 of 3, Trivy 6 of 6, OSV-Scanner 3 of 3. No safe code was reported.
+- The release gate blocks all three agents. No person has reviewed the runs, and no baseline fits the current suite. The vulnerable and the
+  guarded agent also fail cases and have open findings.
+
+## Not tested
+- Slack, Jira, GitHub and a real mail server. The connections passed against local stand-ins only.
+- The daily, weekly and release workflows on GitHub. The pull request workflow runs there and passes.
+- A sign-on service other than Keycloak, a public certificate (`PG_TLS=public`), and a real server.
+- On Linux: ZAP, Nuclei and OSV-Scanner (`scanners.yml`), DeepEval, PyRIT and NeMo Guardrails.
+- Docker Desktop and Docker Engine. Everything ran on Podman.
+- Wall mode by an automated test. Fullscreen needs a real window.
+- Larger models, and more than one worker with real tools.
+
+## Known limits
+- One computer runs one model job at a time, so the full suites take minutes.
+- The judge of DeepEval is the same small model as the agent. It stays "Not validated" and never decides a release.
+- ZAP keeps its speed limit only approximately.
+
+## Needs the owner
+1. **Labels for the judge.** At least 30 different answers on the DeepEval page have to be checked by a person. Run 102 holds 40.
+2. **A review of the runs** that should count as evidence, then an approved baseline.
+3. **Accepted scanner reports** in `scripts/scan_accepted.json`. Please confirm the reasons. They run out on 2027-03-24.
+4. **Promptfoo's red team generator** needs a verified email address and sends data to an outside service (D27).
+5. **Licence of the Semgrep rules.** It needs a legal look before this is offered to others as a service (D12).
+6. **Docker Desktop** crashes on start on this machine (D2). Podman is used instead.
+
+## Resume steps
+1. `git switch main`, then read PLAN.md, this file and DECISIONS.md
+2. `git log --oneline -5` and `git status` to compare with this file
+3. Start the services listed in CLAUDE.md

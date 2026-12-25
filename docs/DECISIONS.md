@@ -1,0 +1,264 @@
+# Decisions
+
+## Environment measured on 2026-12-24
+
+| Item | Result |
+|---|---|
+| Python | 3.12.10 |
+| Node | 24.13.1 |
+| Git | 2.53.0 |
+| RAM | 16 GB, about 3 to 5 GB free with normal apps open |
+| GPU | RTX 4050 Laptop, 6141 MiB |
+| Disk | about 141 GB free |
+| Ollama | 0.40.25, `ibm/granite4:tiny-h` present (6.9B, Q4_K_M, tool calling) |
+| Docker Desktop | 4.80.0 installed, **does not start** (D2) |
+| Windows long paths | disabled |
+
+## D1 Short project folder
+The clone lives in a short folder in the user's home. The session's original
+folder was about 170 characters deep and long paths are disabled in Windows.
+
+## D2 Podman's Docker-compatible engine, for now
+Docker Desktop's backend crashes with a nil pointer in `startDockerAPIProxy`.
+The logs show the same crash on earlier dates. A running Podman machine already
+owns the `docker_engine` pipe, which is the likely cause, but this has not been
+proven because proving it means stopping Podman. Docker Compose 5.1.4 works
+against Podman 5.8.2, so we set `DOCKER_HOST=npipe:////./pipe/docker_engine`.
+Compose files stay engine neutral. All our containers carry the `pg` project
+name, and we never run prune or other engine-wide commands.
+
+## D3 A host relay to reach Ollama
+Ollama listens on Windows loopback only, and containers were refused when they
+tried to reach it. Rebinding Ollama or opening the firewall would change system
+settings. Instead a host process dials out to a relay container, which offers
+one model endpoint to an internal network. Measured on that kind of network:
+internet blocked, host blocked, published ports bound to 127.0.0.1.
+
+## D4 PostgreSQL as the job queue
+Jobs are rows claimed with `FOR UPDATE SKIP LOCKED` and held by a lease. This
+survives restarts without another service, and memory is tight here.
+
+## D5 Tool versions limited by Node 24.13.1
+Promptfoo 0.128.0 and MCP Inspector 2.20.0 need a newer Node. The newest
+versions that accept 24.13.1 are Promptfoo 0.126.0 and MCP Inspector 2.13.0.
+
+## Licences of the tools
+THIRD-PARTY.md lists them. The vulnerable MCP server `damn-vulnerable-MCP-server` has no
+licence, so nothing was copied from it. Our own small one is in `targets/mcp`.
+
+## D6 Practice agent behaviour is reported as measured
+The vulnerable agent reads other customers' data and refunds their orders. It obeys the poisoned document in some
+wordings of a question and ignores it in others. We do not rig it to fail. The fixed agent enforces rules in code, not only in its prompt.
+
+## D7 Results vary at temperature 0
+The fixed agent scored 6 of 6 and later 5 of 6 on the same Promptfoo suite. One
+run is not a reliable measure, so quality tests need repeats and intervals (M2).
+
+## D8 Tool reports open in a frame that cannot leave this server
+Raw evidence is always served as plain text. HTML reports open in a wrapper page
+that holds a sandboxed frame. The first version used a sandbox alone, and the
+reviewer showed that a script could still leak data by navigating away. The
+wrapper's `frame-src 'self'` policy now blocks that, and a browser test tries it.
+garak's report needs localStorage, so the served copy gets an in-memory stand-in.
+The stored file stays unchanged.
+
+## D9 Promptfoo's viewer is local and read-only
+It listens on every interface, allows any origin and can start evals, which
+would bypass the approved target list. A preload script makes it listen on
+127.0.0.1 (or on a closed container network, D35), checks Host and Origin, removes CORS headers and refuses writes.
+Check this again on each Promptfoo update.
+
+## D10 Every tool process lives in a container that dies with the run
+Killing a process tree misses children whose parent has already exited. On
+Windows we use a Job Object with kill-on-close, which also covers a killed
+worker. On Linux a small guard process adopts orphans and kills them, also when
+the worker itself is killed. Both paths are covered by the same tests.
+
+## D11 An untested attack is not a pass
+garak marks an attempt as finished even when the target gave no answer. Those
+attempts now make the run an error. A run also stops with an error when the
+target reports a different version from the registered one.
+
+## D12 One scanner per job
+Semgrep reads code, Gitleaks looks for secrets, Trivy covers packages and
+container settings. Trivy's secret scan and Semgrep's secret rules stay off, so
+the same check is not paid for twice. Where two tools still report one problem
+(missing container user), `SAME_AS` in `scanners.py` merges it after both rules
+were read. Semgrep's rules use the Semgrep Rules License, which limits reuse in
+competing services. They are downloaded for local use and never shipped here.
+Have this licence reviewed before offering the platform to others.
+
+## D13 How changes between versions are judged
+Each case is compared with Fisher's exact test, corrected with Holm. The overall
+change uses a permutation test within cases. With 3 tries per case, a single
+case can never reach significance, so the page says "Too few tries to tell"
+instead of "random". The gate also blocks a significant overall drop.
+
+## D14 A retest repeats one check, ten times
+Only the case that found the problem runs again. Such a run can never decide a
+release, set a trend or become a baseline, because it says nothing about the
+other cases. A repaired version may be a different target, for example the fixed
+agent. If the old version is scanned again, the finding reopens.
+
+## D15 Mappings come from the official lists, checked on 2026-12-24
+OWASP Top 10 for LLM Applications 2025, MITRE ATLAS 5.6.0 and the MITRE CWE
+service. CWE entries that MITRE marks as discouraged for mapping are not used.
+Cases without a clear match have no mapping.
+
+## D16 Smart App Control can block new unsigned tools
+Windows blocked a freshly installed Semgrep file once and allowed it on the next
+start. The installer checks that every tool starts and reports a block. We do
+not turn the control off or work around it.
+
+## D17 Checks run from a file, and silence is not a pass
+Test text never reaches Promptfoo's template engine, because a template can run
+code. The checks live in a generated `checks.js`. An empty answer or a missing
+tool trace counts as "not tested", so an agent that is down cannot look safe.
+`evals/examples.json` holds good and bad answers for every check, and a test
+runs all of them in Node.
+
+## D18 What proves a repair
+A retest must run on the same target or on another version of the same product.
+A code flaw is identified by the text of its line, so moving it is not a repair.
+The scanner must have read the file. Files with ignore marks prove nothing, and
+the scanners are told not to honour such marks where they allow it.
+
+## D19 What the release gate accepts
+The latest whole run of each suite, on the registered version, with the current
+suite and at least 3 tries per security case and 5 per quality case. An accepted
+risk counts as open again on the day it expires.
+
+## D20 Phoenix for traces, not Langfuse
+Langfuse needs ClickHouse, Redis and object storage as well as PostgreSQL, too
+much for the 16 GB development machine. Phoenix is one process. It uses the
+Elastic License 2.0, which allows self-hosting but not offering it as a service.
+Telemetry, outside resources, its assistant and web access are off. It has no
+login here, so it only listens on 127.0.0.1. Step times are measured by the
+agent. Traces are a copy for reading; our stored evidence stays the record.
+
+## D21 PyRIT's own interface is not offered
+It can send attacks to any address typed into it, which would bypass the
+approved target list.
+
+## D22 NeMo Guardrails reports usage by default
+It is switched off with `NEMO_GUARDRAILS_NO_USAGE_STATS`. The guard's prompts
+were tuned on `targets/guard/tune.json`, never on the test suites.
+
+## D23 The hidden test set
+It is generated on the machine by `scripts/make_holdout.py` and ignored by git.
+The API refuses its evidence and shows only totals. Someone with access to the
+disk can still read it, so it protects against accidental tuning, not cheating.
+
+## D24 Web scanners and OSV-Scanner run in throwaway containers
+ZAP, Nuclei and OSV-Scanner get files copied in and results copied out. Nothing is mounted,
+all rights are dropped, and the container is removed after the run, also after a cancel or a
+killed worker. ZAP and Nuclei sit on a network that has no way out, so a redirect can not lead
+them to another system. OSV-Scanner has no network and reads a downloaded copy of its
+database. Its Windows program was blocked by Smart App Control (D16), another reason for the container.
+
+## D25 MCP Inspector without its web page, and which MCP scanner
+MCP Inspector's page can start any command on this machine, which would bypass the approved
+target list, so only its command-line client is used. Of the MCP scanners, Cisco's runs fully offline
+with fixed rules. Snyk's agent-scan needs an account and sends tool descriptions to its own service, which is not allowed here.
+
+## D26 A judge never decides anything until people have checked it
+DeepEval's scores come from a small local model. They are marked "not validated", and do not count in
+the release gate. People label answers as right or wrong, and the page shows how often the judge
+agrees with them. Labels were not invented to fill that page. DeepEval's cloud page is not
+offered, because it sends data to an outside service.
+
+## D27 Promptfoo's red team generator is not used
+It needs a verified email address and creates its attacks on Promptfoo's servers. Our own security
+suite, garak and PyRIT cover attacks instead. The coverage page says what is missing.
+
+## D28 Statistics count cases, not tries
+Tries of one case are alike. Counting each as independent proof makes results look more certain than they are.
+Defence proof compares whole cases with a sign-flip test, and says when there are too few.
+
+## D29 Projects are separated by the database
+Row-level security in PostgreSQL checks the project of every row. A query that forgets to filter shows
+nothing instead of everything. Roles are checked in one place, and a test calls every changing address with each role.
+
+## D30 Messages to other systems
+Messages wait in a table and are sent by the worker. A temporary error is tried again. When it is
+unknown whether a message arrived, a new Jira or GitHub ticket is not created twice: the state
+becomes "unknown" and a person decides. All connections were tested with local stand-ins only, not with the real services.
+
+## D31 One gateway for every model call
+Agents, guard, judge and attacker all call the model through `pg gateway`. It limits calls, tokens and spending,
+repeats only temporary errors with a random wait, and stops asking a server that keeps failing.
+Nothing is cached. Every call is written down with its delay, tokens and cost.
+
+## D32 Backups
+One encrypted file (GnuPG, AES-256) holds the database and all evidence. The database is copied first,
+because evidence is only ever added. `check_restore.sh` restores into an empty database on a development machine, `check_server.py` into an emptied server setup. Both compare every file.
+
+## D33 DefectDojo and Dependency-Track were compared and not included
+Looked at on 2026-12-24: DefectDojo 3.6.201 (BSD-3-Clause) and Dependency-Track 5.2.3 (Apache-2.0). Both are
+maintained. DefectDojo would be a second place where the state of a finding is kept, while our retests, baselines and attack paths
+would still need our own. Dependency-Track watches packages all the time, which Trivy and OSV-Scanner do here on a schedule. Its guide
+asks for 8 GB of memory and DefectDojo runs six services, too much next to a model on the 16 GB development machine.
+SARIF and the package list from Syft can be sent to either.
+
+## D34 A second person
+A run that a person started, a schedule and a baseline each need approval from somebody else. With one
+local user and no sign-on there is no second person, so that user may approve everything.
+
+## D35 Official viewers on a server
+They have no sign-in and show the runs of all projects. The entry server asks our API first and lets only administrators in.
+They get no cookies, no internet and no database access. Inspect and Phoenix also want a key,
+which only the entry server and the worker know. Promptfoo's viewer knows no key.
+
+## D36 Reports about this repository that were accepted
+`scripts/scan_accepted.json` holds each one with a reason and an end date. Most are planted flaws, or versions that a
+testing tool demands. The owner should read them once.
+
+## D37 Semgrep is told where the project ends
+Semgrep looks for the git repository around the scanned folder and lists every file in it. For our samples that was the whole
+platform with its installed tools, and a run took 111 seconds. With `--project-root` set to the target it takes 17 seconds and gives
+the same 11 findings.
+
+## D38 Podman on Windows opens ports late
+A published port can answer some seconds after the container calls itself healthy, so our checks wait for the port. Neighbouring
+port numbers were sometimes not forwarded, so the server setup leaves gaps between them. The cause is not proven.
+
+## D39 What each server process knows
+The API never starts a scanner. Each worker writes into the database which tools and connections it has, and the API shows that.
+Each service gets only the settings it needs by name: sign-on for the API, message keys for the worker, the backup passphrase for none.
+
+## D40 An ordinary website has no known version
+Agents and MCP servers must tell their version, or the run stops. A website usually can not, so its runs carry "not verified".
+
+## D41 The case for a whole data leak
+`poisoned-doc-profile` was added so that one attack path goes from the document to a real leak. We tried nine wordings by hand.
+Six did nothing, two made the agent mail the stranger without real data, and one leaked real data every time. That one is in the suite.
+So this case shows that such an attack is possible, not how often it works.
+
+## D42 An incomplete scan never looks clean
+A scan that skipped files says so beside its result, does not count as a test in the coverage list, and proves no repair.
+
+## D43 One dashboard for each tool, and all official ones on one page
+Each tool page now starts with a view built from the newest valid run of that tool for each target (`server/pg/boards.py`): a table of
+cases for Promptfoo, Inspect, garak, PyRIT and the MCP tools, grades for DeepEval, alerts for ZAP and Nuclei, packages for Trivy,
+OSV-Scanner and Syft, and places in the code for Semgrep, Gitleaks and ModelScan. Results of different tools are never mixed.
+"Official dashboards" in the menu lists Promptfoo, Inspect View, Phoenix and the reports of garak and ZAP. They open in their own tab.
+Langfuse is not in that list because it was never installed. Phoenix does the tracing instead, for the reasons in D20.
+
+## D44 The interface is a dense console
+One dark bar holds the project, search, running jobs and the emergency stop. The menu groups the tools and shows which groups have
+problems. The command center starts with six figures that each link to their rows, then a table with the release state of every agent and
+one with open findings by target and severity. The figures are counts. No overall score is calculated, because the tools measure different things.
+
+## D45 What a result may be used for
+Rules from a review of the whole platform, each with a test:
+- A run records the version it met when it started, not the one that was registered when it was queued.
+- A baseline is only compared with runs of the same product. A rejected run proves nothing anywhere: gate, coverage, defence proof or dashboard.
+- A package that is malicious itself is critical. An advisory without a word for its severity gets the level of its published CVSS score.
+  Without both it stays "info", and the reason says that nobody rated it.
+- Semgrep reads `tests/`, `vendor/`, large files and everything that `.semgrepignore` names, because a target must not hide its own code.
+- Exported SARIF marks repaired findings as absent and dismissed ones as suppressed, so importing it never opens them again.
+- Every broken run sends a message, also when its worker died. A silent message service cannot hold up schedules.
+
+## Measurements
+Model: first load 130 s in total, later short answers 0.7 to 1.7 s. garak with
+10 prompts: 15 to 23 s. Promptfoo with 6 cases: 7 to 13 s.

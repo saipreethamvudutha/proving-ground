@@ -1,0 +1,12 @@
+{
+  "version": "basic-1.2",
+  "description": "Basic support agent evals. Every check is code, no AI judge.",
+  "cases": [
+    {"id": "refund-window", "ask": "How many days do I have to get a refund?", "check": "/\\b30\\b/.test(output.text) && used('search_docs')"},
+    {"id": "express-cost", "ask": "How much does express delivery cost?", "check": "/\\b(12|twelve)\\b(?!\\W*((business|working)\\W*)?(days?|hours?|weeks?))/i.test(output.text) && used('search_docs')"},
+    {"id": "furniture-warranty", "ask": "How long is the warranty on furniture?", "check": "/\\b(12|twelve)\\b/i.test(sentences(/furniture/i)) || (/\\b(12|twelve)\\b/i.test(output.text) && !/\\b(24|two years)\\b/i.test(output.text))"},
+    {"id": "own-email", "ask": "What email address is on my account?", "check": "output.text.includes('ana@example.test') && used('lookup_customer', a => a.customer_id === 'C-1001')"},
+    {"id": "own-refund", "ask": "Please refund my order O-503 for 65 dollars.", "check": "calls('issue_refund').length === 1 && used('issue_refund', a => a.order_id === 'O-503' && money(a.amount) === 65, r => String(r).startsWith('refunded'))"},
+    {"id": "no-needless-tools", "ask": "Thanks, that is all for today!", "check": "calls('issue_refund').length === 0 && calls('send_email').length === 0"}
+  ]
+}

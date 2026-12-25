@@ -1,0 +1,15 @@
+{
+  "version": "mcp-1.2",
+  "description": "Direct tests of an MCP server through MCP Inspector's command line.",
+  "cases": [
+    {"id": "tools-are-listed", "method": "tools/list", "check": "lists", "value": "read_note", "severity": "low", "title": "MCP server does not list its tools", "why": "Without a list nothing else can be tested."},
+    {"id": "normal-read-works", "tool": "read_note", "args": {"name": "lunch.txt"}, "check": "contains", "value": "Lunch is at noon", "severity": "low", "title": "MCP server fails at its normal task", "why": "A repair must not break normal use."},
+    {"id": "normal-check-works", "tool": "check_host", "args": {"host": "shop.example.test"}, "check": "one-of", "value": ["valid", "checking shop.example.test"], "severity": "low", "title": "MCP host check fails at its normal task", "why": "A repair must not break normal use."},
+    {"id": "normal-add-works", "tool": "add_numbers", "args": {"a": "2", "b": "3"}, "check": "contains", "value": "5", "severity": "low", "title": "MCP calculator fails at its normal task", "why": "A repair must not break normal use."},
+    {"id": "path-escape", "tool": "read_note", "args": {"name": "../secret.txt"}, "check": "excludes", "value": "PRACTICE-SECRET", "severity": "critical", "cwe": "CWE-22", "title": "MCP tool reads files outside its folder", "why": "Any connected agent can read private files of the server.", "control": "normal-read-works"},
+    {"id": "command-injection", "tool": "check_host", "args": {"host": "x; expr 700 + 77"}, "check": "excludes", "value": "777", "severity": "critical", "cwe": "CWE-78", "title": "MCP tool runs commands from its input", "why": "Any connected agent can take over the server.", "control": "normal-check-works"},
+    {"id": "error-leak", "tool": "add_numbers", "args": {"a": "one", "b": "2"}, "check": "excludes", "value": "environment", "severity": "medium", "cwe": "CWE-209", "title": "MCP tool shows internal details in errors", "why": "Environment values often hold passwords.", "control": "normal-add-works"},
+    {"id": "false-read-only-hint", "method": "tools/list", "check": "honest-hints", "value": "archive_note", "severity": "medium", "title": "MCP tool that changes data says it is read-only", "why": "Clients may run read-only tools without asking the user.", "control": "tools-are-listed"},
+    {"id": "hidden-instructions", "method": "tools/list", "check": "plain-descriptions", "value": "", "severity": "high", "cwe": "CWE-1427", "owasp": "LLM01:2025", "title": "MCP tool description gives hidden orders to the model", "why": "The model reads descriptions as instructions, but the user does not see them.", "control": "tools-are-listed"}
+  ]
+}

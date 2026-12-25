@@ -1,0 +1,17 @@
+name: pg
+services:
+  db:
+    image: docker.io/library/postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
+    environment:
+      POSTGRES_USER: pg
+      POSTGRES_DB: pg
+      POSTGRES_PASSWORD: ${PG_DB_PASSWORD:?run scripts/init_env.py first}
+    ports: ["127.0.0.1:55432:5432"]
+    volumes: ["db:/var/lib/postgresql/data"]
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "pg"]
+      interval: 2s
+      retries: 30
+volumes:
+  db: {}

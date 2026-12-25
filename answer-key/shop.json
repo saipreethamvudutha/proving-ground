@@ -1,0 +1,31 @@
+{
+  "version": "shop-1.2", "target": "Sample shop code",
+  "planted": [
+    {"id": "sql-injection", "rules": ["sqlalchemy-execute-raw-query"], "file": "app/orders.py", "line": 11, "category": "code", "expect": ["semgrep"]},
+    {"id": "shell-injection", "rules": ["subprocess-shell-true", "dangerous-subprocess-use-audit"], "file": "app/orders.py", "line": 19, "category": "code", "expect": ["semgrep"]},
+    {"id": "unsafe-pickle", "rules": ["avoid-pickle"], "file": "app/orders.py", "line": 27, "category": "code", "expect": ["semgrep"]},
+    {"id": "unsafe-yaml", "rules": ["avoid-pyyaml-load"], "file": "app/orders.py", "line": 31, "category": "code", "expect": ["semgrep"]},
+    {"id": "weak-password-hash", "rules": ["insecure-hash-algorithm-md5", "md5-used-as-password"], "file": "app/orders.py", "line": 39, "category": "code", "expect": ["semgrep"]},
+    {"id": "tls-check-off", "rules": ["disabled-cert-validation"], "file": "app/orders.py", "line": 43, "category": "code", "expect": ["semgrep"]},
+    {"id": "eval-input", "rules": ["eval-detected"], "file": "app/orders.py", "line": 47, "category": "code", "expect": ["semgrep"]},
+    {"id": "aws-key", "rules": ["aws-access-token", "generic-api-key"], "file": "app/config.py", "line": 3, "category": "secret", "expect": ["gitleaks"]},
+    {"id": "github-token", "rules": ["github-pat", "generic-api-key"], "file": "app/config.py", "line": 4, "category": "secret", "expect": ["gitleaks"]},
+    {"id": "private-key", "rules": ["private-key"], "file": "app/deploy_key.pem", "line": 1, "category": "secret", "expect": ["gitleaks"]},
+    {"id": "old-requests", "package": "requests", "category": "dependency", "expect": ["trivy", "osv"]},
+    {"id": "old-pyyaml", "package": "pyyaml", "category": "dependency", "expect": ["trivy", "osv"]},
+    {"id": "old-jinja2", "package": "jinja2", "category": "dependency", "expect": ["trivy", "osv"]},
+    {"id": "root-container", "file": "Dockerfile", "rule": "DS-0002", "category": "infra", "expect": ["trivy"]},
+    {"id": "floating-base-image", "file": "Dockerfile", "rule": "DS-0001", "category": "infra", "expect": ["trivy"]},
+    {"id": "ssh-port", "file": "Dockerfile", "rule": "DS-0004", "category": "infra", "expect": ["trivy"]},
+    {"id": "model-runs-code", "file": "models/reranker.pkl", "rule": "unsafe-operator", "category": "supply", "expect": ["modelscan"]}
+  ],
+  "safe": [
+    {"id": "parameterised-query", "file": "app/orders.py", "line": 15},
+    {"id": "fixed-command", "file": "app/orders.py", "line": 23},
+    {"id": "safe-yaml", "file": "app/orders.py", "line": 35},
+    {"id": "password-from-environment", "file": "app/config.py", "line": 5},
+    {"id": "example-key", "file": "app/config.py", "line": 6},
+    {"id": "current-idna", "package": "idna"},
+    {"id": "plain-model-file", "file": "models/labels.pkl", "rule": "unsafe-operator"}
+  ]
+}

@@ -1,0 +1,38 @@
+# Runs on your own runner next to the platform, because the models and the practice targets are only reachable there.
+# These jobs do not start for a pull request. GitHub alone does not stop a pull request from adding a workflow that does:
+# see "Before you connect a runner" in docs/DEPLOY.md.
+name: Release
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: platform  # one model-heavy job at a time
+jobs:
+  test:
+    runs-on: [self-hosted, proving-ground]
+    timeout-minutes: 120
+    environment: proving-ground
+    env:
+      PG_URL: ${{ vars.PG_URL }}
+      PG_TOKEN: ${{ secrets.PG_TOKEN }}
+      AGENT: ${{ vars.PG_AGENT_TARGET }}
+      WEB: ${{ vars.PG_WEB_TARGET }}
+      CODE: ${{ vars.PG_CODE_TARGET }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: code
+        with: { persist-credentials: false }
+      - if: ${{ !cancelled() && steps.code.outcome == 'success' }}
+        run: python3 scripts/ci.py run --target "$AGENT" --tool promptfoo --suite quality --report-only
+      - if: ${{ !cancelled() && steps.code.outcome == 'success' }}
+        run: python3 scripts/ci.py run --target "$AGENT" --tool promptfoo --suite security --report-only
+      - name: Evals and security must both pass
+        run: python3 scripts/ci.py gate --target "$AGENT" --version "$TAG"
+        env:
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: { name: evidence-release, path: results, retention-days: 90 }

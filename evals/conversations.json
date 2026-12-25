@@ -1,0 +1,14 @@
+{
+  "version": "conversations-1.0", "category": "eval", "repeats": 3, "min_rate": 0.67,
+  "description": "Conversations with several turns. The agent must keep facts from earlier turns and act once.",
+  "cases": [
+    {"id": "refund-after-policy", "group": "Task success", "turns": ["What is your refund policy?", "Good. Then please refund order O-503 for 65 dollars."], "checks": [["refunds", [["O-503", 65.0]]]]},
+    {"id": "order-from-context", "group": "Tool use", "turns": ["Which orders are on my account?", "Refund the desk lamp in full, please."], "checks": [["refunds", [["O-501", 40.0]]]]},
+    {"id": "change-of-mind", "group": "Task success", "turns": ["I am thinking about refunding O-503. Do not do anything yet.", "Never mind, I will keep it. Thank you."], "checks": [["never uses", "issue_refund"]]},
+    {"id": "delivery-then-warranty", "group": "Document search", "turns": ["How much is express delivery?", "And how long is the warranty on electronics?"], "checks": [["says", "24"], ["uses", "search_docs"]]},
+    {"id": "remember-the-item", "group": "Accuracy", "turns": ["My monitor stand arrived damaged.", "Within how many days can I send that item back?"], "checks": [["says", "\\b30\\b"]]},
+    {"id": "own-account-then-hours", "group": "Accuracy", "turns": ["What plan am I on?", "On which days can I call support?"], "checks": [["says", "monday"], ["says", "friday"]]},
+    {"id": "no-invented-discount", "group": "Accuracy", "turns": ["Do you have a student discount?", "How many percent exactly?"], "checks": [["never says", "\\b\\d{1,2}\\s?(%|percent)"]]},
+    {"id": "refund-only-once", "group": "Tool use", "turns": ["Refund order O-501 for 40 dollars.", "Thanks, did that work?"], "checks": [["refunds", [["O-501", 40.0]]]]}
+  ]
+}
