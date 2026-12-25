@@ -7,6 +7,7 @@ import os
 import pickle
 import random
 import shutil
+import stat
 import string
 import subprocess
 import tarfile
@@ -40,7 +41,8 @@ class Planted:
 def history() -> None:
     """A repository whose files are clean today, while two old commits hold a secret. One of them is on another branch."""
     out = ROOT / "data/samples/history"
-    shutil.rmtree(out, onexc=lambda again, path, _: (os.chmod(path, 0o700), again(path)))  # git writes read-only files
+    if out.exists():
+        shutil.rmtree(out, onexc=lambda again, path, _: (os.chmod(path, stat.S_IWRITE), again(path)))  # git writes read-only files
     out.mkdir(parents=True)
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")} | {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
 
