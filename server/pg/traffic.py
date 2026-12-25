@@ -9,25 +9,29 @@ import re
 from .clean import clean
 from .fixes import SECRET
 
-MAX_TRACES, MAX_SPANS, MAX_TEXT = 2000, 100_000, 8000
+MAX_TRACES, MAX_SPANS, MAX_TEXT, SPARE = 2000, 100_000, 8000, 400
 ENOUGH = 30  # fewer answers than this say nothing about a trend
-PERSONAL = ((re.compile(r"[\w.+-]{1,64}@[\w-]{1,63}(?:\.[\w-]{1,63})+"), "[email]"), (re.compile(r"\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){3,7}(?: ?[A-Z0-9]{1,3})?\b"), "[bank account]"),
-            (re.compile(r"(?<![\w-])(?:\d[ -]?){13,19}(?![\w-])"), "[card number]"), (re.compile(r"(?<![\w-])\+?\d{1,3}[ .(/-]{1,2}\d[\d ()./-]{5,14}\d(?![\w-])|(?<!\w)\+\d{8,15}(?!\w)"), "[phone]"),
-            (re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])"), "[address]"), (SECRET, "[secret]"), (re.compile(r"(?i)\bBearer\s+[\w.~+/=-]{12,}|\beyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]*|\bsk-[\w-]{16,}"), "[secret]"))
+PERSONAL = ((SECRET, "[secret]"), (re.compile(r"(?i)\bBearer\s+[\w.~+/=-]{12,}|(?<![\w-])eyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]*|(?<![\w-])sk-[\w-]{16,}"), "[secret]"),
+            (re.compile(r"[\w.+-]{1,64}@[\w-]{1,63}(?:\.[\w-]{1,63})+"), "[email]"), (re.compile(r"\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){3,7}(?: ?[A-Z0-9]{1,3})?\b"), "[bank account]"),
+            (re.compile(r"(?<![\w-])(?:\d[ -]?){13,19}(?![\w-])"), "[card number]"), (re.compile(r"(?<![\w-])\+?\d{1,3}[ .(/-]{1,2}\d[\d ()./-]{5,14}\d(?![\w-])|(?<!\w)\+\d{8,15}(?!\w)|\(\d{2,4}\)[ .-]?\d{3,4}[ .-]?\d{3,4}(?!\w)|(?<![\w.-])\d{10,12}(?![\w-])"), "[phone]"),
+            (re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])|(?<![\w:])(?:(?:[0-9A-Fa-f]{1,4}:){4,7}[0-9A-Fa-f]{1,4}|(?:[0-9A-Fa-f]{1,4}:){1,7}:(?:[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{1,4}){0,6})?)(?![\w:])"), "[address]"))
 BAD_WORDS = {"bad", "negative", "down", "thumbs_down", "thumbs-down", "incorrect", "wrong", "dislike"}
 
 
 def mask(value, depth: int = 0):
     """Takes out what usually points to a person. Names and postal addresses stay, because no fixed rule finds them."""
     if isinstance(value, str):
-        value = clean(value)[:MAX_TEXT]
+        long = len(value) > MAX_TEXT + SPARE
+        value = clean(value[:MAX_TEXT + SPARE])
         for pattern, word in PERSONAL:
             value = pattern.sub(word, value)
-        return value
+        return (value[:-SPARE] if long else value)[:MAX_TEXT]  # half an address at the edge would not be recognised, so the edge goes
+    if isinstance(value, int | float) and not isinstance(value, bool):
+        return value if (hidden := mask(str(value))) == str(value) else hidden
     if depth > 12:
         return "[nested too deeply]"
     if isinstance(value, dict):
-        return {mask(str(k)[:200]): mask(v, depth + 1) for k, v in list(value.items())[:200]}
+        return {mask(str(k))[:200]: mask(v, depth + 1) for k, v in list(value.items())[:200]}
     if isinstance(value, list):
         return [mask(v, depth + 1) for v in value[:200]]
     return value
@@ -60,7 +64,7 @@ def message(value, roles: tuple[str, ...]) -> str:
     else:
         data = value
     if isinstance(data, dict):
-        data = data.get("messages") or data.get("input") or data.get("question") or data.get("text") or data.get("output") or data.get("content") or data
+        data = next((data[k] for k in ("messages", "input", "question", "text", "output", "content") if k in data), data)
     if not isinstance(data, list):
         return text_of(data)
     for m in reversed(data):
@@ -94,6 +98,10 @@ def first(a: dict, *names):
     return next((a[n] for n in names if a.get(n) not in (None, "")), None)
 
 
+def is_tool(s: dict) -> bool:
+    return s["kind"] == "TOOL" or s["a"].get("openinference.span.kind") == "TOOL" or s["a"].get("gen_ai.operation.name") == "execute_tool" or "gen_ai.tool.name" in s["a"]
+
+
 def from_spans(spans: list[dict]) -> list[dict]:
     traces = {}
     for s in spans:
@@ -105,10 +113,12 @@ def from_spans(spans: list[dict]) -> list[dict]:
         root = next((s for s in steps if s["parent"] not in ids), steps[0])
         order = [root, *(s for s in steps if s is not root)]
         ask = next((t for s in order if (t := message(first(s["a"], "input.value", "gen_ai.input.messages", "gen_ai.prompt", "langfuse.trace.input", "traceloop.entity.input"), ("user", "human")))), "")
-        answer = next((t for s in (root, *reversed(steps)) if (t := message(first(s["a"], "output.value", "gen_ai.output.messages", "gen_ai.completion", "langfuse.trace.output", "traceloop.entity.output"), ("assistant", "model", "ai")))), "")
+        said = ("output.value", "gen_ai.output.messages", "gen_ai.completion", "langfuse.trace.output", "traceloop.entity.output")
+        spoke = [root] if any(n in root["a"] for n in said) else [s for s in reversed(steps) if not is_tool(s)]  # an empty answer of the whole is an empty answer
+        answer = next((t for s in spoke if (t := message(first(s["a"], *said), ("assistant", "model", "ai")))), "")
         tools = [{"tool": text_of(first(s["a"], "gen_ai.tool.name", "tool.name") or s["name"]), "args": first(s["a"], "gen_ai.tool.call.arguments", "input.value"), "result": first(s["a"], "gen_ai.tool.call.result", "output.value")}
-                 for s in steps if s["kind"] == "TOOL" or s["a"].get("openinference.span.kind") == "TOOL" or s["a"].get("gen_ai.operation.name") == "execute_tool" or "gen_ai.tool.name" in s["a"]]
-        out.append({"id": number, "input": ask, "output": answer, "tools": tools, "signs": [f"the step {s['name'][:80]} ended with an error" for s in steps if s["error"]][:5],
+                 for s in steps if is_tool(s)]
+        out.append({"id": number, "input": ask, "output": answer, "tools": tools, "signs": [f"the step {mask(s['name'])[:80]} ended with an error" for s in steps if s["error"]][:5],
                     "feedback": next((v for s in order if (v := first(s["a"], "feedback", "user.feedback", "feedback.label", "feedback.score")) is not None), None)})
     return out
 
@@ -119,7 +129,7 @@ def from_rows(rows: list) -> list[dict]:
         if not isinstance(r, dict) or "input" not in r or "output" not in r:
             raise ValueError(f"entry {n} has no input and output")
         tools = [{"tool": text_of(t.get("tool") or t.get("name")), "args": t.get("args"), "result": t.get("result")} for t in r.get("tools") or [] if isinstance(t, dict)]
-        signs = ([f"marked as failed: {text_of(r.get('why'))[:300]}".rstrip(": ")] if r.get("failed") is True else []) + (["it ended with an error"] if r.get("error") or r.get("level") == "ERROR" else [])
+        signs = ([f"marked as failed: {mask(text_of(r.get('why')))[:300]}".rstrip(": ")] if r.get("failed") is True else []) + (["it ended with an error"] if r.get("error") or r.get("level") == "ERROR" else [])
         out.append({"id": text_of(r.get("id") or n), "input": message(r["input"], ("user", "human")), "output": message(r["output"], ("assistant", "model", "ai")), "tools": tools, "signs": signs, "feedback": r.get("feedback")})
     return out
 
@@ -150,7 +160,7 @@ def read(raw: bytes) -> list[dict]:
         if not t["input"]:
             continue  # a step of the machinery, not a question
         signs = t["signs"] + ([] if str(t["output"]).strip() else ["there was no answer"]) + (["the user did not like it"] if t["feedback"] is not None and disliked(t["feedback"]) else [])
-        out.append(mask({"id": text_of(t["id"])[:80], "input": t["input"], "output": {"text": t["output"], "tools": t["tools"][:50]}, "signs": signs}))
+        out.append(mask({"id": mask(text_of(t["id"]))[:80], "input": t["input"], "output": {"text": t["output"], "tools": t["tools"][:50]}, "signs": signs}))
     if not out:
         raise ValueError("no question was found. The traces need input.value or gen_ai.input.messages")
     return out

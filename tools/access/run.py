@@ -115,8 +115,8 @@ for path in reads:
     for owner, other, key, stranger in (("first", "second", first, second), ("second", "first", second, first)):
         for n in [n for n in ids[owner] if n not in ids[other]][:MOST_THINGS]:
             place = base + path.replace("{" + names[0] + "}", urllib.parse.quote(n, safe=""))
-            (own, mine), (code, got), (visitor, _) = ask(place, key), ask(place, stranger), ask(place)
-            row["tried"].append({"owner": owner, "id": n, "own": own, "other": code, "visitor": visitor, "same": bool(mine) and mine == got,
+            (own, mine), (code, got), (visitor, open_) = ask(place, key), ask(place, stranger), ask(place)
+            row["tried"].append({"owner": owner, "id": n, "own": own, "other": code, "visitor": visitor, "same": bool(mine) and mine == got, "visitor_same": bool(mine) and mine == open_,
                                  "bytes": len(got), "sha256": hashlib.sha256(got).hexdigest()})
     if not row["tried"]:
         row["note"] = "no account has a thing here that the other one does not have"

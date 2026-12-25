@@ -75,11 +75,18 @@ function Repair({ f, reload }: { f: FindingDetail; reload: () => Promise<unknown
   const act = async (path: string, body: unknown = {}) => { setBusy(true); try { await post(path, body); setNote(""); setOwn(null); await box.reload(); await reload(); } catch (e) { setNote(message(e)); } setBusy(false); };
   const d = box.data, now = d?.fixes[0], live = !!now && !["done", "rejected", "failed"].includes(now.state), todo = ["New", "Confirmed", "Assigned"].includes(f.status);
   if (!d || (!d.possible && !now)) return null;
-  const lines = (text: string, sign: string) => text.split("\n").slice(0, text.endsWith("\n") ? -1 : undefined).map((x, i) => <span key={sign + i} className={sign === "+" ? "add" : "del"}>{sign} {x}{"\n"}</span>);
+  const split = (text: string) => text.split("\n").slice(0, text.endsWith("\n") || !text ? -1 : undefined);
+  const change = (old: string, fresh: string) => {  // lines that stay the same are shown once
+    const a = split(old), b = split(fresh); let i = 0, j = 0;
+    while (i < Math.min(a.length, b.length) && a[i] === b[i]) i++;
+    while (j < Math.min(a.length, b.length) - i && a[a.length - 1 - j] === b[b.length - 1 - j]) j++;
+    const show = (rows: string[], sign: string, look?: string) => rows.map((x, n) => <span key={`${sign}${look}${n}`} className={look}>{sign} {x}{"\n"}</span>);
+    return <>{show(a.slice(0, i), " ", "same")}{show(a.slice(i, a.length - j), "-", "del")}{show(b.slice(i, b.length - j), "+", "add")}{show(a.slice(a.length - j), " ", "end")}</>;
+  };
   const at = f.location.match(/^(.*):(\d+)$/), blank = { file: at?.[1] ?? f.location.split(":")[0], first: at?.[2] ?? "1", last: at?.[2] ?? "1", new: "", why: "" };
   return <Panel title="Repair">{!now && <p>Get a suggested change. The scanner tries it on a copy first. Your files stay as they are.</p>}
     {now && <div aria-live="polite"><p><Tag tone={now.state === "failed" ? "bad" : now.state === "ready" ? "good" : now.state === "rejected" ? "wait" : "busy"}>{cap(now.state)}</Tag> {STEP[now.state]}.{now.note && ` ${cap(now.note)}.`}</p>
-      {now.new || now.old ? <><p className="dim">{AUTHOR[now.source]}. {now.why}</p><p className="mono">{now.file}, {now.first === now.last ? `line ${now.first}` : `lines ${now.first} to ${now.last}`}</p><pre className="diff" tabIndex={0} aria-label="The change. Minus: removed, plus: added">{lines(now.old, "-")}{lines(now.new, "+")}</pre></> : null}
+      {now.new || now.old ? <><p className="dim">{AUTHOR[now.source]}. {now.why}</p><p className="mono">{now.file}, {now.first === now.last ? `line ${now.first}` : `lines ${now.first} to ${now.last}`}</p><pre className="diff" tabIndex={0} aria-label="The change. Minus: removed, plus: added">{change(now.old, now.new)}</pre></> : null}
       <p className="btns">{now.draft_run_id && <a href={`#/run/${now.draft_run_id}`}>Suggestion, run {now.draft_run_id}</a>}{now.check_run_id && <a href={`#/run/${now.check_run_id}`}>Test on a copy, run {now.check_run_id}</a>}{now.retest_run_id && <a href={`#/run/${now.retest_run_id}`}>Test of the merged code, run {now.retest_run_id}</a>}{now.link && <Out href={now.link}>Pull request</Out>}{now.decided_by && <span>Decided by {now.decided_by}</span>}</p></div>}
     <div className="btns">
       {now?.state === "ready" && may("reviewer") && d.pull_requests && <button className="btn primary" disabled={busy} onClick={() => void act(`/api/fixes/${now.id}/approve`)}>Approve and open a pull request</button>}

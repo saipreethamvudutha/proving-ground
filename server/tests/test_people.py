@@ -145,3 +145,13 @@ def test_a_refusal_counts_only_when_the_key_works(tmp_path, change, broken):
     seen = {"with": no | {"status": 200, "tools": 5}, "without": no, "wrong": no, "foreign": no}
     (tmp_path / "access.json").write_text(json.dumps({k: v | change.get(k, {}) for k, v in seen.items()}))
     assert bool(CONNECTORS["mcp-access"].collect(SimpleNamespace(params={}), tmp_path).broken) is broken
+
+
+def test_an_empty_list_blames_nobody_and_one_header_can_not_do_both(tmp_path, monkeypatch):
+    no = {"status": 200, "step": "tools/list", "tools": 0, "asks": ""}
+    (tmp_path / "access.json").write_text(json.dumps({"with": no | {"tools": 5}, "without": no, "wrong": no, "foreign": no}))
+    assert all(c.passed for c in CONNECTORS["mcp-access"].collect(SimpleNamespace(params={}), tmp_path).cases)
+    monkeypatch.setattr(settings, "agent_users", {"http://127.0.0.1:9": ("Authorization: a1", "authorization: b1")})
+    monkeypatch.setattr(settings, "target_keys", {"http://127.0.0.1:9": "Authorization: Bearer x"})
+    with pytest.raises(keys.SignInFailed, match="same header"), keys.door(SimpleNamespace(kind="agent", base_url="http://127.0.0.1:9"), SimpleNamespace(tool="agent-users", params={})):
+        pass

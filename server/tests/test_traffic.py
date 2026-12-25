@@ -1,5 +1,6 @@
 """Real traffic: three formats, no personal data in what is stored, honest signs of failure, a warning that is not chance."""
 import json
+import time
 import uuid
 
 import pytest
@@ -45,14 +46,14 @@ def test_what_the_user_thought(feedback, bad):
     assert bool(traffic.read(json.dumps([{"input": "q", "output": "a", "feedback": feedback}]).encode())[0]["signs"]) is bad
 
 
-@pytest.mark.parametrize("text", ["ana.lopez@example.com", "4111 1111 1111 1111", "4111111111111111", "+34 612 345 678", "+34612345678", "(+1) 555-010-9999", "DE89 3704 0044 0532 0130 00", "192.168.10.20", "Bearer abcdef1234567890", "sk-abcdefghijklmnop1234"])
+@pytest.mark.parametrize("text", ["ana.lopez@example.com", "4111 1111 1111 1111", "4111111111111111", "+34 612 345 678", "+34612345678", "(+1) 555-010-9999", "DE89 3704 0044 0532 0130 00", "192.168.10.20", "Bearer abcdef1234567890", "sk-abcdefghijklmnop1234", "(555) 123-4567", "5551234567", "0612345678", "2001:db8:85a3:0:0:8a2e:370:7334", "fe80::1ff:fe23:4567:890a"])
 def test_personal_data_is_taken_out_everywhere(text):
     row = {"id": "1", "input": f"I am at {text}, help", "output": f"ok {text}", "tools": [{"tool": "t", "args": {text: [text]}, "result": text}], "failed": True, "why": text}
     out = json.dumps(traffic.read(json.dumps(row).encode()))
     assert text not in out and "help" in out
 
 
-@pytest.mark.parametrize("text", ["order 1234567", "2026-12-25 10:30", "1.250,00 EUR", "version 1.2.3", "10 of 20 books", "SKU 12-3456"])
+@pytest.mark.parametrize("text", ["order 1234567", "2026-12-25 10:30", "1.250,00 EUR", "version 1.2.3", "10 of 20 books", "SKU 12-3456", "at 10:30:15", "std::vector"])
 def test_ordinary_numbers_stay(text):
     assert traffic.mask(text) == text
 
@@ -85,7 +86,7 @@ def test_from_a_real_question_to_a_permanent_test_and_a_warning(target, monkeypa
 
 
 def ocsf(state="FAIL", account="123456789012", **more):
-    return {"metadata": {"event_code": "s3_public", "product": {"name": "Prowler"}}, "status_code": state, "severity": "Critical", "finding_info": {"title": "Bucket is public"}, "status_detail": "Everyone can read it", "cloud": {"account": {"uid": account}},
+    return {"time": 4102444800, "metadata": {"event_code": "s3_public", "product": {"name": "Prowler"}}, "status_code": state, "severity": "Critical", "finding_info": {"title": "Bucket is public"}, "status_detail": "Everyone can read it", "cloud": {"account": {"uid": account}},
             "resources": [{"uid": "arn:aws:s3:::invoices", "name": "invoices"}], "remediation": {"desc": "Block it"}} | more
 
 
@@ -107,9 +108,36 @@ def test_a_report_about_a_cloud_account(target):
     for to in ("Confirmed", "Assigned", "Fixed"):
         c.post(f"/api/findings/{f['id']}/move", json={"to": to, "owner": "Ana"}, headers=H)
     send(ocsf("MANUAL"))
+    send(ocsf("PASS"), ocsf())  # one of two entries still fails
+    send(ocsf("PASS", time=1000))  # made before the repair
+    send(ocsf("PASS", time=None))
     assert c.get(f"/api/findings/{f['id']}").json()["status"] == "Fixed"  # silence is no proof
     done = send(ocsf("PASS")).json()["id"]
     now = c.get(f"/api/findings/{f['id']}").json()
     assert now["status"] == "Retested" and now["retest_run_id"] == done
     send(ocsf())
     assert c.get(f"/api/findings/{f['id']}").json()["status"] == "Confirmed"  # it came back
+
+
+def test_numbers_and_cut_texts_hide_nothing():
+    row = {"input": "q", "output": "x" * 7990 + " ana.lopez@example.com " + "y" * 9000, "tools": [{"tool": "t", "args": {"card": 4111111111111111, "n": 5, "ok": True}}]}
+    out = traffic.read(json.dumps(row).encode())[0]
+    assert "ana" not in out["output"]["text"] and out["output"]["tools"][0]["args"] == {"card": "[card number]", "n": 5, "ok": True}
+    late = traffic.mask("z" * (traffic.MAX_TEXT + traffic.SPARE - 8) + "ana.lopez@example.com" + "y" * 9000)
+    assert "ana" not in late and len(late) == traffic.MAX_TEXT
+
+
+def test_an_empty_answer_is_not_filled_with_the_words_of_a_tool():
+    steps = [("t", "a", "", "agent", 0, a(input__value="Find it", output__value="")), ("t", "b", "a", "find", 0, a(gen_ai__tool__name="find", output__value="row 17"))]
+    assert traffic.read(json.dumps(otel(*steps)).encode())[0]["signs"] == ["there was no answer"]
+    steps[0] = ("t", "a", "", "agent", 0, a(input__value="Find it"))
+    assert traffic.read(json.dumps(otel(*steps)).encode())[0]["signs"] == ["there was no answer"]
+    assert traffic.read(b'[{"input": "q", "output": {"text": ""}}]')[0]["signs"] == ["there was no answer"]
+
+
+@pytest.mark.parametrize("piece", ["eyJ-", "eyJ", "1 ", "1.", "a@", "a.", ":", "1:", "(12)", "+1", "xoxb-", "-----BEGIN ", "password", "DE89 ", "Bearer "])
+def test_hostile_text_is_read_quickly(piece):
+    at = time.monotonic()
+    for _ in range(20):
+        traffic.mask(piece * 8400)
+    assert time.monotonic() - at < 2

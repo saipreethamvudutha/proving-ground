@@ -110,7 +110,7 @@ class McpAccess(Ours):
             if a["status"] == 0 or a["status"] >= 500 or a["status"] == 429:
                 lost.append(check)
                 continue
-            bad = a["tools"] is not None
+            bad = bool(a["tools"])  # an empty list tells a stranger nothing
             cases.append(Case(check, not bad, {"rule": check, "message": title if bad else "Refused", "output": f"status {a['status']} at {a['step']}" + (f", {a['tools']} tools shown" if bad else "")}, "access.json",
                               finding=finding("mcp-access", check, title, severity, why, cwe, "Sign-in of the server")))
         quiet = seen["without"]["status"] == 401 and "resource_metadata" not in seen["without"]["asks"]

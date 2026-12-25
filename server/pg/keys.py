@@ -226,6 +226,8 @@ def door(target: Target, run: Run | None = None):
     if run is not None:
         run.user_header = ""
     if tool == "agent-users" and (users := users_of(target.base_url)):
+        if key and key[0].lower() == users[0].lower():
+            raise SignInFailed("PG_AGENT_USERS and PG_TARGET_KEYS use the same header, so both users would be the same one")
         always, key, marks, run.user_header = key, users[:2], {STAND_IN: users[1], SECOND: users[2]}, users[0]
     elif tool == "mcp-access" and key:
         marks, run.user_header = {STAND_IN: key[1]}, key[0]

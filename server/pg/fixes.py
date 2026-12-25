@@ -34,6 +34,8 @@ MAX_SNAPSHOT, MAX_FILES = 500 * 1048576, 50_000
 BUSY, WAITING = ("drafting", "checking"), ("approved", "open", "merged")
 SECRET = re.compile(r"AKIA[0-9A-Z]{16}|gh[pousr]_\w{20,}|-----BEGIN [A-Z ]*PRIVATE|xox[abpr]-\S{10,}|(?i:password|passwd|secret|token|api_?key)[\"']?\s*[:=]\s*[\"'][^\"'\s{}$]{8,}[\"']")
 
+HIDDEN = re.compile("[\u061c\u200b\u200e\u200f\u202a-\u202e\u2060\u2066-\u2069]")
+
 
 class NoFix(Exception):
     """This change can not be made. The text is shown to the person."""
@@ -88,8 +90,30 @@ def applied(data: bytes, fix) -> bytes:
     return "".join([*lines[:fix.first - 1], new.replace("\n", end), *lines[fix.last:]]).encode("utf-8")
 
 
+def widened(data: bytes, first: int, last: int, new: str) -> tuple[int, int, str, str]:
+    """The same change with up to three lines around it, because tools that apply a patch look for them. Lines with a secret stay out."""
+    count, new = len(data.decode("utf-8").splitlines()), new.replace("\r\n", "\n")
+    a, b = max(1, first - 3), min(count, last + 3)
+    before, after = cut(data, a, first - 1) if a < first else "", cut(data, last + 1, b) if b > last else ""
+    if SECRET.search(before):
+        a, before = first, ""
+    if SECRET.search(after):
+        b, after = last, ""
+    if after and new and not new.endswith("\n"):
+        new += "\n"
+    return a, b, cut(data, a, b), before + new + after
+
+
 def diff(fix) -> str:
-    return "".join(difflib.unified_diff(fix.old.splitlines(keepends=True), fix.new.splitlines(keepends=True), f"a/{fix.file}", f"b/{fix.file}", n=3)).replace("@@ -1", f"@@ -{fix.first}", 1).replace(" +1", f" +{fix.first}", 1)
+    """A patch in the usual form, with the line numbers of the whole file."""
+    old, new = fix.old, fix.new
+    if new and old.endswith("\n") and not new.endswith("\n"):
+        new += "\n"  # as in `applied`
+    out = []
+    for line in difflib.unified_diff(old.splitlines(keepends=True), new.splitlines(keepends=True), f"a/{fix.file}", f"b/{fix.file}", n=3):
+        line = re.sub(r"^@@ -(\d+)(,\d+)? \+(\d+)(,\d+)? @@", lambda m: f"@@ -{int(m[1]) + fix.first - 1}{m[2] or ''} +{int(m[3]) + fix.first - 1}{m[4] or ''} @@", line)
+        out.append(line if line.endswith("\n") else line + "\n\\ No newline at end of file\n")
+    return "".join(out)
 
 
 def acceptable(old: str, new: str) -> None:
@@ -97,6 +121,8 @@ def acceptable(old: str, new: str) -> None:
         raise NoFix("the change is too large")
     if new.strip() == old.strip():
         raise NoFix("the change changes nothing")
+    if HIDDEN.search(new) or HIDDEN.search(old):
+        raise NoFix("these lines hold invisible characters that change the order of the text, so what you see may not be what is there")
     if SECRET.search(old) or SECRET.search(new):
         raise NoFix("these lines hold something that looks like a secret. It is not stored here. Replace the secret, and change the file by hand")
 
@@ -186,16 +212,23 @@ def ask(method: str, path: str, ok=(200, 201), **kw) -> httpx.Response:
 
 def publish(fix: Fix, f: Finding, repo: Repo) -> tuple[int, str]:
     """Branch, commit and pull request. It never merges and never touches another branch."""
-    root, branch = f"/repos/{repo.name}", f"proving-ground/fix-{fix.id}"
+    root, branch = f"/repos/{repo.name}", branch_of(fix)
     path = "/".join(p for p in (repo.folder.strip("/"), fix.file) if p)
     if any(p in ("", ".", "..") for p in path.split("/")) or re.search(r"[?#%\\\x00-\x1f]", path):
         raise NoFix("the name of this file can not be used in an address")
     head = ask("GET", f"{root}/git/ref/heads/{repo.branch}").json()["object"]["sha"]
     ask("POST", f"{root}/git/refs", ok=(201, 422), json={"ref": f"refs/heads/{branch}", "sha": head})  # 422: it is there from the last try
+    start = ask("GET", f"{root}/compare/{repo.branch}...{branch}").json()["merge_base_commit"]["sha"]
+    changed = applied(base64.b64decode(ask("GET", f"{root}/contents/{path}", params={"ref": start}).json()["content"]), fix)
     now = ask("GET", f"{root}/contents/{path}", params={"ref": branch}).json()
-    data = base64.b64decode(now["content"])
-    if sha(data) != sha(changed := applied_or(data, fix)):
+    if (there := sha(base64.b64decode(now["content"]))) != sha(changed):
+        if there != fix.sha256:
+            raise NoFix(f"the branch {branch} holds something else")
         ask("PUT", f"{root}/contents/{path}", json={"message": f"Fix finding {f.id}: {one_line(f.title)}", "content": base64.b64encode(changed).decode(), "sha": now["sha"], "branch": branch})
+    # Only what a person approved may go into the request, whoever made the branch.
+    seen = ask("GET", f"{root}/compare/{repo.branch}...{branch}").json()["files"]
+    if [(x["filename"], x["sha"]) for x in seen] != [(path, hashlib.sha1(b"blob %d\0" % len(changed) + changed, usedforsecurity=False).hexdigest())]:
+        raise NoFix(f"the branch {branch} holds more than the approved change")
     from .notify import plain
     body = f"Suggested by Proving Ground for finding {f.id} and approved by a person there.\n\n{plain(fix.why)}\n\nThe scanner no longer finds the problem in a copy with this change. No other test was run.\n\n{settings.public_url}/#/finding/{f.id}"
     r = ask("POST", f"{root}/pulls", ok=(201, 422), json={"title": plain(f"Fix: {one_line(f.title)}")[:250], "head": branch, "base": repo.branch, "body": body})
@@ -207,18 +240,9 @@ def publish(fix: Fix, f: Finding, repo: Repo) -> tuple[int, str]:
     return int(r.json()["number"]), str(r.json()["html_url"])
 
 
-def applied_or(data: bytes, fix: Fix) -> bytes:
-    """The branch holds the change already when an earlier try got that far."""
-    if sha(data) != fix.sha256 and cut_safe(data, fix.first, fix.first + max(fix.new.count("\n") - 1, 0)).strip() == fix.new.strip():
-        return data
-    return applied(data, fix)
-
-
-def cut_safe(data: bytes, first: int, last: int) -> str:
-    try:
-        return cut(data, first, last)
-    except (NoFix, UnicodeDecodeError):
-        return ""
+def branch_of(fix: Fix) -> str:
+    """The same after a crash, and another one for another change with the same number, for example after a restore."""
+    return f"proving-ground/fix-{fix.id}-{sha(f'{fix.sha256}{fix.first}{fix.new}{fix.created_at}'.encode())[:10]}"
 
 
 def one_line(text: str) -> str:

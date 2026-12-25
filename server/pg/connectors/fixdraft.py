@@ -2,7 +2,7 @@
 import json
 
 from ..config import ROOT, settings
-from ..fixes import DRAFT, NoFix, cut, read, sha
+from ..fixes import DRAFT, NoFix, read, sha, widened
 from .base import Case, Outcome
 from .sandboxed import Sandboxed
 from .scanners import source_folder
@@ -40,9 +40,9 @@ class FixDraft(Sandboxed):
         data = job["text"].encode("utf-8")
         try:
             first, last, new, why = int(draft["first"]), int(draft["last"]), str(draft["new"]), str(draft["why"])
-            old = cut(data, first, last)
+            first, last, old, new = widened(data, first, last, new)
         except (NoFix, KeyError, ValueError, TypeError):
             return Outcome([], broken="the suggestion does not fit the file")
         out = Outcome([Case("A change was suggested", True, {"file": job["file"], "lines": f"{first} to {last}", "note": "A suggestion is no repair. Look at the finding for the change and its test"}, "console.log")])
-        out.draft = {"file": job["file"], "first": first, "last": last, "old": old, "new": new.replace("\r\n", "\n"), "why": why, "sha256": sha(data)}
+        out.draft = {"file": job["file"], "first": first, "last": last, "old": old, "new": new, "why": why, "sha256": sha(data)}
         return out

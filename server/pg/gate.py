@@ -47,7 +47,7 @@ def counts_as_evidence(run: Run) -> tuple[bool, str]:
         return False, f"Rejected by {run.reviewed_by}"
     if run.status not in ("passed", "failed"):
         return False, "The run has no valid result"
-    if run.tool == "sarif-import" and run.review != "accepted":
+    if run.tool in ("sarif-import", "traffic-import") and run.review != "accepted":
         return False, "Imported from a file and not reviewed yet"
     if run.trigger == "Dashboard" and run.review != "accepted":
         return False, "Started by hand and not reviewed yet"

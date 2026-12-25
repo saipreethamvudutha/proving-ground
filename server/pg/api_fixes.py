@@ -86,9 +86,10 @@ def own(finding_id: Id, body: Own, me: Me, s: DbSession = Db):
         old, new = fixes.cut(data, body.first, body.last), body.new.replace("\r\n", "\n")
         new = new if new.endswith("\n") or not new else new + "\n"
         fixes.acceptable(old, new)
+        first, last, old, new = fixes.widened(data, body.first, body.last, new)
     except (fixes.NoFix, ValueError) as exc:
         raise HTTPException(409, str(exc)) from None
-    fix = Fix(project_id=f.project_id, finding_id=f.id, source="person", state="checking", created_by=me.name, created_by_id=me.user_id or me.behalf_of, file=clean(body.file), first=body.first, last=body.last, old=old, new=clean(new), why=clean(body.why), sha256=fixes.sha(data))
+    fix = Fix(project_id=f.project_id, finding_id=f.id, source="person", state="checking", created_by=me.name, created_by_id=me.user_id or me.behalf_of, file=clean(body.file), first=first, last=last, old=old, new=clean(new), why=clean(body.why), sha256=fixes.sha(data))
     s.add(fix)
     s.flush()
     fixes.try_it(s, fix, me.trigger, me.name, me.user_id or me.behalf_of)

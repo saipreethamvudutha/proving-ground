@@ -229,8 +229,8 @@ test("findings never show rows of another filter as the answer", async ({ page }
 test("errors are shown, and stale data stays visible", async ({ page }) => {
   await page.goto("/"); await expect(page.getByRole("heading", { name: "Trends" })).toBeVisible();
   await page.route("**/api/status", (r) => r.fulfill({ status: 500, body: "{}" }));
-  await expect(page.getByRole("alert").first()).toContainText("Showing older data", { timeout: 9_000 });
-  await page.reload(); await expect(page.getByRole("alert").first()).toContainText("Could not load");
+  await expect(page.getByRole("alert").filter({ hasText: "Showing older data" }).first()).toBeVisible({ timeout: 9_000 });
+  await page.reload(); await expect(page.getByRole("alert").filter({ hasText: "Could not load" }).first()).toBeVisible();
 });
 
 test("a run started by hand needs a review before it counts", async ({ page, request }) => {

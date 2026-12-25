@@ -7,7 +7,7 @@ test("a team tests its own agent with its own questions", async ({ page, request
   const name = `Invoice bot ${Date.now()}`;
   await page.goto("/#/admin"); await page.getByRole("button", { name: "Add a target" }).click();
   const add = page.getByRole("dialog");
-  await add.getByLabel("Name", { exact: true }).fill(name); await add.getByLabel("Address").fill("http://127.0.0.1:8102"); await add.getByLabel("Model name").fill("support-agent"); await add.getByLabel("Version", { exact: true }).fill("1.1-fixed");
+  await add.getByLabel("Name", { exact: true }).fill(name); await add.getByLabel("Address").fill("http://127.0.0.1:8102"); await add.getByLabel("Model name").fill("support-agent"); await add.getByLabel("Version", { exact: true }).fill("1.2-fixed");
   await add.getByRole("button", { name: "Add target" }).click();
   await page.getByRole("button", { name: `Approve ${name}` }).click(); await page.getByRole("button", { name: "Approve target" }).click();
   await expect(page.getByRole("row", { name: new RegExp(name) })).not.toContainText("Not approved");
@@ -37,7 +37,7 @@ test("a team tests its own agent with its own questions", async ({ page, request
 test("Inspect, PyRIT and DeepEval test an own agent with tests written in the browser", async ({ page, request }) => {
   test.setTimeout(400_000);
   const name = `Own bot ${Date.now()}`, head = { headers: { "X-PG-Request": "1" } };
-  const made = await request.post("/api/targets", { ...head, data: { project_id: 1, name, kind: "agent", base_url: "http://127.0.0.1:8101", model: "support-agent", version: "1.1-vulnerable", product: name } });
+  const made = await request.post("/api/targets", { ...head, data: { project_id: 1, name, kind: "agent", base_url: "http://127.0.0.1:8101", model: "support-agent", version: "1.2-vulnerable", product: name } });
   expect(made.status(), await made.text()).toBe(201);
   const id = (await made.json()).id as number;
   expect((await request.post(`/api/targets/${id}`, { ...head, data: { approved: true } })).ok()).toBe(true);

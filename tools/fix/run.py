@@ -16,14 +16,24 @@ def done(first, last, new, why):
     sys.exit()
 
 
+def order(version):
+    """Sorts versions. One with a word at the end, such as 2.0rc1, comes before the real one."""
+    numbers = re.match(r"v?(\d+(?:\.\d+)*)(.*)", version)
+    parts = [int(x) for x in numbers[1].split(".")][:8] if numbers else [0]
+    return parts + [0] * (8 - len(parts)), not (numbers and re.match(r"[.-]?(a|b|c|rc|alpha|beta|pre|dev|canary)", numbers[2], re.I))
+
+
 def package():
     """Raise the version in the file that names it. Anything less simple needs the tool of that language."""
     name, old, new = (job[k] for k in ("package", "installed", "fixed_in"))
     versions = [v.strip() for v in new.split(",") if re.fullmatch(r"[0-9][\w.+-]{0,40}", v.strip())]
-    major = [v for v in versions if v.split(".")[0] == old.split(".")[0]]
     if not versions:
         sys.exit("no repaired version was published")
-    to = (major or versions)[0]
+    newer = sorted((v for v in versions if order(v) > order(old)), key=order)
+    if not newer:
+        sys.exit(f"every repaired version is older than {old}")
+    to = newer[0]
+    major = order(to)[0][0] == order(old)[0][0]
     file, same = job["file"].rsplit("/", 1)[-1], re.escape(name)
     if re.fullmatch(r"(requirements|constraints)[\w.-]*\.txt", file):
         same = re.sub(r"[-_.]+", "[-_.]+", name)

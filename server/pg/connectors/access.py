@@ -50,8 +50,19 @@ class Access(Sandboxed):
         for op in report["operations"]:
             rule, tried = f"GET {op['path']}", [t for t in op["tried"] if t["own"] == 200]  # the owner has to get it, else a refusal says nothing
             private = [t for t in tried if t["visitor"] != 200]
-            if op["note"] == "public" or (tried and not private):
+            if op["note"] == "public":  # the list that it comes from is open to everybody too
                 open_to_all.append(op["path"])
+                continue
+            if bare := [t for t in tried if t["visitor"] == 200 and t.get("visitor_same")]:
+                t = bare[0]
+                title = f"Everybody can read what belongs to a customer: {rule}"
+                cases.append(Case(rule[:200], False, {"rule": rule, "message": title, "severity": "high", "places": len(bare), "matched": rule, "input": f"{rule} with the id {t['id']} of the {t['owner']} account, asked without an account",
+                                                      "output": f"Status 200, {t['bytes']} bytes, the same answer that the owner gets. The list of these things is not public"}, "access.json", finding={
+                    "identity": ["access", rule], "rule": rule, "category": "api", "title": title[:300], "severity": "high", "severity_reason": "Nobody needs an account to collect the data of all customers", "location": rule[:390],
+                    "refs": {"cwe": ["CWE-306"], "url": "https://owasp.org/API-Security/editions/2023/en/0xa1-broken-object-level-authorization/"}}))
+                continue
+            if tried and not private:
+                untested.append(f"{op['path']} (a visitor gets another answer than the owner, so a person has to compare)")
                 continue
             usable = [t for t in private if t["other"] and t["other"] < 500 and t["other"] != 429]
             leaks = [t for t in usable if 200 <= t["other"] < 300 and t["same"]]

@@ -56,9 +56,9 @@ clearly more often than in the last import, the run says so, and Slack, mail or 
 1. **Confirm** it, or close it with a reason. Accepting a risk needs an end date.
 2. **Assign** it. The due date depends on how severe it is.
 3. For problems in code, **Suggest a change** lets the local model draft a repair. The scanner tests it on a copy. Read it like the
-   change of a new colleague: a scanner that is quiet does not mean that the program still works. After you approve, download it as a patch,
-   or let the platform open a pull request (`PG_REPOS`, see DEPLOY.md). It never merges.
-4. Mark it as **Fixed** and press **Retest**. Only a repeated check that passes turns it into "Retested".
+   change of a new colleague: a scanner that is quiet does not mean that the program still works. Then download it as a patch
+   for `git apply`, or approve it and the platform opens a pull request (`PG_REPOS`, see DEPLOY.md). It never merges.
+4. Press **Mark as fixed**, then **Retest**. Only a repeated check that passes turns it into "Retested".
 
 ## Can one customer read the data of another?
 - **An API:** give two test accounts in `PG_SIGN_INS` (`second_body`), then run **Two accounts**. It only reads.
@@ -74,7 +74,7 @@ clearly more often than in the last import, the run says so, and Slack, mail or 
 ## Planted keys
 ![Planted keys](images/alarms.png)
 
-**Planted keys** gives you a key that opens nothing. Put it where only a thief would look. When somebody uses it, you get an alarm. Each sandbox
+The page **Alarms** gives you a planted key that opens nothing. Put it where only a thief would look. When somebody uses it, you get an alarm. Each sandbox
 holds such keys too, and a tool that uses one is stopped. The **drill** proves that the alarms work.
 
 ## Before a release
@@ -88,4 +88,4 @@ reviews it before it counts. Runs from a schedule or from CI count without that.
 | A run waits and waits | One heavy job runs at a time. Look at **System** to see whether the worker is alive |
 | "Error" instead of a result | The tool could not finish, so nothing is claimed. The reason is at the top of the run |
 | The version does not fit | The target changed. Register its new version, so results do not get mixed up |
-| Everything has to stop | **Emergency stop** on the command center |
+| Everything has to stop | **Stop everything**, at the top of the command center |

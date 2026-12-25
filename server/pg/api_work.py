@@ -164,7 +164,7 @@ def retest(finding_id: Id, body: Retest, me: Me, s: DbSession = Db):
     if target.id != home.id and (target.project_id != home.project_id or not home.product or target.product != home.product):
         raise HTTPException(409, "retest on the same target or another version of the same product")
     careful(CONNECTORS[old.tool], target, me)
-    params = {k: v for k, v in old.params.items() if k not in ("retest_finding", "case", "probes", "rule", "places")} | {"retest_finding": f.id}
+    params = {k: v for k, v in old.params.items() if k not in ("retest_finding", "case", "probes", "rule", "places", "commit", "fix")} | {"retest_finding": f.id}
     # Every way that ever showed the problem is tried again, not just the last one. One lucky pass is not proof, so attacks are repeated ten times.
     # Retests carry `case`, which keeps them out of gates and trends.
     rules = sorted(set(s.scalars(select(FindingSource.rule).where(FindingSource.finding_id == f.id, FindingSource.tool == old.tool))))

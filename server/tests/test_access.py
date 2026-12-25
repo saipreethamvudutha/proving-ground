@@ -92,3 +92,8 @@ def test_two_accounts_have_to_be_two(shop, monkeypatch):
         monkeypatch.setattr(settings, "sign_ins", {target.base_url: how.model_copy(update={"second_body": second})})
         with pytest.raises(keys.SignInFailed, match=words), keys.door(target, run):
             pass
+
+
+def test_what_everybody_can_read_is_a_finding(tmp_path):
+    out = judge(tmp_path, TRY | {"visitor": 200, "other": 200, "same": True, "visitor_same": True})
+    assert [c.passed for c in out.cases] == [False] and "Everybody" in out.cases[0].finding["title"] and not out.broken

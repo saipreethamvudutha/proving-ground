@@ -22,7 +22,7 @@ from .api_work import Filters, Id, find, views
 from .auth import Db, Me, need
 from .clean import clean
 from .config import settings
-from .models import SEVERITIES, Activity, Evidence, EvidenceRemoved, Finding, FindingSource, Result, Run, Target
+from .models import SEVERITIES, Activity, Evidence, EvidenceRemoved, Finding, FindingEvent, FindingSource, Result, Run, Target
 
 router = APIRouter(prefix="/api")
 IMPORT, TRAFFIC = "sarif-import", "traffic-import"
@@ -290,9 +290,9 @@ def read_sarif(data: dict) -> list[dict]:
     return out
 
 
-def read_ocsf(rows: list) -> tuple[list[dict], dict[str, str], int]:
-    """Prowler's report about a cloud account (json-ocsf): problems, the keys of what passed with their rules, and how much was checked."""
-    out, good, accounts = [], {}, set()
+def read_ocsf(rows: list) -> tuple[list[dict], dict[str, float], int]:
+    """Prowler's report about a cloud account (json-ocsf): problems, the keys of what only passed with the time of the check, and how much was checked."""
+    out, good, bad, accounts = [], {}, set(), set()
     for r in rows:
         if words(((r.get("metadata") or {}).get("product") or {}).get("name"), 60) != "Prowler" or not isinstance(r.get("finding_info"), dict):
             raise ValueError("a list is read only when it is Prowler's report in the format json-ocsf")
@@ -302,8 +302,11 @@ def read_ocsf(rows: list) -> tuple[list[dict], dict[str, str], int]:
         if not rule or not uid:
             raise ValueError("an entry has no check or no resource")
         identity = ["cloud", rule, uid]
-        if state == "PASS":
-            good[findings.make_key({"identity": identity})] = rule
+        key, at = findings.make_key({"identity": identity}), r.get("time")
+        if state == "PASS":  # one resource can have several entries, and the oldest one counts
+            good[key] = min(good.get(key, float("inf")), at if isinstance(at, int | float) and not isinstance(at, bool) else 0)
+            continue
+        bad.add(key)  # a check that was not decided proves nothing either
         if state != "FAIL":
             continue
         level = str(r.get("severity")).lower()
@@ -313,7 +316,7 @@ def read_ocsf(rows: list) -> tuple[list[dict], dict[str, str], int]:
             raise ValueError(f"more than {MAX_RESULTS} problems. Split the file, for example by service")
     if len(accounts) != 1:
         raise ValueError("the report has to be about one account")
-    return out, good, len(rows)
+    return out, {k: at for k, at in good.items() if k not in bad}, len(rows)
 
 
 def account_of(rows: list) -> str:
@@ -359,7 +362,9 @@ def import_report(target_id: Annotated[int, Query(ge=1, le=2**31 - 1)], me: Me, 
                                       "severity_reason": f["reason"], "location": spot, "refs": {"cwe": f["cwe"]} if f["cwe"] else {}, **({"key": f["known"]} if f["known"] in mine else {})})
     if good:  # the same check now passes on the same thing, so a repair is proven
         for f in s.scalars(select(Finding).where(Finding.target_id == target.id, Finding.status == "Fixed", Finding.key.in_(good)).with_for_update()):
-            findings.proven(s, f, run.id, "Prowler")
+            fixed = s.scalar(select(func.max(FindingEvent.at)).where(FindingEvent.finding_id == f.id, FindingEvent.to_status == "Fixed"))
+            if fixed and good[f.key] > fixed.replace(tzinfo=fixed.tzinfo or timezone.utc).timestamp():  # an older report knows nothing about the repair
+                findings.proven(s, f, run.id, "Prowler")
     s.add(Activity(actor=me.name, action="sarif.imported", detail={"run": run.id, "results": len(found)}, project_id=run.project_id))
     return {"id": run.id, "results": len(found)}
 
@@ -374,13 +379,14 @@ def got_worse(before: tuple[int, int], now: tuple[int, int]) -> str:
 @router.post("/import/traffic", status_code=201, dependencies=[need("tester")])
 def import_traffic(target_id: Annotated[int, Query(ge=1, le=2**31 - 1)], me: Me, raw: bytes = Depends(body_of), s: DbSession = Db):
     """What real users asked an agent. Only a version without personal data is kept."""
-    target = find(s, Target, target_id, lock=True)
+    target = find(s, Target, target_id)
     if target.kind != "agent":
         raise HTTPException(409, f"{target.name} is not an agent")
     try:
         found = traffic.read(raw)
     except (ValueError, KeyError, TypeError, AttributeError, IndexError, RecursionError) as exc:
         raise HTTPException(422, str(exc) if type(exc) is ValueError else "this file does not follow a known format. See docs/GUIDE.md") from None
+    target = find(s, Target, target_id, lock=True)  # only now, because a large file takes a while to read
     good = sum(not t["signs"] for t in found)
     last = s.scalar(select(Run.summary).where(Run.target_id == target.id, Run.tool == TRAFFIC, Run.review != "rejected").order_by(Run.id.desc()).limit(1))
     drop = got_worse((last["passed"], last["total"]), (good, len(found))) if last else ""

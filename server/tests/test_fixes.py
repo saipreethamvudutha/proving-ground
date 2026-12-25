@@ -166,7 +166,11 @@ class GitHub:
 
     def __init__(self, code):
         self.code, self.branches, self.pulls, self.calls, self.down = code, {"main": (code.folder / "app.py").read_bytes()}, [], [], set()
-        self.packed = b""
+        self.packed, self.extra = b"", []
+
+    @property
+    def start(self):
+        return self.branches["main"]
 
     def __call__(self, method, url, headers=None, params=None, json=None, **kw):
         assert headers["Authorization"] == "Bearer gh-token" and url.startswith("https://api.github.com/repos/a/shop")
@@ -184,8 +188,12 @@ class GitHub:
                 return say(422)
             self.branches[name] = self.branches["main"]
             return say(201, {})
+        if path.startswith("/compare/main..."):
+            data = self.branches[path.split("...", 1)[1]]
+            files = [{"filename": "src/app.py", "sha": hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()}] if data != self.start else []
+            return say(200, {"merge_base_commit": {"sha": "a" * 40}, "files": files + self.extra})
         if path == "/contents/src/app.py" and method == "GET":
-            data = self.branches[params["ref"]]
+            data = self.start if params["ref"] == "a" * 40 else self.branches[params["ref"]]
             return say(200, {"content": base64.encodebytes(data).decode(), "sha": hashlib.sha1(data).hexdigest()})
         if path == "/contents/src/app.py":
             assert json["branch"] != "main" and json["sha"] == hashlib.sha1(self.branches[json["branch"]]).hexdigest()
@@ -248,10 +256,10 @@ def test_from_the_suggestion_to_the_proof(code, hub):
     tick()
     assert last(code).state == "open" and last(code).link.endswith("/pull/7")
     assert hub.branches["main"] == (code.folder / "app.py").read_bytes()  # the main branch was never touched
-    assert hub.branches[f"proving-ground/fix-{fix.id}"] == b"import db\r\ndb.run('x', name)\r\nprint(1)\r\n"  # with the line ends of the file
+    assert hub.branches[fixes.branch_of(last(code))] == b"import db\r\ndb.run('x', name)\r\nprint(1)\r\n"  # with the line ends of the file
     tick()
     assert last(code).state == "open"
-    hub.merge(hub.branches[f"proving-ground/fix-{fix.id}"])
+    hub.merge(hub.branches[fixes.branch_of(last(code))])
     tick()
     small_runs()
     assert last(code).state == "done"
@@ -353,3 +361,47 @@ def test_only_the_reported_line_is_taken_from_the_model(tmp_path, monkeypatch, a
 @pytest.mark.parametrize("answer,words", [("import db\n", "wanted to remove"), (APP, "did not change the line"), (APP.replace("'x' + name)", "'x', name"), "not valid Python"), (APP.replace("name)\n\n", "name)  # nosec\n\n"), "switch the scanner off")])
 def test_what_the_model_may_not_do(tmp_path, monkeypatch, answer, words):
     assert words in by_model(tmp_path, monkeypatch, answer)
+
+
+def test_a_branch_with_more_than_the_approved_change_is_refused(code, hub):
+    hub.extra = [{"filename": "deploy.sh", "sha": "x"}]
+    approved(code)
+    tick()
+    assert last(code).state == "failed" and "more than the approved" in last(code).note and not hub.pulls
+
+
+def test_a_branch_that_somebody_else_filled_is_refused(code, hub):
+    fix = approved(code)
+    hub.branches[fixes.branch_of(fix)] = b"evil\n"
+    tick()
+    assert last(code).state == "failed" and "something else" in last(code).note and not hub.pulls
+
+
+@pytest.mark.parametrize("line", [1, 2, 60, 112, 119, 120])
+@pytest.mark.parametrize("end", ["\n", ""])
+@pytest.mark.parametrize("new", ["changed", "one\ntwo\nthree\n", ""])
+def test_git_can_apply_the_patch(tmp_path, line, end, new):
+    data = ("\n".join(f"line {n % 5}" for n in range(1, 121)) + end).encode()
+    first, last_, old, fresh = fixes.widened(data, line, line, new)
+    fix = SimpleNamespace(file="a.txt", first=first, last=last_, old=old, new=fresh, sha256=fixes.sha(data))
+    (tmp_path / "a.txt").write_bytes(data)
+    (tmp_path / "x.patch").write_bytes(fixes.diff(fix).encode())
+    done = subprocess.run(["git", "-c", "core.autocrlf=false", "apply", "x.patch"], cwd=tmp_path, capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr + fixes.diff(fix)
+    assert (tmp_path / "a.txt").read_bytes() == fixes.applied(data, fix) == fixes.applied(data, SimpleNamespace(first=line, last=line, new=new, sha256=fixes.sha(data)))
+
+
+def test_a_secret_near_the_change_is_not_stored():
+    data = b'a\npassword = "hunter2hunter2"\nbad()\nb\n'
+    assert fixes.widened(data, 3, 3, "good()\n") == (3, 4, "bad()\nb\n", "good()\nb\n")
+
+
+def test_text_that_looks_different_from_what_it_is():
+    with pytest.raises(fixes.NoFix, match="invisible"):
+        fixes.acceptable("a\n", "if x \u202e:\n")
+
+
+@pytest.mark.parametrize("old,fixed,to", [("5.1", "5.0.9, 5.1.1, 4.2.16", "5.1.1"), ("4.2", "5.0.9, 5.1.1, 4.2.16", "4.2.16"), ("1.9.0", "1.10.0, 1.9.10", "1.9.10"), ("2.0", "2.0rc1, 2.1", "2.1"), ("6.0", "5.0.9", None)])
+def test_a_package_is_never_lowered(tmp_path, old, fixed, to):
+    out = draft(tmp_path, file="requirements.txt", text=f"django=={old}\n", package="django", installed=old, fixed_in=fixed)
+    assert out["new"] == f"django=={to}\n" if to else "older" in out
