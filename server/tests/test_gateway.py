@@ -188,7 +188,7 @@ def test_a_long_line_is_refused_at_once(door, model, monkeypatch):
 
 def test_calls_of_a_run_belong_to_its_project_and_stop_at_the_spending_limit(door, model, target, monkeypatch):
     with Session.begin() as db:
-        r = Run(project_id=target.project_id, target_id=target.id, tool="pyrit", category="security", trigger="Dashboard", status="running", params={}, timeout_s=1, memory_mb=1, max_attempts=1, model_key_hash=hashlib.sha256(b"k").hexdigest())
+        r = Run(project_id=target.project_id, target_id=target.id, tool="pyrit", category="security", trigger="Dashboard", status="running", started_at=func.now(), params={}, timeout_s=1, memory_mb=1, max_attempts=1, model_key_hash=hashlib.sha256(b"k").hexdigest())
         db.add(r)
         db.flush()
         run = r.id

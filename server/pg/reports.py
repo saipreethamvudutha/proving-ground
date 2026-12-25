@@ -202,8 +202,8 @@ def package(s: DbSession, runs: list[Run], me, days: int | None = None) -> Path:
                     name = f"runs/{r.id}/{e.id}-{Path(e.name).name}"
                     if state == "included":
                         size += e.size
-                        if size > MAX_PACKAGE_MB * 1048576:
-                            raise HTTPException(413, f"more than {MAX_PACKAGE_MB} MB. Choose a shorter period")
+                        if size > MAX_PACKAGE_MB * 1048576 or len(sums) > 60_000:  # above that a zip needs another form
+                            raise HTTPException(413, f"more than {MAX_PACKAGE_MB} MB or 60000 files. Choose a shorter period")
                         data = (settings.evidence_dir / e.path).read_bytes()
                         if hashlib.sha256(data).hexdigest() != e.sha256:
                             state = "MISSING OR CHANGED since it was recorded"

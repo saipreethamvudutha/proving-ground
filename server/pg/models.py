@@ -135,6 +135,7 @@ class LogStream(Base):
     failing_since: Mapped[datetime | None]
     next_at: Mapped[datetime] = mapped_column(server_default=func.now())
     tries: Mapped[int] = mapped_column(server_default="0")
+    size: Mapped[int] = mapped_column(server_default="500")  # entries in one part
     error: Mapped[str] = mapped_column(Text, server_default="")
 
 

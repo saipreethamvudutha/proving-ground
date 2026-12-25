@@ -12,7 +12,8 @@ import time
 import uuid
 from pathlib import Path
 
-from sqlalchemy import select
+from sqlalchemy import func, select
+from sqlalchemy.exc import SQLAlchemyError
 
 from . import alarms, evidence, findings, fixes, keys, notify, queue, report, schedules, stream, tracing, versions
 from .clean import clean
@@ -259,8 +260,14 @@ class Worker:
         """The limit that this run reached. A tool may carry on after a refusal, but its result would be worth nothing."""
         if (file := work / LIMIT).is_file():
             return file.read_text("utf-8")
+        mine = ModelCall.run_id == run.id, ModelCall.at >= run.started_at  # an attempt before this one has nothing to do with it
         with Session() as db:
-            reason = db.scalar(select(ModelCall.reason).where(ModelCall.run_id == run.id, ModelCall.reason.startswith(RUN_LIMIT)).limit(1))
+            reason = db.scalar(select(ModelCall.reason).where(*mine, ModelCall.reason.startswith(RUN_LIMIT)).limit(1))
+            steps, tokens = db.execute(select(func.count(), func.coalesce(func.sum(ModelCall.tokens_in + ModelCall.tokens_out), 0)).where(*mine, ModelCall.tries > 0)).one()
+        if not reason and steps > settings.run_max_steps:  # calls at the same time can pass the gateway together
+            reason = f"{RUN_LIMIT}{settings.run_max_steps} model calls"
+        if not reason and tokens > settings.run_max_tokens:
+            reason = f"{RUN_LIMIT}{settings.run_max_tokens} tokens"
         return f"limit of {reason[len(RUN_LIMIT):]} in one run reached" if reason else ""
 
     def _supervise(self, run: Run, cmd: Command, work: Path, logfile: Path, lease: Lease) -> str:
@@ -282,14 +289,25 @@ class Worker:
                 elif folder_size(work) > settings.max_work_mb * 1048576:
                     stop = f"output limit of {settings.max_work_mb} MB exceeded"
                 elif time.monotonic() - looked > 2:
-                    stop, looked = self._limit(run, work), time.monotonic()
+                    try:
+                        stop = self._limit(run, work)
+                    except SQLAlchemyError:  # the database may be starting again. The last look below has to work
+                        log.warning("the limits of run %s could not be checked", run.id)
+                    looked = time.monotonic()
                 else:
                     time.sleep(min(self.poll_s, 0.5))
             code = box.proc.returncode
         finally:
             box.close()
             self._alarms(run, work, told, last=True)  # also when the run was lost or stopped
-        stop = stop or self._limit(run, work)
+        for wait in (1, 3, 10, None):
+            try:
+                stop = stop or self._limit(run, work)
+                break
+            except SQLAlchemyError:
+                if wait is None:
+                    raise
+                time.sleep(wait)
         if not stop and code not in cmd.ok_codes:
             stop = f"tool exited with code {code}" + (". The log is hidden, because it may show the hidden test set" if run.params.get("suite") == "holdout" else f": {tail(logfile, 800).strip()}")
         return stop

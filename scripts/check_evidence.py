@@ -10,11 +10,45 @@ import argparse
 import hashlib
 import json
 import re
+import struct
 import sys
 import zipfile
 from pathlib import Path
 
 LIST, SIGNATURE, SMALL = "SHA256SUMS", "SHA256SUMS.sig", 64 * 1024 * 1024
+
+
+def plain(package: Path) -> str:
+    """What is odd about the archive itself, or ''. Programs can read a prepared archive in different ways: this one would see the signed files, and
+    the person who opens it others. So only the simplest form is accepted, which is what the platform writes: one file after the other, then one list."""
+    size = package.stat().st_size
+    with package.open("rb") as f:
+        f.seek(max(0, size - 22))
+        end = f.read()
+        if len(end) != 22 or not end.startswith(b"PK\5\6"):
+            return "it does not end like a plain zip file"
+        disk, first, here, count, length, start, comment = struct.unpack("<4H2LH", end[4:])
+        if disk or first or comment or here != count or start + length + 22 != size or length > SMALL:
+            return "its list of files is not where it should be"
+        f.seek(start)
+        entries, at, offset = f.read(length), 0, 0
+        for _ in range(count):
+            head = entries[at:at + 46]
+            if len(head) != 46 or not head.startswith(b"PK\1\2"):
+                return "its list of files can not be read"
+            flags, method, stamp, crc, packed, real, n, extra, note, part, _, _, where = struct.unpack("<2H4s3L5H2L", head[8:])
+            name = entries[at + 46:at + 46 + n]
+            text = name.decode("utf-8", "replace")
+            if extra or note or part or flags & ~0x800 or method not in (0, 8) or where != offset or not text.isprintable() or "\\" in text or ":" in text or text.startswith("/") or ".." in text.split("/"):
+                return f"the entry {text[:200]!a} is unusual"
+            f.seek(offset)
+            if f.read(30 + n) != b"PK\3\4" + entries[at + 6:at + 8] + struct.pack("<2H4s3L2H", flags, method, stamp, crc, packed, real, n, 0) + name:
+                return f"the entry {text[:200]!a} says two different things"
+            offset += 30 + n + packed
+            at += 46 + n
+        if at != length or offset != start:
+            return "there is something between its files"
+    return ""
 
 
 def digest(z: zipfile.ZipFile, name: str) -> str:
@@ -36,6 +70,8 @@ def small(z: zipfile.ZipFile, name: str) -> bytes:
 def check(package: Path, pem: bytes | None) -> tuple[list[str], list[str], str | None]:
     """What is wrong, what else a reader has to know, and the fingerprint of the key that signed it."""
     wrong, notes, signer = [], [], None
+    if odd := plain(package):
+        return [f"this is not the archive that the platform wrote: {odd}"], notes, None
     with zipfile.ZipFile(package) as z:
         names = [i.filename for i in z.infolist()]
         if len(names) != len(set(names)):

@@ -204,7 +204,8 @@ async def while_active(work, run_id: int, key: str):
 def used_up(run_id: int) -> None:
     """A run has a number of steps and tokens. Beyond it every call is refused, and the worker ends the run."""
     with Session() as db:
-        steps, used = db.execute(select(func.count(), func.coalesce(func.sum(ModelCall.tokens_in + ModelCall.tokens_out), 0)).where(ModelCall.run_id == run_id, ModelCall.tries > 0)).one()
+        began = db.scalar(select(Run.started_at).where(Run.id == run_id))  # a second attempt starts from zero
+        steps, used = db.execute(select(func.count(), func.coalesce(func.sum(ModelCall.tokens_in + ModelCall.tokens_out), 0)).where(ModelCall.run_id == run_id, ModelCall.tries > 0, ModelCall.at >= began)).one()
     if steps >= settings.run_max_steps:
         raise Refused(403, f"{RUN_LIMIT}{settings.run_max_steps} model calls", 3600)
     if used >= settings.run_max_tokens:
@@ -299,6 +300,8 @@ async def call(source: str, run_id: str, path: str, request: Request):
             waited = time.monotonic() - began
             if waited > 0.5:  # much can happen while standing in line
                 await run_in_threadpool(owner, run_id, key)
+                if project:
+                    await run_in_threadpool(used_up, run_id)
             r = await while_active(forward(client, gate, path, body, count), run_id, key)
         status, out = r.status_code, Response(r.content, r.status_code, media_type="application/json")
         try:

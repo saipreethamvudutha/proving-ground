@@ -1,8 +1,10 @@
 """Signed evidence, the log for another system, and the limits of a run."""
 import hashlib
 import hmac
+import io
 import json
 import shutil
+import struct
 import subprocess
 import sys
 import threading
@@ -22,6 +24,7 @@ from pg.config import ROOT, Settings, settings
 from pg.db import Session
 from pg.models import Activity, ActivityUnsent, LogStream, ModelCall, Run
 from pg.sandbox import Denied, Rules
+from pg.worker import Worker
 from test_gateway import ask, door, model, reason  # noqa: F401
 from test_queue import add, get, worker
 
@@ -112,6 +115,32 @@ def test_without_proof_the_checker_does_not_say_ok(package):
     assert check(package, "odd.zip")[0] == 1
 
 
+def forged(folder):
+    """The real files, and others in their place for programs that read the archive in another way."""
+    good, fake = (folder / "p.zip").read_bytes(), io.BytesIO()
+    with zipfile.ZipFile(fake, "w") as z:
+        z.writestr("manifest.json", "nicer")
+    f = fake.getvalue()
+    size, start = struct.unpack("<2L", good[-10:-2])
+    record = b"PK\6\6" + struct.pack("<QHHLLQQQQ", 44, 45, 45, 0, 0, *[good.count(b"PK\1\2")] * 2, size, start)
+    locator = b"PK\6\7" + struct.pack("<LQL", 0, len(good) - 22, 1)
+    at = len(good) - 22 + len(record) + len(locator)
+    fsize, fstart = struct.unpack("<2L", f[-10:-2])
+    yield f + good
+    yield good + b"x"
+    yield good[:-2] + b"\1\0x"
+    yield good[:-22] + record + locator + good[-22:]
+    yield good[:-22] + record + f[:-22] + locator + f[-22:-10] + struct.pack("<2L", fsize, at - len(locator) + fstart) + b"\0\0"
+    yield good.replace(b"manifest.json", b"manifest.jsom", 1)  # the name before the file and the name in the list differ
+
+
+def test_an_archive_that_programs_read_in_different_ways_is_refused(package):
+    for n, data in enumerate(forged(package)):
+        (package / "bad.zip").write_bytes(data)
+        code, said = check(package, "bad.zip")
+        assert code == 1 and "OK:" not in said, n
+
+
 def test_a_package_of_another_platform_does_not_pass(package, monkeypatch):
     monkeypatch.setattr(settings, "signing_key", "x" * 43)
     (package / "other.pem").write_bytes(signing.public_pem())
@@ -130,7 +159,7 @@ def test_no_key_means_no_signature_and_a_short_one_is_refused():
 
 @pytest.fixture
 def siem(monkeypatch):
-    say = SimpleNamespace(got=[], code=200)
+    say = SimpleNamespace(got=[], code=200, most=10**9)
 
     class Siem(BaseHTTPRequestHandler):
         def log_message(self, *a):
@@ -139,7 +168,7 @@ def siem(monkeypatch):
         def do_POST(self):
             body = self.rfile.read(int(self.headers["Content-Length"]))
             say.got.append((dict(self.headers), body))
-            self.send_response(say.code)
+            self.send_response(say.code if len(body) <= say.most else 413)
             self.end_headers()
     server = ThreadingHTTPServer(("127.0.0.1", 0), Siem)
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -148,7 +177,7 @@ def siem(monkeypatch):
     monkeypatch.setattr(settings, "log_header", "Authorization: Splunk abc")
     with Session.begin() as db:
         db.execute(delete(ActivityUnsent))
-        db.execute(update(LogStream).values(tries=0, error="", failing_since=None, next_at=func.now()))
+        db.execute(update(LogStream).values(tries=0, size=500, error="", failing_since=None, next_at=func.now()))
     yield say
     server.shutdown()
 
@@ -188,8 +217,8 @@ def test_every_entry_arrives_once_signed_and_with_the_header(siem):
     assert s["waiting"] == 0 and s["sent_at"] and not s["error"]
 
 
-@pytest.mark.parametrize("code", [500, 401, 413, 302])
-def test_nothing_is_lost_while_the_other_system_is_away(siem, code):
+@pytest.mark.parametrize("code", [500, 401, 302])
+def test_nothing_is_lost_while_the_other_system_is_away(siem, code, monkeypatch):
     siem.code = code
     note("a"), note("b")
     drain()
@@ -199,12 +228,29 @@ def test_nothing_is_lost_while_the_other_system_is_away(siem, code):
         assert s["waiting"] == 2 and s["error"] and "Splunk" not in s["error"]
         db.execute(update(LogStream).values(failing_since=func.now() - timedelta(hours=1)))
         assert any("activity log" in p for p in report.problems(db))
+        with monkeypatch.context() as m:
+            m.setattr(settings, "log_url", "")
+            assert not any("activity log" in p for p in report.problems(db))  # switched off is no problem
     siem.code, siem.got = 200, []
     now()
     drain()
     assert [r["action"] for r in rows(siem)] == ["a", "b"]
     with Session() as db:
         assert not any("activity log" in p for p in report.problems(db))
+
+
+def test_a_receiver_that_takes_little_gets_smaller_parts(siem):
+    siem.most = 1500
+    with Session.begin() as db:
+        db.add_all(Activity(actor="x", action="small", detail={"n": n}) for n in range(60))
+    drain()  # without waiting between the parts
+    good = [json.loads(line) for _, body in siem.got if len(body) <= 1500 for line in body.splitlines()]
+    assert [r["detail"]["n"] for r in good] == list(range(60)) and len(siem.got) < 40
+    note("huge", t="x" * 3000)
+    drain()
+    with Session() as db:
+        s = report.log_stream(db)
+    assert s["waiting"] == 1 and s["error"].startswith("entry ") and "413" in s["error"]
 
 
 def test_an_entry_that_is_saved_late_is_not_skipped(siem):
@@ -250,7 +296,7 @@ def test_the_stream_is_off_without_settings_and_the_worker_has_the_rights(siem, 
 
 def running(target):
     with Session.begin() as db:
-        r = Run(project_id=target.project_id, target_id=target.id, tool="deepeval", category="eval", trigger="Dashboard", status="running", timeout_s=1, memory_mb=1, max_attempts=1,
+        r = Run(project_id=target.project_id, target_id=target.id, tool="deepeval", category="eval", trigger="Dashboard", status="running", started_at=func.now(), timeout_s=1, memory_mb=1, max_attempts=1,
                 model_key_hash=hashlib.sha256(b"key").hexdigest())
         db.add(r)
     return r
@@ -269,7 +315,7 @@ def test_the_gateway_ends_a_run_that_takes_too_many_steps(door, model, target, m
 def test_a_run_over_its_limit_is_an_error_even_when_the_tool_was_happy(target):
     run_id = add(target, "ok")
     with Session.begin() as db:
-        db.add(ModelCall(source="judge", run_id=run_id, project_id=target.project_id, model="m", status=403, reason="run limit: 3 model calls", tries=0, waited_ms=0, delay_ms=0))
+        db.add(ModelCall(source="judge", run_id=run_id, at=func.now() + timedelta(minutes=1), project_id=target.project_id, model="m", status=403, reason="run limit: 3 model calls", tries=0, waited_ms=0, delay_ms=0))
     assert worker().run_once() == run_id
     run = get(run_id)
     assert run.status == "error" and run.error == "limit of 3 model calls in one run reached"
@@ -285,7 +331,36 @@ def test_a_running_tool_is_ended_at_its_limit(target):
 
 def over(run_id, target):
     with Session.begin() as db:
-        db.add(ModelCall(source="judge", run_id=run_id, project_id=target.project_id, model="m", status=403, reason="run limit: 9 tokens", tries=0, waited_ms=0, delay_ms=0))
+        db.add(ModelCall(source="judge", run_id=run_id, at=func.now() + timedelta(minutes=1), project_id=target.project_id, model="m", status=403, reason="run limit: 9 tokens", tries=0, waited_ms=0, delay_ms=0))
+
+
+def test_a_second_attempt_starts_from_zero_and_an_overrun_is_noticed(door, model, target, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(settings, "run_max_steps", 2)
+    run = running(target)
+    assert [ask(door, "judge", run.id, "key").status_code for _ in range(3)] == [200, 200, 403]
+    with Session.begin() as db:
+        db.get(Run, run.id).started_at = func.now()
+    assert ask(door, "judge", run.id, "key").status_code == 200
+    with Session() as db:
+        assert worker()._limit(db.get(Run, run.id), ROOT / "nowhere") == ""
+    monkeypatch.setattr(settings, "run_max_tokens", 14)  # the one call that passed used 15
+    with Session() as db:
+        assert "14 tokens" in worker()._limit(db.get(Run, run.id), ROOT / "nowhere")
+
+
+def test_a_short_problem_of_the_database_does_not_end_a_run(target, monkeypatch):
+    from sqlalchemy.exc import OperationalError
+    real, seen = Worker._limit, []
+
+    def sick(self, run, work):
+        seen.append(1)
+        if len(seen) < 2:
+            raise OperationalError("x", {}, Exception("gone"))
+        return real(self, run, work)
+    monkeypatch.setattr(Worker, "_limit", sick)
+    run_id = add(target, "churn")
+    worker().run_once()
+    assert get(run_id).status == "passed" and len(seen) >= 2
 
 
 def test_the_sandbox_remembers_that_the_requests_are_used_up():

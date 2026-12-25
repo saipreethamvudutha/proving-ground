@@ -50,7 +50,7 @@ def problems(db: Session) -> list[str]:
             out.append("Jobs have been waiting for more than an hour")
     if db.scalar(select(func.count()).select_from(Schedule).where(Schedule.enabled, Schedule.approved_by != "", Schedule.next_at < ago(minutes=10))):
         out.append("A planned run did not start on time")
-    if db.scalar(select(func.count()).select_from(LogStream).where(LogStream.failing_since < ago(minutes=15))):
+    if log_stream(db) and db.scalar(select(func.count()).select_from(LogStream).where(LogStream.failing_since < ago(minutes=15))):
         out.append("The other system does not take the activity log. The entries wait here")
     return out
 

@@ -58,11 +58,11 @@ def tick() -> bool:
         if s is None:
             return False
         rows = db.execute(select(Activity, Project.name).join(ActivityUnsent, ActivityUnsent.activity_id == Activity.id).outerjoin(Project, Project.id == Activity.project_id)
-                          .order_by(Activity.id).limit(max(1, MOST >> min(s.tries, 9)))).all()  # smaller after a failure, in case the size was the problem
+                          .order_by(Activity.id).limit(s.size)).all()
         if not rows:
             return False
         ids, body = lines(rows)
-        tries = s.tries
+        tries, size = s.tries, s.size
         s.next_at = func.now() + timedelta(seconds=60)  # nobody else sends meanwhile. Longer than one request can take
     error = ""
     try:
@@ -72,11 +72,16 @@ def tick() -> bool:
         log.warning("the activity log was not delivered: %s", type(exc).__name__)
     with Session.begin() as db:
         if error:  # forever, because a log with holes is worth little
+            if size > 1 and error.endswith(("HTTP 413", "HTTP 400")):  # perhaps too much at once, so a smaller part follows soon
+                db.execute(update(LogStream).values(size=min(size, len(ids)) // 2 or 1, error=error[:300], failing_since=func.coalesce(LogStream.failing_since, func.now()), next_at=func.now()))
+                return True
+            if len(ids) == 1:
+                error = f"entry {ids[0]}: {error}"
             wait = min(LONGEST, 5 * 2 ** min(tries, 10)) * uniform(.7, 1.3)
             db.execute(update(LogStream).values(tries=tries + 1, error=error[:300], failing_since=func.coalesce(LogStream.failing_since, func.now()), next_at=func.now() + timedelta(seconds=wait)))
             return False
         db.execute(delete(ActivityUnsent).where(ActivityUnsent.activity_id.in_(ids)))
-        db.execute(update(LogStream).values(tries=0, error="", failing_since=None, sent_at=func.now(), next_at=func.now()))
+        db.execute(update(LogStream).values(tries=0, size=min(MOST, size + max(1, size // 10)), error="", failing_since=None, sent_at=func.now(), next_at=func.now()))
     return True
 
 
