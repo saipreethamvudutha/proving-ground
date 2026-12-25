@@ -57,6 +57,29 @@ inside the worker that adds the key, so it never appears in their files, logs or
 An agent or MCP server has to answer `/health` with `{"version": "..."}`, so that every result belongs to a known
 version. An ordinary website has no such address. Its runs then say that the version was not verified.
 
+**Test accounts for websites and APIs.** ZAP and Schemathesis can test with an account. Put it into `PG_SIGN_INS`, on one line, with the exact
+address of the target. Only the worker gets it:
+```
+PG_SIGN_INS={"https://staging.example.com": {"path": "/api/login", "body": {"email": "pg-test@example.com", "password": "..."}, "token": "data.token", "check": "/api/me"}}
+```
+| Part | Meaning |
+|---|---|
+| `path`, `body` | Where to sign in, and what to send. `"form": true` sends a form and not JSON |
+| `token` | Where the answer holds the token. Leave it out for a site that signs in with a cookie |
+| `header` | How the token is sent. Without it: `Authorization: Bearer {token}` |
+| `check` | An address that only answers with an account. It is asked before the test, without and with the account, and again afterwards |
+| `expect` | Text that `check` shows only when signed in, for a site that answers visitors with a sign-in page |
+| `pages` | Addresses behind the sign-in that a spider would not find |
+
+Use an account that exists only for tests, on a test system. The scan presses every button it finds and can change or delete whatever
+that account may. A sign-in with a second factor, a hidden form field or another website is not supported. Create a session by
+hand for those and put its header into `PG_TARGET_KEYS`. The session is removed from reports, but a target that hands out a *new* session in the text of an answer
+during the test can still put that one into the evidence.
+
+**APIs.** The address of a target of the kind "api" is the address of its OpenAPI description, for example
+`https://staging.example.com/openapi.json`. The registered version has to be the one in the description. Every call goes to the server of that
+address, also when the description names another one.
+
 ## The tool engine
 Every tool runs in a container of its own, without a network. It reaches only its target and the model, through the worker, which
 writes each request down. There is no way to run a tool without this. So the worker needs a container engine:
@@ -74,7 +97,7 @@ and ends the run as an error. Links in a source folder are left out, and the run
 ZAP and Nuclei need one more thing. They run in a network of their own, because they open many connections.
 1. Fetch the data of Nuclei and OSV-Scanner into the tools volume: `docker compose --env-file server.env run --rm tools nuclei osv`.
 2. Create a container network that can reach only the website under test, and name both in
-   `PG_WEB_TARGETS`. Your firewall enforces "only": a normal network can reach everything.
+   `PG_WEB_TARGETS`. Your firewall enforces "only": a normal network can reach everything. The log of a run says when its network is not closed.
 
 ## Backups
 ```bash

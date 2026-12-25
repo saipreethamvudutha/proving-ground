@@ -36,6 +36,8 @@ def upgrade() -> None:
     op.execute(f"GRANT SELECT ON {', '.join(SEPARATED)}, controls, workers TO {WORKER}")  # no people, sessions or tokens
     op.execute(f"GRANT INSERT ON evidence, results, activity, findings, finding_sources, finding_events, missed_runs, workers, outbox TO {WORKER}")
     op.execute(f"GRANT INSERT ({NEW}), UPDATE ({QUEUE}) ON runs TO {WORKER}")
+    # A run that the worker starts itself is a planned one. It can not pretend that a pipeline asked for it.
+    op.execute(f"CREATE POLICY planned ON runs AS RESTRICTIVE FOR INSERT TO {WORKER} WITH CHECK (trigger = 'Scheduled' AND review = '')")
     op.execute(f"GRANT UPDATE ON findings, workers, outbox TO {WORKER}")
     op.execute(f"GRANT UPDATE (next_at) ON schedules TO {WORKER}")
     op.execute(f"GRANT UPDATE (changed_at) ON targets TO {WORKER}")  # needed to lock a target while a planned run is queued. It can not approve one

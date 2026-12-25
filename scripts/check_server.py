@@ -238,7 +238,7 @@ def main(a) -> int:
     state = admin.get(f"{APP}/api/system").json()["channels"]
     check("the API knows what is connected without holding the keys", state["slack"] and not state["jira"], state)
     env = {s: compose("exec", "-T", s, "env", capture_output=True).stdout for s in ("api", "worker", "gateway")}
-    check("each service holds only its own secrets", all("PASSPHRASE" not in e for e in env.values()) and all(("SLACK" in e) == (s == "worker") and ("OIDC_CLIENT_SECRET" in e) == (s == "api") and ("PG_TARGET_KEYS" in e) == (s == "worker") and ("PG_MODEL_KEY" in e) == (s == "gateway") and "PG_DB_" not in e and "://pg:" not in e for s, e in env.items()),
+    check("each service holds only its own secrets", all("PASSPHRASE" not in e for e in env.values()) and all(("SLACK" in e) == (s == "worker") and ("OIDC_CLIENT_SECRET" in e) == (s == "api") and ("PG_TARGET_KEYS" in e) == ("PG_SIGN_INS" in e) == (s == "worker") and ("PG_MODEL_KEY" in e) == (s == "gateway") and "PG_DB_" not in e and "://pg:" not in e for s, e in env.items()),
           {s: sorted(re.findall(r"^PG_\w+", e, re.M)) for s, e in env.items()})
     r = compose("exec", "-T", "worker", "env", "-i", "PATH=/usr/bin:/bin", "sh", "-c", "for p in /proc/[0-9]*; do tr '\\0' ' ' < $p/cmdline | grep -q 'pg worker' && cat $p/environ; done", capture_output=True)
     check("a tool can not read the settings of the worker", "PG_DATABASE_URL" not in r.stdout and "denied" in r.stderr, "a readable password" if "PG_DATABASE_URL" in r.stdout else r.stderr[-300:])

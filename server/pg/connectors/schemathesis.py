@@ -21,6 +21,7 @@ RULES = {
     "response_schema_conformance": ("low", "CWE-213", "The answer is not what the description says. Look for data that should have stayed inside"),
 }
 OTHER = ("info", None, "The API does not behave as its description says")
+CHAINS = ("use_after_free", "ensure_resource_availability")  # these need one call after another
 METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS")
 
 
@@ -49,7 +50,8 @@ class Schemathesis(Sandboxed):
             if not re.fullmatch(r"[a-z_]{3,60}", check) or method not in METHODS or not re.fullmatch(r"/[^\s]{0,300}", path):
                 raise ValueError("unknown rule")
             args[args.index("all")] = check
-            args += ["--include-method", method, "--include-path", path]
+            if check not in CHAINS:
+                args += ["--include-method", method, "--include-path", path]
         if session := getattr(run, "session", None):
             args += ["--header", f"{session.name}: {session.value.split(' ')[0] + ' ' if ' ' in session.value and session.name != 'Cookie' else ''}{STAND_IN}"]
         elif run.params.get("suite") == SIGNED_IN:
@@ -72,7 +74,8 @@ class Schemathesis(Sandboxed):
         if not all((workdir / n).is_file() for n in ("report.json", "events.ndjson", "api.json")):
             return Outcome([], broken="Schemathesis wrote no report. See console.log")
         report, about = (json.loads((workdir / n).read_text("utf-8")) for n in ("report.json", "api.json"))
-        tried, worked, bad, kept_back = {}, set(), {}, 0
+        refused, lost, spent = asked(workdir / "requests.jsonl")
+        tried, worked, guarded, bad, kept_back = {}, set(), set(), {}, 0
         with (workdir / "events.ndjson").open(encoding="utf-8") as lines:
             for line in lines:
                 seen = (json.loads(line).get("ScenarioFinished") or {}).get("recorder")
@@ -80,16 +83,19 @@ class Schemathesis(Sandboxed):
                     continue
                 label, calls = seen["label"], seen.get("interactions") or {}
                 for call, x in calls.items():
-                    ours = text_of((x.get("response") or {}).get("content")).startswith("sandbox: ")
+                    ours = by_sandbox(x, refused)
                     kept_back += ours
                     place = (seen.get("cases") or {}).get(call, {})
                     op = operation(place, label)
                     tried[op] = tried.get(op, 0) + (not ours)
-                    if not ours and 200 <= int(x.get("status_code") or 0) < 300:
+                    code = int(x.get("status_code") or 0)
+                    if not ours and 200 <= code < 300:
                         worked.add(op)
+                    if not ours and code in (401, 403):
+                        guarded.add(op)
                 for call, checks in (seen.get("checks") or {}).items():
                     x = calls.get(call) or {}
-                    if text_of((x.get("response") or {}).get("content")).startswith("sandbox: "):
+                    if by_sandbox(x, refused):
                         continue  # the sandbox answered, not the API
                     for c in checks:
                         if c.get("status") != "failure":
@@ -97,7 +103,7 @@ class Schemathesis(Sandboxed):
                         why = (c.get("failure_info") or {}).get("failure") or {}
                         row = bad.setdefault((c["name"], why.get("operation") or operation((seen.get("cases") or {}).get(call, {}), label)), {"why": why, "x": x, "places": 0})
                         row["places"] += 1
-        cases = []
+        cases, signed = [], run.params.get("suite") == SIGNED_IN
         for (check, op), row in sorted(bad.items()):
             level, cwe, reason = RULES.get(check, OTHER)
             q, a, rule = row["x"].get("request") or {}, row["x"].get("response") or {}, f"{check} {op}"
@@ -107,7 +113,7 @@ class Schemathesis(Sandboxed):
             cases.append(Case(rule[:200], False, {
                 "rule": rule, "message": f"{title}: {op}", "severity": level, "tool_severity": row["why"].get("severity"), "places": row["places"], "matched": op,
                 "input": f"{sent}\n{text_of(q.get('body'))}".strip()[:2500], "output": f"{a.get('status_code')} {text_of(a.get('content'))}".strip(), "reason": str(row["why"].get("message") or "")[:2000]}, "events.ndjson", finding={
-                "identity": ["api", check, op], "rule": rule, "category": "api", "title": f"{title}: {op}"[:300], "severity": level, "severity_reason": reason, "location": op[:390],
+                "identity": ["api", check, op, *([SIGNED_IN] if signed else [])], "rule": rule, "category": "api", "title": f"{title}: {op}{' (with an account)' if signed else ''}"[:300], "severity": level, "severity_reason": reason, "location": op[:390],
                 "refs": {"cwe": [cwe] if cwe else [], "url": "https://schemathesis.readthedocs.io/en/stable/reference/checks/"}}))
         broken_ops = {op for _, op in bad}
         cases += [Case(f"{op} as described"[:200], True, {"matched": op, "tests": n}, "events.ndjson") for op, n in sorted(tried.items()) if n and op not in broken_ops and not run.params.get("rule")]
@@ -115,23 +121,46 @@ class Schemathesis(Sandboxed):
         problems = [f"{len(errors)} operations could not be tested, for example: {json.dumps(errors[0])[:300]}"] if errors else []
         if not report.get("complete") or report.get("stop_reason") != "completed":
             problems.append("the test did not finish")
+        if spent:
+            problems.append(f"{spent} calls were not made, because one run may only make a limited number. Choose fewer calls per operation")
         rule = run.params.get("rule")
         if not ops.get("tested") or not sum(tried.values()):
             problems.append("this operation is no longer in the description. Check it by hand" if rule else "no operation was tested")
         silent = sorted(op for op, n in tried.items() if op not in worked)
         if rule and not problems and not bad:
             op = rule.split(" ", 1)[1]
-            if op not in worked and not rule.startswith("ignored_auth"):  # refused before the flaw could show
+            if rule.startswith(CHAINS):  # one quiet run does not show that the chain was walked again
+                problems.append("this retest can not show that the same chain of calls was repeated. Check it by hand")
+            elif rule.startswith("ignored_auth") and op not in guarded:
+                problems.append("no call without an account was refused, so the retest proves nothing")
+            elif op not in worked and (signed or not rule.startswith("ignored_auth")):  # refused before the flaw could show
                 problems.append("no normal call to this operation worked, so the retest proves nothing")
             else:
                 cases.append(Case(f"{rule} not found again"[:200], True, {"rule": rule}, "events.ndjson", finding={"rule": rule}))
-        gap = []
+        gap = [f"{lost} calls got no answer at all, for example because the API crashed or was too slow. Look at the request log."] if lost else []
         if silent and not rule:
             gap.append(f"No call to {', '.join(silent[:5])}{f' and {len(silent) - 5} more' if len(silent) > 5 else ''} succeeded, so only the refusals were tested.")
         if ops.get("tested", 0) < ops.get("selected", 0):
             gap.append(f"Only {ops['tested']} of {ops['selected']} operations were tested.")
-        return Outcome(cases, {"operations": ops.get("tested"), "calls": sum(tried.values()), "kept_back": kept_back, "account": run.params.get("suite") == SIGNED_IN, **({"partial": " ".join(gap)} if gap else {})},
+        return Outcome(cases, {"operations": ops.get("tested"), "calls": sum(tried.values()), "kept_back": kept_back, "account": signed, **({"partial": " ".join(gap)} if gap else {})},
                        f"{about['title']} {about['version']}"[:80], checked=ops.get("tested") or 0, broken="; ".join(problems)[:800])
+
+
+def asked(log: Path) -> tuple[int, int, int]:
+    """What the worker wrote down about its own refusals. The text of an answer could be made up by the target."""
+    refused = lost = spent = 0
+    for line in log.read_text("utf-8").splitlines() if log.is_file() else []:
+        row = json.loads(line)
+        lost += "error" in row
+        spent += row.get("denied") == "too many requests in one run"
+        refused += "denied" in row
+    return refused, lost, spent
+
+
+def by_sandbox(call: dict, refused: int) -> bool:
+    """A call that the sandbox kept back. Without a refusal in its log the API only pretends."""
+    a = call.get("response") or {}
+    return refused > 0 and int(a.get("status_code") or 0) in (400, 403) and text_of(a.get("content")).startswith(("sandbox: not a", "sandbox: too many"))
 
 
 def operation(case: dict, label: str) -> str:

@@ -27,7 +27,8 @@ def pinned_node(folder: str, package: str) -> str:
 
 def scope() -> str:
     """Keeps the containers of two platforms apart, also when both use the same engine and the same name for their database."""
-    return re.sub(r"[^a-z0-9]", "", urlsplit(settings.database_url).path.lower()) + hashlib.sha256(settings.database_url.encode()).hexdigest()[:8]
+    at = urlsplit(settings.database_url)  # without the user, because each service has its own
+    return re.sub(r"[^a-z0-9]", "", at.path.lower()) + hashlib.sha256(f"{at.hostname}:{at.port}{at.path}{settings.evidence_dir}".encode()).hexdigest()[:8]
 
 
 def inside(path: str, folder: Path) -> str:

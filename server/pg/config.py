@@ -8,7 +8,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 class SignIn(BaseModel):
     """How to sign in to a website or API with a test account, see docs/DEPLOY.md."""
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
     path: str  # where the name and password go
     body: dict[str, str]
     form: bool = False  # send them as a form and not as JSON
@@ -21,7 +21,7 @@ class SignIn(BaseModel):
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_prefix="PG_", env_file=ROOT / ".env", extra="ignore")
+    model_config = SettingsConfigDict(env_prefix="PG_", env_file=ROOT / ".env", extra="ignore", hide_input_in_errors=True)  # an error must not print a password
     # No default: the password lives only in .env, which git ignores.
     database_url: str
     # Each service signs in to the database as itself, see dbusers.py. On a server only the setup step knows these.

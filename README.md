@@ -11,7 +11,7 @@ was the problem really repaired.
 ## What it does
 - **Runs the tools for you.** Promptfoo, garak, PyRIT, Inspect AI, DeepEval, NeMo Guardrails,
   MCP Inspector, Cisco MCP Scanner, Semgrep, Gitleaks, Trivy, OSV-Scanner, Syft, ModelScan,
-  ZAP and Nuclei, with limits on time, memory and output.
+  ZAP, Nuclei and Schemathesis, with limits on time, memory and output.
 - **Keeps evals and security apart.** A release has to pass both. Scores of different tools
   are never averaged.
 - **Proves repairs.** A finding becomes "Retested" only when the check that found it was
@@ -44,7 +44,7 @@ cd server && ../.venv/bin/alembic upgrade head && ../.venv/bin/python -m pg.seed
 ```
 With Podman, build the practice images first and start them without building, because Compose cannot build there:
 ```bash
-podman build -t localhost/pg-agent:1.3 targets/agent && podman build -t localhost/pg-mcp:1.0 targets/mcp
+podman build -t localhost/pg-agent:1.3 targets/agent && podman build -t localhost/pg-mcp:1.0 targets/mcp && podman build -t localhost/pg-api:1.0 targets/api
 docker compose --env-file .env -f targets/compose.yml up -d --no-build
 ```
 On Windows, use Git Bash and write `.venv/Scripts/` instead of `.venv/bin/`. With Podman, also run

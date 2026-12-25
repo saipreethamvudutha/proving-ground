@@ -95,6 +95,12 @@ def test_the_worker_can_do_its_own_work(as_, target, tmp_path):
         assert db.scalar(select(Finding.title).where(Finding.target_id == target.id)) == "T" and db.scalar(select(func.count()).select_from(WorkerSeen).where(WorkerSeen.id == "w-rights")) == 1
 
 
+def test_the_worker_can_not_start_a_run_in_the_name_of_somebody_else(as_, target):
+    for trigger in ("CI/CD", "Dashboard"):  # runs of a pipeline count without a review
+        with pytest.raises(DBAPIError, match="row-level security"), as_("worker").begin() as db:
+            queue.enqueue(db, target_id=target.id, tool="fake", category="security", trigger=trigger, actor="x")
+
+
 def test_the_api_still_sees_only_the_chosen_project(as_, target):
     s = as_("api")
     with s.begin() as db:

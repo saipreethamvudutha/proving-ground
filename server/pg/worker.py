@@ -189,7 +189,11 @@ class Worker:
             names = json.loads(gone.read_text("utf-8"))
             outcome.summary["partial"] = f"{outcome.summary.get('partial', '')} {len(names)} links or special files in the source were not checked, for example {str(names[0])[:200]}.".strip()
         if run.session and not run.session.alive():
-            outcome.summary["partial"] = f"{outcome.summary.get('partial', '')} The test account was signed out during the test, so later requests may have run without it.".strip()
+            gone = "The test account was signed out during the test, so later requests may have run without it."
+            if "retest_finding" in run.params:  # silence proves nothing then
+                outcome.broken = f"{outcome.broken}; {gone}".strip("; ")
+            else:
+                outcome.summary["partial"] = f"{outcome.summary.get('partial', '')} {gone}".strip()
         if not verified:
             outcome.summary["version_unverified"] = True
         try:  # a target that fell over during the test gives quiet results that look good

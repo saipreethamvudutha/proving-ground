@@ -99,8 +99,8 @@ class Zap(Boxed):
         plan = {
             "env": {"contexts": [{"name": "target", "urls": [base], "includePaths": [re.escape(base) + "/.*"], "excludePaths": [LEAVES] if session else []}],
                     "parameters": {"failOnError": True, "failOnWarning": False, "progressToStdout": True}},
-            "jobs": [*([{"type": "replacer", "rules": [{"description": "test account", "url": re.escape(base) + "/.*", "matchType": "req_header", "matchString": session.name, "matchRegex": False, "replacementString": "${PG_SESSION}"}]}] if session else []),
-                     *([{"type": "requestor", "requests": [{"url": u, "method": m} for m, u in dict.fromkeys(seeds)]}] if seeds else []),
+            "jobs": [*([{"type": "requestor", "requests": [*([{"url": base + session.proof, "method": "GET", "responseCode": 200}] if session and session.proof else []),  # ZAP itself says when it is not signed in
+                                                                 *({"url": u, "method": m} for m, u in dict.fromkeys(seeds))]}] if seeds or session and session.proof else []),
                      {"type": "spider", "parameters": {"context": "target", "url": base, "maxDuration": 1}},
                      {"type": "passiveScan-wait", "parameters": {"maxDuration": 2}},
                      {"type": "activeScan", "parameters": {"context": "target", "maxScanDurationInMins": minutes, "threadPerHost": 4, "delayInMs": -(-4000 // target.max_requests_per_second)}, **only},
@@ -108,7 +108,8 @@ class Zap(Boxed):
                        for t, f in (("traditional-json", "zap.json"), ("traditional-html", "zap.html"))]]}
         (workdir / "plan.yaml").write_text(json.dumps(plan, indent=1), "utf-8")  # JSON is valid YAML
         return self.boxed_command(run, workdir, ["-Xmx900m", "-cmd", "-silent", "-autorun", "/tmp/plan.yaml"], [["plan.yaml", "/tmp/plan.yaml"]],
-                                  [["/home/zap/zap.json", "zap.json"], ["/home/zap/zap.html", "zap.html"]], net, ok_codes=(0, 1, 2), secret={"PG_SESSION": session.value} if session else None)
+                                  [["/home/zap/zap.json", "zap.json"], ["/home/zap/zap.html", "zap.html"]], net, ok_codes=(0, 1, 2), env={"ZAP_AUTH_HEADER": session.name, "ZAP_AUTH_HEADER_SITE": urlsplit(base).hostname} if session else None,
+                                  secret={"ZAP_AUTH_HEADER_VALUE": session.value} if session else None)
 
     def files(self, workdir):
         return [workdir / "zap.json", workdir / "zap.html", workdir / "plan.yaml"]
@@ -117,6 +118,7 @@ class Zap(Boxed):
         log = console(workdir)
         if not (workdir / "zap.json").is_file():
             return Outcome([], broken="ZAP wrote no report. See console.log")
+        inside = [SIGNED_IN] if run.params.get("suite") == SIGNED_IN else []  # a repair for visitors says nothing about the pages behind the sign-in
         data, cases = json.loads((workdir / "zap.json").read_text("utf-8")), []
         for site in data.get("site") or []:
             for a in site["alerts"]:
@@ -126,12 +128,14 @@ class Zap(Boxed):
                 cases.append(Case(f"{a['alertRef']} {a['alert']}"[:180], False, {
                     "rule": a["pluginid"], "message": a["alert"], "severity": a["riskdesc"], "places": a["count"],
                     "examples": [{k: i.get(k) for k in ("method", "uri", "param", "attack", "evidence")} for i in a["instances"][:50]], "fix": a.get("solution")}, "zap.json", finding={
-                    "identity": ["web", "zap", a["alertRef"]], "rule": a["pluginid"], "category": "web", "title": a["alert"], "severity": level,
+                    "identity": ["web", "zap", a["alertRef"], *inside], "rule": a["pluginid"], "category": "web", "title": a["alert"] + (" (with an account)" if inside else ""), "severity": level,
                     "severity_reason": f"ZAP rates it {a['riskdesc']} (risk, then confidence)", "location": first[:390],
                     "refs": {"cwe": [f"CWE-{a['cweid']}"] if str(a.get("cweid", "-1")) not in ("-1", "0", "") else [], "url": f"https://www.zaproxy.org/docs/alerts/{a['alertRef']}/"}}))
         asked = '"requestor"' in (workdir / "plan.yaml").read_text("utf-8") if (workdir / "plan.yaml").is_file() else True
         jobs = {j: bool(re.search(rf"Job {j} finished", log)) for j in ("requestor", "spider", "activeScan") if j != "requestor" or asked}
         problems = [f"{j} did not finish" for j, ok in jobs.items() if not ok] + re.findall(r"^\s*(Job \w+ failed.*|Error sending message.*)$", log, re.M)[:3]
+        if "Difference in response code values" in log:
+            problems.append("ZAP was not signed in: the page that needs the account refused it")
         pages = int(m[1]) if (m := re.search(r"spider found (\d+) URLs", log)) else 0
         if not pages:
             problems.append("no pages were found")

@@ -112,17 +112,19 @@ def main(path: str) -> int:
             print("the container did not end in time", flush=True)
             return 124
         for src, dst in spec.get("copy_out", []):
-            got = docker("cp", f"{name}:{src}", dst, capture_output=True, timeout=300)
+            raw = f"{dst}.raw" if secret else dst  # only a cleaned file gets the name that is kept as evidence
+            got = docker("cp", f"{name}:{src}", raw, capture_output=True, timeout=300)
             if got.returncode:  # a report that was never written and a copy that failed are different things
                 never = re.search(r"no such file|could not find|not found", got.stderr or "", re.I)
                 print(f"{MISSING if never else 'could not copy'} {src}: {(got.stderr or '').strip()[-300:]}", flush=True)
                 if not never:
                     return 125
-            elif secret and os.path.isfile(dst):
-                with open(dst, "rb") as f:
+            elif secret:
+                with open(raw, "rb") as f:
                     data = hide(f.read(), secret)
-                with open(dst, "wb") as f:
+                with open(raw, "wb") as f:
                     f.write(data)
+                os.replace(raw, dst)
         return code
     finally:
         docker("rm", "-f", name, capture_output=True)

@@ -68,14 +68,14 @@ class Session:
     """A signed-in test account: the header that proves it, and a way to see that it still works."""
 
     def __init__(self, target: Target):
-        self.root, self.pages, self.how = root_of(target), [], sign_in_for(target.base_url)
+        self.root, self.pages, self.proof, self.how = root_of(target), [], "", sign_in_for(target.base_url)
         if self.how is None:
             key = key_for(target.base_url)
             if key is None:
                 raise SignInFailed("there is no test account for this target. Add it to PG_SIGN_INS, see docs/DEPLOY.md")
             self.name, self.value = key
             return
-        self.pages = self.how.pages
+        self.pages, self.proof = self.how.pages, self.how.check
         try:
             self.name, self.value = self.enter()
             if self.inside({}):
@@ -159,6 +159,8 @@ def handler(base: str, way: str, name: str, value: str, client: httpx.Client, as
                     for k, v in r.headers.multi_items():
                         if k.lower() == "location" and (to := urljoin(str(r.url), v)).startswith(base + "/"):
                             v = f"http://{self.headers.get('Host')}{way}{to[len(base):]}"  # a redirect to itself needs the key again
+                        if asked and k.lower() == "set-cookie":  # it may hold a new session
+                            continue
                         if k.lower() not in BACK and hide(v.encode()) == v.encode():
                             self.send_header(k, v)
                     if whole is not None:
