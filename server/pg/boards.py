@@ -138,7 +138,7 @@ def packages(db, runs):
             if r.detail.get("package"):
                 found.setdefault((str(r.detail["package"]).lower(), str(r.detail.get("installed") or "")), []).append(r)
         worst = sorted(found.items(), key=lambda x: (min(LEVELS.index(r.level) for r in x[1]), -len(x[1])))
-        tell = run.tool == "trivy"  # OSV-Scanner's report does not say in which version it is fixed
+        tell = run.tool.startswith("trivy")  # OSV-Scanner's report does not say in which version it is fixed
         tables.append(table(f"Packages to update, {target.name}", "The worst first", ["Worst", "Package", "Installed", "Vulnerabilities", *(["Have a fix"] if tell else [])],
                             [[{"level": min((r.level for r in rs), key=LEVELS.index)}, name, {"code": short(version)}, str(len(rs)), *([f"{sum(bool(r.detail.get('fixed_in')) for r in rs)} of {len(rs)}"] if tell else [])]
                              for (name, version), rs in worst]))
@@ -162,7 +162,7 @@ def inventory(db, runs):
 
 
 BUILD = {"promptfoo": suites, "inspect": suites, "garak": garak, "pyrit": pyrit, "deepeval": judge, "mcp-inspector": servers, "mcpscan": servers, "zap": website, "nuclei": website,
-         "semgrep": code, "gitleaks": code, "gitleaks-history": code, "modelscan": code, "trivy": packages, "osv": packages, "syft": inventory}
+         "semgrep": code, "gitleaks": code, "gitleaks-history": code, "modelscan": code, "trivy": packages, "trivy-image": packages, "osv": packages, "syft": inventory}
 
 
 def reports(db: Session, tool: str | None = None) -> list[dict]:

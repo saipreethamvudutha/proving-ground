@@ -1,11 +1,15 @@
 """Copy samples to data/samples and fill in fake secrets built at run time."""
 import base64
+import hashlib
+import io
+import json
 import os
 import pickle
 import random
 import shutil
 import string
 import subprocess
+import tarfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -63,6 +67,32 @@ def history() -> None:
     print("a repository with a history written to data/samples/history")
 
 
+def pack(files: dict[str, bytes]) -> bytes:
+    out = io.BytesIO()
+    with tarfile.open(fileobj=out, mode="w") as tar:
+        for name, body in files.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(body)
+            tar.addfile(info, io.BytesIO(body))
+    return out.getvalue()
+
+
+def image() -> None:
+    """An image as docker save writes it, without any program inside. It can be read but never started."""
+    system = {"etc/os-release": b'NAME="Alpine Linux"\nID=alpine\nVERSION_ID=3.12.0\nPRETTY_NAME="Alpine Linux v3.12"\n', "etc/alpine-release": b"3.12.0\n",
+              "lib/apk/db/installed": b"P:libcrypto1.1\nV:1.1.1g-r0\nA:x86_64\no:openssl\nL:OpenSSL\n\nP:busybox\nV:1.31.1-r16\nA:x86_64\no:busybox\nL:GPL-2.0-only\n\n"}
+    app = {"usr/lib/python3.8/site-packages/requests-2.19.0.dist-info/METADATA": b"Metadata-Version: 2.1\nName: requests\nVersion: 2.19.0\n",
+           "app/deploy.env": f"GITHUB_TOKEN={SECRETS['{{GITHUB_TOKEN}}']}\n".encode()}
+    layers = [pack(system), pack(app), pack({"app/.wh.deploy.env": b""})]  # the last layer deletes the secret, which stays in the one before
+    config = json.dumps({"architecture": "amd64", "os": "linux", "config": {"User": ""}, "history": [{"created_by": "sample"}] * 3,
+                         "rootfs": {"type": "layers", "diff_ids": [f"sha256:{hashlib.sha256(x).hexdigest()}" for x in layers]}}).encode()
+    name = f"{hashlib.sha256(config).hexdigest()}.json"
+    names = [f"{hashlib.sha256(x).hexdigest()}/layer.tar" for x in layers]
+    manifest = json.dumps([{"Config": name, "RepoTags": ["sample/shop:1.0"], "Layers": names}]).encode()
+    (ROOT / "data/samples/image.tar").write_bytes(pack({name: config, **dict(zip(names, layers, strict=True)), "manifest.json": manifest}))
+    print("a container image written to data/samples/image.tar")
+
+
 def main() -> None:
     out = ROOT / "data/samples/shop"
     shutil.rmtree(out, ignore_errors=True)
@@ -79,6 +109,7 @@ def main() -> None:
     (out / "models/labels.pkl").write_bytes(pickle.dumps({"labels": ["refund", "shipping"]}, 4))
     print("samples written to data/samples/shop")
     history()
+    image()
 
 
 if __name__ == "__main__":

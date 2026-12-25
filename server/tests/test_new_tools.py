@@ -328,6 +328,7 @@ def test_every_tool_can_build_its_command(name, tmp_path, monkeypatch):
         monkeypatch.setattr("pg.connectors.scanners.source_folder", lambda t: tmp_path)
         monkeypatch.setattr("pg.connectors.boxed.source_folder", lambda t: tmp_path)
         monkeypatch.setattr("pg.connectors.supply.source_folder", lambda t: tmp_path)
+    monkeypatch.setattr("pg.connectors.scanners.image_file", lambda t: tmp_path / "x.tar")
     url = {"web": "http://127.0.0.1:8104", "code": "data/samples/x"}.get(tool.target_kind, "http://127.0.0.1:1")
     target = SimpleNamespace(base_url=url, model="m", version="1", kind=tool.target_kind, max_requests_per_second=40, name="t", id=1)
     command = tool.command(SimpleNamespace(id=5, attempts=1, params={}, project_id=0, timeout_s=60, memory_mb=512), target, tmp_path)
@@ -335,7 +336,7 @@ def test_every_tool_can_build_its_command(name, tmp_path, monkeypatch):
     assert command.argv[1:3] in (["-m", "pg.sandbox"], ["-m", "pg.container"])  # nothing else ever starts a tool
     if (box := tmp_path / "sandbox.json").is_file():
         inner = json.loads(box.read_text())
-        assert set(inner["routes"]) == (set() if tool.target_kind == "code" else {"target", "model"} if name in ("deepeval", "pyrit") else {"target"})
+        assert set(inner["routes"]) == (set() if tool.target_kind in ("code", "image") else {"target", "model"} if name in ("deepeval", "pyrit") else {"target"})
         assert url not in json.dumps(inner["argv"]) and not [k for k in inner["env"] if k.startswith("PG_")]
     if name == "semgrep":
         inner = json.loads((tmp_path / "sandbox.json").read_text())
@@ -367,6 +368,29 @@ def test_a_secret_in_history_belongs_to_its_commit(tmp_path, log, shallow, scann
     assert out.cases[0].finding["location"] == f"{a[:12]}:x.py:3" and out.present == {a[:12], b[:12]}  # it is repaired only when its commit is gone
     assert bool(out.scanned) == scanned and bool(out.broken) == broken and bool(out.summary.get("partial")) == shallow
     assert "hunter2" not in tool.files(tmp_path)[0].read_text() and "ann@" not in (tmp_path / "history.json").read_text()
+
+
+def test_an_image_report_keeps_no_secret(tmp_path):
+    (tmp_path / "meta.json").write_text('{"files": [], "ignores": []}')
+    (tmp_path / "image.json").write_text(json.dumps({"Metadata": {"OS": {"Family": "alpine", "Name": "3.12.0"}, "ImageConfig": {"config": {"Env": ["KEY=hunter2"]}}}, "Results": [
+        {"Target": "/app/x.env", "Class": "secret", "Secrets": [{"RuleID": "github-pat", "Title": "GitHub token", "Severity": "CRITICAL", "StartLine": 1, "Match": "KEY=hunter2", "Code": {"Lines": ["hunter2"]}}]}]}))
+    tool = CONNECTORS["trivy-image"]
+    out = tool.collect(None, tmp_path)
+    assert [c.finding["category"] for c in out.cases] == ["secret"] and out.present == out.scanned == {"/app/x.env"} and "partial" not in out.summary
+    assert "hunter2" not in tool.files(tmp_path)[0].read_text()
+
+
+def test_only_archives_in_the_allowed_folders_are_read():
+    from fastapi import HTTPException
+
+    from pg.api_admin import right_place
+    from pg.connectors.scanners import image_file
+    assert right_place("image", "data/images/a.tar") == "data/images/a.tar"
+    for bad in ("data/images/../../.env", "data/images/a.zip", "C:/x.tar", "http://x/a.tar", "answer-key/a.tar"):
+        with pytest.raises(HTTPException):
+            right_place("image", bad)
+        with pytest.raises(ValueError):
+            image_file(SimpleNamespace(base_url=bad))
 
 
 def test_a_folder_without_history_is_refused(tmp_path, monkeypatch):

@@ -21,6 +21,14 @@ def source_folder(target) -> Path:
     return path
 
 
+def image_file(target) -> Path:
+    """An image target is an archive made with docker save. Nothing is pulled and nothing in it is started."""
+    path = (ROOT / target.base_url).resolve()
+    if path.suffix != ".tar" or not path.is_file() or not any(path.is_relative_to(ROOT / "data" / d) for d in ("samples", "images")):
+        raise ValueError(f"not an image archive: {target.base_url}. Make one with docker save")
+    return path
+
+
 def vuln_title(pkg: str, title: str) -> str:
     """Published titles often start with the package name already."""
     head, _, rest = title.partition(":")
@@ -238,3 +246,33 @@ class Trivy(Sandboxed, Scanner):
         day = json.loads(db.read_text())["UpdatedAt"][:16] if db.is_file() else "date unknown"
         return Outcome(cases, {"files": len(results), **gaps(ignores=meta["ignores"])}, f"trivy-db {day}", checked=len(results),
                        scanned={r["Target"] for r in results} - set(meta["ignores"]), present=set(meta["files"]))
+
+
+class TrivyImage(Trivy):
+    name, title = "trivy-image", "Trivy, container images"
+    pack = "trivy"
+    target_kind = "image"
+    report = "image.json"
+    source_keys = ("Code", "Match", "Env", "history")  # an image can hold secrets in its settings too
+
+    def command(self, run, target, workdir):
+        (workdir / "meta.json").write_text(json.dumps({"files": [], "ignores": []}))
+        return self.sandboxed(run, workdir, ["trivy", "image", "--input", "image.tar", "--scanners", "vuln,secret", "--format", "json", "--quiet", "--list-all-pkgs", "--disable-telemetry", "--skip-version-check",
+                                             "--skip-db-update", "--skip-java-db-update", "--skip-check-update", "--cache-backend", "memory", "--output", self.report],
+                              [self.report, ["/cache/db/metadata.json", "trivy-db.json"]], [[str(image_file(target)), "image.tar"]], env={"TRIVY_CACHE_DIR": "/cache", "TMPDIR": "/work"})
+
+    def collect(self, run, workdir):
+        out = super().collect(run, workdir)
+        data = json.loads((workdir / self.report).read_text("utf-8"))
+        for res in data.get("Results") or []:
+            for x in res.get("Secrets") or []:
+                file, line = res["Target"], x.get("StartLine") or 0
+                out.cases.append(Case(f"{x['RuleID']} {file}:{line}", False, {"file": file, "line": line, "rule": x["RuleID"], "message": f"{x['Title']} inside the image", "severity": x["Severity"]}, self.report, finding={
+                    "identity": ["image-secret", file, x["RuleID"]], "rule": x["RuleID"], "category": "secret", "title": f"Secret inside a container image: {x['Title']}", "severity": "high",
+                    "severity_reason": "Everyone who can pull the image can read it, also when a later layer deletes the file. Replace the secret first.", "location": f"{file}:{line}", "refs": {"cwe": ["CWE-798"]}}))
+        system = (data.get("Metadata") or {}).get("OS") or {}
+        if not system.get("Family"):
+            out.summary["partial"] = "The system in the image is unknown, so only packages of programming languages were checked."
+        out.summary["system"] = f"{system.get('Family', 'unknown')} {system.get('Name', '')}".strip()
+        out.present = {r["Target"] for r in data.get("Results") or []}
+        return out

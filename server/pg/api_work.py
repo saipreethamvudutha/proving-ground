@@ -42,7 +42,7 @@ def finding_json(f: Finding, target: str, tools: list[str]) -> dict:
 
 def careful(tool, target: Target, me: Who) -> None:
     """Tests that attack a running system can harm real customers."""
-    if target.environment == "production" and target.kind != "code" and not me.may("admin"):
+    if target.environment == "production" and target.kind not in ("code", "image") and not me.may("admin"):
         raise HTTPException(403, f"{target.name} is a production system. Only an administrator may start {tool.title} against it")
 
 

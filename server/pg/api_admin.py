@@ -276,7 +276,10 @@ def rename_project(project_id: Annotated[int, Field(ge=1, le=2**31 - 1)], body: 
 
 
 def right_place(kind: str, base_url: str) -> str:
-    if kind != "code":
+    if kind == "image":
+        if not base_url.startswith(("data/images/", "data/samples/")) or ".." in base_url or not base_url.endswith(".tar"):
+            raise HTTPException(422, "an image has to be a .tar file in data/images, made with docker save")
+    elif kind != "code":
         parts = urlsplit(base_url)
         if parts.scheme not in ("http", "https") or not parts.hostname or parts.username or parts.password or parts.query or parts.fragment:
             raise HTTPException(422, "give a plain http or https address without a password in it")
@@ -291,7 +294,7 @@ Place = Annotated[str, Field(min_length=3, max_length=500, pattern=r"^[^\x00-\x2
 class NewTarget(BaseModel):
     project_id: Small
     name: Filled
-    kind: Literal["agent", "web", "mcp", "code"]
+    kind: Literal["agent", "web", "mcp", "code", "image"]
     base_url: Place
     model: Name = ""
     version: Annotated[str, Field(min_length=1, max_length=50, pattern=r"^[^\x00-\x1f]+$")]

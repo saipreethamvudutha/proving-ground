@@ -36,6 +36,7 @@ CHECKS = [
     ("Supply chain", "List of all packages (SBOM)", "syft", None),
     ("Supply chain", "Model files that run code", "modelscan", None),
     ("Supply chain", "Backdoors trained into a model", None, "No reliable open source test exists"),
+    ("Supply chain", "Packages and secrets inside container images", "trivy-image", None),
     ("Infrastructure", "Settings in Docker files", "trivy", None),
     ("Infrastructure", "Cloud accounts and running clusters", None, "No cloud account is connected"),
     ("Infrastructure", "Recovery after an attack", "person", "Needs an exercise with the team"),

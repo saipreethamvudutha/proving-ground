@@ -13,6 +13,7 @@ PRACTICE = [
     ("Notes MCP server (fixed)", "mcp", "http://127.0.0.1:8106", "1.0-fixed"),
     ("Sample shop code", "code", "data/samples/shop", "shop-1.1"),
     ("Sample git repository", "code", "data/samples/history", "history-1.0"),
+    ("Sample container image", "image", "data/samples/image.tar", "image-1.0"),
 ]
 
 
