@@ -91,6 +91,9 @@ their code would then run on your machine. So before you register a runner:
 - require approval for all outside contributors (Settings, Actions, General), and
 - give the runner its own machine that holds nothing but the CI token.
 
+The daily and weekly plans start only when the repository variable `PG_RUNNER` is `on` (Settings, Secrets and variables, Actions, Variables).
+Set it after the runner works. Without it they stay quiet, and you can still start them by hand.
+
 Create the environment `proving-ground` in GitHub with the secret `PG_TOKEN` and the variables `PG_URL`,
 `PG_AGENT_TARGET`, `PG_WEB_TARGET` and `PG_CODE_TARGET`. The token comes from "System and access" and belongs to one project.
 Evidence is copied into the artifacts of each workflow run, which GitHub deletes after the time set

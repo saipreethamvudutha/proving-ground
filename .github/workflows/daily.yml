@@ -12,6 +12,7 @@ concurrency:
   group: platform  # one model-heavy job at a time
 jobs:
   test:
+    if: github.event_name != 'schedule' || vars.PG_RUNNER == 'on' # without a runner it would wait for a day and then fail
     runs-on: [self-hosted, proving-ground]
     timeout-minutes: 90
     environment: proving-ground
