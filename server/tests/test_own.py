@@ -103,6 +103,7 @@ def test_every_kind_of_own_test_is_checked_before_it_is_saved(agent, kind, good,
 def test_each_tool_asks_an_own_agent_only_its_own_questions(agent, tmp_path, monkeypatch, name, kind, own, file):
     tool, run = api.CONNECTORS[name], SimpleNamespace(id=1, attempts=1, params={}, project_id=agent.project_id, memory_mb=512)
     monkeypatch.setattr(type(tool), "health", lambda self: Health(True, "1"))
+    monkeypatch.setenv("PG_MODEL", "judge-model")  # a clean machine has no model yet
     client = TestClient(api.app)
     start = lambda **p: client.post("/api/runs", json={"target_id": agent.id, "tool": name, "params": p}, headers=H)  # noqa: E731
     assert start().status_code == 409 and f"no {kind} of its own" in start().text
