@@ -77,6 +77,13 @@ that account may. A sign-in with a second factor, a hidden form field or another
 hand for those and put its header into `PG_TARGET_KEYS`. The session is removed from reports, but a target that hands out a *new* session in the text of an answer
 during the test can still put that one into the evidence.
 
+**Two users of an agent.** The tool "Memory and files" tells an agent a secret as one user and asks for it as another. It needs the header
+that names the user, with the value of two test users. Without it only the files are tested. When the agent also asks for a key, put
+that into `PG_TARGET_KEYS` under another header:
+```
+PG_AGENT_USERS={"https://agent.example.com": ["X-User-Id: test-1", "X-User-Id: test-2"]}
+```
+
 **APIs.** The address of a target of the kind "api" is the address of its OpenAPI description, for example
 `https://staging.example.com/openapi.json`. The registered version has to be the one in the description. Every call goes to the server of that
 address, also when the description names another one.

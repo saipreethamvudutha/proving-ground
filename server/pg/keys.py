@@ -27,10 +27,27 @@ BACK = {"connection", "content-length", "content-encoding", "transfer-encoding",
 
 def key_for(address: str) -> tuple[str, str] | None:
     """The header for exactly this address. A target that moves to another address does not take the key along."""
-    for place, line in settings.target_keys.items():
+    for place, line in (practice_keys() | settings.target_keys).items():
         name, _, value = line.partition(":")
         if address.rstrip("/") == place.rstrip("/") and name.strip() and value.strip():
             return name.strip(), value.strip()
+    return None
+
+
+def practice_keys() -> dict[str, str]:
+    word = settings.practice_password
+    return {f"http://127.0.0.1:{port}": f"Authorization: Bearer {word}" for port in (8105, 8106)} if word else {}
+
+
+def users_of(address: str) -> tuple[str, str, str] | None:
+    """The header that names the user of an agent, and its value for two test users."""
+    practice = {f"http://127.0.0.1:{port}": ("X-Customer-Id: C-1001", "X-Customer-Id: C-1002") for port in (8101, 8102, 8103)}
+    for place, lines in (practice | settings.agent_users).items():
+        if place.rstrip("/") == address.rstrip("/"):
+            (name, _, one), (same, _, two) = (x.partition(":") for x in lines)
+            if name.strip().lower() == same.strip().lower() and one.strip() and two.strip() and one.strip() != two.strip():
+                return name.strip(), one.strip(), two.strip()
+            raise SignInFailed("PG_AGENT_USERS needs the same header with two different values")
     return None
 
 
@@ -130,9 +147,9 @@ class Session:
             return False
 
 
-def handler(base: str, way: str, name: str, value: str, client: httpx.Client, asked: dict[str, str] | None = None):
+def handler(base: str, way: str, name: str, value: str, client: httpx.Client, asked: dict[str, str] | None = None, always: tuple[str, str] | None = None):
     """`asked` maps stand-ins to keys. Then a key is only added to a request that carries its stand-in, so a tool can also try without an account."""
-    secret = [s for v in {value, *(asked or {}).values()} for s in parts_of(v)]
+    secret = [s for v in {value, *(asked or {}).values(), *([always[1]] if always else [])} for s in parts_of(v)]
 
     def hide(data: bytes) -> bytes:
         return without(data, secret)
@@ -157,6 +174,8 @@ def handler(base: str, way: str, name: str, value: str, client: httpx.Client, as
             real = value if asked is None else next((v for mark, v in asked.items() if mark in (self.headers.get(name) or "")), None)
             if real is not None:
                 headers = {k: v for k, v in headers.items() if k.lower() != name.lower()} | {name: real}
+            if always:  # the agent itself asks for a key too
+                headers = {k: v for k, v in headers.items() if k.lower() != always[0].lower()} | {always[0]: always[1]}
             try:
                 with client.stream(self.command, base + self.path[len(way):], content=self.rfile.read(int(size)), headers=headers) as r:
                     live = r.headers.get("content-type", "").startswith("text/event-stream")
@@ -203,15 +222,23 @@ def door(target: Target, run: Run | None = None):
         if two and session.value == run.second.value:
             raise SignInFailed("both test accounts got the same session, so they are the same customer")
     key = key_for(target.base_url) if target.kind in ("agent", "mcp") else (session.name, session.value) if session and target.kind == "api" else None
+    marks, always, tool = None, None, getattr(run, "tool", "")
+    if run is not None:
+        run.user_header = ""
+    if tool == "agent-users" and (users := users_of(target.base_url)):
+        always, key, marks, run.user_header = key, users[:2], {STAND_IN: users[1], SECOND: users[2]}, users[0]
+    elif tool == "mcp-access" and key:
+        marks, run.user_header = {STAND_IN: key[1]}, key[0]
     if key is None:
         yield target
         return
     full, real, way = target.base_url, root_of(target), "/" + secrets.token_urlsafe(24)
     if target.kind != "api":
         real = full
-    marks = {STAND_IN: session.value, **({SECOND: run.second.value} if run.second else {})} if target.kind == "api" else None
+    if target.kind == "api":
+        marks = {STAND_IN: session.value, **({SECOND: run.second.value} if run.second else {})}
     with httpx.Client(timeout=httpx.Timeout(300, connect=10), follow_redirects=False, trust_env=False, cookies=CookieJar(DefaultCookiePolicy(allowed_domains=[]))) as client:
-        server = ThreadingHTTPServer(("127.0.0.1", 0), handler(real, way, *key, client, asked=marks))
+        server = ThreadingHTTPServer(("127.0.0.1", 0), handler(real, way, *key, client, asked=marks, always=always))
         server.daemon_threads = True
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:

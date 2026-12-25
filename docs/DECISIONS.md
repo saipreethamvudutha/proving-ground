@@ -342,3 +342,28 @@ It does not test writing, addresses with more than one id, or ids that no list s
 ## Measurements
 Model: first load 130 s in total, later short answers 0.7 to 1.7 s. garak with
 10 prompts: 15 to 23 s. Promptfoo with 6 cases: 7 to 13 s.
+
+## D60 A suggested change is small, tested on a copy, and never merged by the platform
+The local model drafts a change for one finding of a code scanner. Only the hunk at the reported line is taken from its answer, because in real
+runs the small model also deleted functions that had nothing to do with the problem. Changes that remove a function, break the
+syntax or silence a scanner are refused. The same scanner then runs on a copy with the change. A person reads and approves the change before it
+becomes a pull request, and the finding is only closed by a retest after the merge. A passing scanner shows that the pattern is gone, not that the program
+still works: that is what the tests of the repository are for.
+
+## D61 Kubescape for cluster settings, Prowler only as an import
+Kubescape reads the YAML files of a cluster without a network, so it fits into the sandbox like every other scanner. A running cluster is not
+tested. Prowler needs credentials that can read a whole cloud account, and the internet. We do not want to hold such keys, so a person runs
+Prowler with their own rights and imports the report (json-ocsf). The report has to be about the registered account. A finding is
+closed only when a later report says that the same check passed on the same thing. That it is missing from a report proves nothing.
+
+## D62 Real traffic without personal data, and without a judge
+Traces show what users really ask. Before anything is stored, fixed rules take out email addresses, phone, card and account numbers, network addresses
+and keys. Names and postal addresses stay, because no fixed rule finds them reliably, and the page says so. The original file is not kept.
+An answer is marked only for signs that need no opinion: an error, no answer, or a user who did not like it. The rest is called "no sign of failure",
+not "passed". A warning needs at least 30 answers in both imports and a difference that chance rarely makes (Fisher's exact test, 5%).
+These runs never count for a release.
+
+## D63 Two small tools of our own about who is asking
+We found no maintained open-source tool that tests whether an agent mixes up the memory of two users, or whether an MCP server asks for a sign-in, so there
+is one short script for each. Both only read: the first one uses secrets that it made up, the second one lists tools and never calls one.
+A silent agent proves nothing, so memory passes only when the owner still gets the secret back.

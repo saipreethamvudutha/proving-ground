@@ -147,10 +147,10 @@ def settle_retest(db: Session, run: Run, status: str, outcome) -> None:
     if any(make_key(i) == f.key for i in bad) or (outcome.present is not None and still_there(db, f, run.tool, bad)):
         return _move(db, f, "Assigned", run.tool, "Retest failed: the problem is still there", run.id)
     if outcome.present is None:
-        proven = bool(rules) and rules <= {c.finding["rule"] for c in outcome.cases if c.finding and c.passed}
+        shown = bool(rules) and rules <= {c.finding["rule"] for c in outcome.cases if c.finding and c.passed}
     else:
-        proven = file in outcome.scanned or (bool(outcome.scanned) and file not in outcome.present)
-    if status == "error" or not proven:
+        shown = file in outcome.scanned or (bool(outcome.scanned) and file not in outcome.present)
+    if status == "error" or not shown:
         db.add(FindingEvent(finding_id=f.id, actor=run.tool, from_status=f.status, to_status=f.status,
                             note="Retest proved nothing: the check did not run", run_id=run.id))
         return

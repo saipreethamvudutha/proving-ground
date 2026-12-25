@@ -8,14 +8,21 @@ was the problem really repaired.
 **Status: work in progress.** What was tested, and what was not, is in
 [docs/STATUS.md](docs/STATUS.md).
 
+![The command center](docs/images/center.png)
+
 ## What it does
 - **Runs the tools for you.** Promptfoo, garak, PyRIT, Inspect AI, DeepEval, NeMo Guardrails,
   MCP Inspector, Cisco MCP Scanner, Semgrep, Gitleaks, Trivy, OSV-Scanner, Syft, ModelScan,
-  ZAP, Nuclei and Schemathesis, with limits on time, memory and output.
+  ZAP, Nuclei, Kubescape and Schemathesis, with limits on time, memory and output.
 - **Keeps evals and security apart.** A release has to pass both. Scores of different tools
   are never averaged.
 - **Proves repairs.** A finding becomes "Retested" only when the check that found it was
   repeated and passed.
+- **Suggests repairs.** A local model drafts a small change, the scanner tests it on a copy, and a person approves it before it
+  becomes a pull request.
+- **Learns from real use.** Import the traces of your agent, turn a failed answer into a permanent test, and hear about it when
+  quality drops. Personal data that fixed rules can find is taken out first.
+- **Asks who is asking.** Can one customer read the data of another, in an API, in the memory of an agent, or on an MCP server?
 - **Measures defences and scanners.** It compares the same attacks with a guard on and off,
   and compares what each scanner found with a list of planted flaws.
 - **Notices thieves.** Each sandbox holds planted keys, and you can put more wherever you like. Using one
@@ -44,6 +51,7 @@ Open http://127.0.0.1:8100. Without sign-on it listens on this machine only and 
 ## Read more
 | | |
 |---|---|
+| **[User guide](docs/GUIDE.md)** | How to use everything, with pictures |
 | [Deployment guide](docs/DEPLOY.md) | Run it on a server, with sign-on, HTTPS, backups and updates |
 | [Your own agent](docs/AGENTS.md) | What it has to offer, and how to write its tests |
 | [Threat model](docs/THREAT-MODEL.md) | What could go wrong, what prevents it, what remains |

@@ -331,12 +331,14 @@ def test_every_tool_can_build_its_command(name, tmp_path, monkeypatch):
         monkeypatch.setattr("pg.connectors.scanners.source_folder", lambda t: tmp_path)
         monkeypatch.setattr("pg.connectors.boxed.source_folder", lambda t: tmp_path)
         monkeypatch.setattr("pg.connectors.supply.source_folder", lambda t: tmp_path)
+    monkeypatch.setattr("pg.connectors.cluster.source_folder", lambda t: tmp_path)
+    (tmp_path / "pod.yaml").write_text("apiVersion: v1\nkind: Pod\nmetadata: {name: a}\n")
     monkeypatch.setattr("pg.connectors.fixdraft.source_folder", lambda t: tmp_path)
     monkeypatch.setattr("pg.connectors.scanners.image_file", lambda t: tmp_path / "x.tar")
     url = {"web": "http://127.0.0.1:8104", "code": "data/samples/x"}.get(tool.target_kind, "http://127.0.0.1:1")
     target = SimpleNamespace(base_url=url, model="m", version="1", kind=tool.target_kind, max_requests_per_second=40, name="t", id=1)
     account = SimpleNamespace(name="Authorization", value="Bearer x") if name == "access" else None
-    command = tool.command(SimpleNamespace(id=5, attempts=1, params={"file": "a.py", "line": 1} if name == "fix-draft" else {}, project_id=0, timeout_s=60, memory_mb=512, model_key="the-key", session=account, second=account), target, tmp_path)
+    command = tool.command(SimpleNamespace(id=5, attempts=1, params={"file": "a.py", "line": 1} if name == "fix-draft" else {}, project_id=0, timeout_s=60, memory_mb=512, model_key="the-key", session=account, second=account, user_header="Authorization"), target, tmp_path)
     assert command.argv and all(isinstance(x, str) for x in command.argv)
     assert command.argv[1:3] in (["-m", "pg.sandbox"], ["-m", "pg.container"], ["-m", "pg.drill"])  # nothing else ever starts a tool
     if (box := tmp_path / "sandbox.json").is_file():

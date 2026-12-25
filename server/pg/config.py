@@ -80,6 +80,7 @@ class Settings(BaseSettings):
     # Keys of the targets under test: exact address -> header. Only the worker needs them, see keys.py.
     target_keys: dict[str, str] = {}
     sign_ins: dict[str, SignIn] = {}  # exact address -> test account of a website or API. Only the worker needs them
+    agent_users: dict[str, tuple[str, str]] = {}  # exact address of an agent -> the header lines of two test users. Only the worker needs them
     practice_password: str = ""  # of the test accounts at the practice website and API
     # Every model call goes through the gateway, which keeps these limits. 0 means no limit.
     gateway_url: str = "http://127.0.0.1:8195"
