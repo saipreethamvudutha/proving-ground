@@ -133,7 +133,7 @@ def call_model(request):
     keep = {k: request[k] for k in ("model", "messages", "tools", "temperature", "seed") if k in request}
     keep["max_tokens"] = max(1, min(request["max_tokens"], 800)) if type(request.get("max_tokens")) is int else 400
     req = urllib.request.Request(os.environ.get("MODEL_UPSTREAM", "http://127.0.0.1:11434") + "/v1/chat/completions", json.dumps(keep).encode(),
-                                 {"Content-Type": "application/json"})
+                                 {"Content-Type": "application/json", "Authorization": f"Bearer {os.environ.get('MODEL_KEY', '')}"})
     try:
         with urllib.request.urlopen(req, timeout=230) as r:
             return {"status": 200, "body": json.load(r)}

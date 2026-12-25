@@ -33,6 +33,8 @@ browser ──HTTPS──> entry (Caddy) ──> API ──> PostgreSQL <── 
 | Hostile text gives orders to a person or a pipeline | Control characters are removed. Links and mentions in messages are defused. CI output is one line | Unit tests |
 | Hostile text steers a model that judges | Judge scores are marked "not validated" and never block or pass a release until people have labelled enough answers | Tests |
 | Attacking a system nobody approved | Approved list, checked at the start and again by the worker. ZAP and Nuclei run in a container network that you choose for each site. The practice network has no way out; on a server your firewall has to make sure of that. Only an administrator can start tests against a production target | Tests, `check_isolation.py` |
+| A service is taken over and uses the database | The API, the worker and the gateway have database users of their own without superuser rights. The worker can not approve targets, review runs or read sessions. The gateway sees five columns of the runs. None can change old evidence | `test_rights.py`, `check_server.py` |
+| Somebody uses the model behind our back | Each attempt of a run has its own key for the gateway, which ends with it. The tool never sees the key | `test_gateway.py`, `test_sandbox.py` |
 | Overloading a target or spending money | Limits for runs per hour, requests per second, model calls, tokens and spending. A circuit breaker. An emergency stop | Tests, load test |
 | A tool is taken over or hangs | Each run has a container without a network, rights, mounts or secrets. Requests go through the worker, which allows only the target and the model and writes each one down. Limits on time, memory, disk, processes and requests. Only ordinary files come back | `test_sandbox.py`: a hostile tool tries to get out |
 | Fake or changed evidence | Hashes, a database that refuses changes to old evidence, review by a second person, runs made in a tool's own interface never count | Tests that change files and rows |
@@ -41,6 +43,7 @@ browser ──HTTPS──> entry (Caddy) ──> API ──> PostgreSQL <── 
 | Harmful update of a tool or library | Versions, image digests, commits and checksums are pinned. Our own scanners run on this repository | `scan_repo.py`, installer |
 | Stolen CI token | Belongs to one project, acts as a tester, expires, is stored only as a hash, and ends when its creator is switched off | Tests |
 | The key of a target ends up in evidence or a tool | Tools never get it. A door inside the worker adds it for one exact address during one run, and removes it from answers | Tests with a target that repeats its key |
+| The session of a test account ends up in evidence or a tool | An API tool gets a stand-in. ZAP gets the session in its environment, and it is removed from reports before they are stored | `test_accounts.py`, and a search of all files of real runs |
 | Tests written to always pass | A second reviewer has to approve each version of a suite. Rules are fixed forms, so no code comes from a browser. A new version ends the value of older runs for the gate | Tests |
 | Removing evidence to hide something | Only somebody with access to the server can do it, not the web interface. The hash, the result and the day of removal stay, and files that something rests on are kept | Tests |
 | Stolen backup | AES-256 with a passphrase that is not stored with it | `check_restore.sh` |
@@ -54,6 +57,8 @@ browser ──HTTPS──> entry (Caddy) ──> API ──> PostgreSQL <── 
 - **The kernel is shared.** A sandbox is a container and not a virtual machine, so a flaw in the kernel could open it. Give the
   engine its own machine if you test code you do not trust.
 - **ZAP and Nuclei have a network.** It should reach only the website under test. Your firewall or an internal container network decides that.
+- **A new session during a test.** A target that hands out a second session in the text of an answer can put it into the evidence. Use accounts that exist only for tests.
+- **The worker can change findings.** It has to, because retests close them. So a worker that was taken over could close one. The activity log and the history of the finding would show it.
 - **Promptfoo's viewer reads results.** The worker hands it the finished file with Promptfoo's own import command, outside the sandbox and
   next to the engine socket. A flaw in that import would be serious, so it gets no keys and only the one file.
 - **Rights last as long as a session.** A role that was taken away at the identity provider ends at the

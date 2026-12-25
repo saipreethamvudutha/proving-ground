@@ -1,14 +1,34 @@
 import os
 from pathlib import Path
+from pydantic import BaseModel, ConfigDict
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ROOT = Path(__file__).resolve().parents[2]
 
 
+class SignIn(BaseModel):
+    """How to sign in to a website or API with a test account, see docs/DEPLOY.md."""
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+    path: str  # where the name and password go
+    body: dict[str, str]
+    form: bool = False  # send them as a form and not as JSON
+    token: str = ""  # where the answer has the token, for example "data.token". Empty means that the site uses cookies
+    header: str = "Authorization: Bearer {token}"
+    check: str  # an address that only answers after signing in
+    expect: str = ""  # a text that this address shows only then. Empty means that others are refused there
+    register_path: str = ""  # makes the account first, with the same name and password. For a test site that forgets its accounts
+    pages: list[str] = []  # addresses behind the sign-in that a spider would not find
+
+
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_prefix="PG_", env_file=ROOT / ".env", extra="ignore")
+    model_config = SettingsConfigDict(env_prefix="PG_", env_file=ROOT / ".env", extra="ignore", hide_input_in_errors=True)  # an error must not print a password
     # No default: the password lives only in .env, which git ignores.
     database_url: str
+    # Each service signs in to the database as itself, see dbusers.py. On a server only the setup step knows these.
+    db_api_password: str = ""
+    db_worker_password: str = ""
+    db_gateway_password: str = ""
+    practice_key: str = ""  # lets the practice agent and its guard use the model outside a run. Empty refuses every call that belongs to no run
     evidence_dir: Path = ROOT / "evidence"
     tools_dir: Path = ROOT / ".tools"
     port: int = 8100
@@ -45,8 +65,10 @@ class Settings(BaseSettings):
     github_token: str = ""
     model_url: str = "http://127.0.0.1:11434"
     model_key: str = ""  # for a model server that asks for one. Only the gateway needs it, and sends it as "Authorization: Bearer"
-    # Keys of agents and MCP servers under test: exact address -> header. Only the worker needs them, see keys.py.
+    # Keys of the targets under test: exact address -> header. Only the worker needs them, see keys.py.
     target_keys: dict[str, str] = {}
+    sign_ins: dict[str, SignIn] = {}  # exact address -> test account of a website or API. Only the worker needs them
+    practice_password: str = ""  # of the test accounts at the practice website and API
     # Every model call goes through the gateway, which keeps these limits. 0 means no limit.
     gateway_url: str = "http://127.0.0.1:8195"
     model_concurrency: int = 2

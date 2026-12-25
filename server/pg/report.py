@@ -5,7 +5,7 @@ from datetime import timedelta
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import notify
+from . import keys, notify
 from .config import settings
 from .connectors.base import Connector, Health
 from .models import Control, Run, Schedule, WorkerSeen
@@ -14,7 +14,7 @@ LOW_DISK = 5 * 2**30
 
 
 def collect(connectors: dict[str, Connector]) -> dict:
-    return {"tools": {name: vars(tool.health()) for name, tool in connectors.items()}, "channels": notify.channels()}
+    return {"tools": {name: vars(tool.health()) for name, tool in connectors.items()}, "channels": notify.channels(), "sign_ins": keys.addresses()}
 
 
 def _living(db: Session) -> list[dict]:
@@ -54,3 +54,8 @@ def channels(db: Session) -> dict[str, bool]:
         return notify.channels()
     living = _living(db)
     return {c: any(i.get("channels", {}).get(c) for i in living) for c in notify.channels()}
+
+
+def sign_ins(db: Session) -> set[str]:
+    """Addresses of the targets that can be tested with an account."""
+    return set(keys.addresses()) if settings.runs_tools else {a for i in _living(db) for a in i.get("sign_ins", [])}

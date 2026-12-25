@@ -21,11 +21,14 @@ memory, Podman, and one small local model (`ibm/granite4:tiny-h`).
   from Windows loses a new connection now and then (1 of 299, and none of 381 inside the container network). One MCP run ended as an error
   because of it, as it should.
 - The server setup requires a container engine now. Its whole check passes on Linux with eleven real runs.
-- Check 8.7 has begun: secrets in git history work on Windows, with a practice repository that tries to hide them. Changes inside merge commits
+- Secrets in git history work on Windows, with a practice repository that tries to hide them. Changes inside merge commits
   and commits that no branch reaches are not read. Trivy reads packages and secrets of container images from an archive, and found a secret that a later
-  layer deletes. Signed-in scans are still to come.
+  layer deletes. ZAP scans the practice shop with an account, and Schemathesis tests a practice API with and without one: all planted flaws are found, and
+  the repaired API passes. A broken session ends the run as an error. Check 8.7 is met.
 - Check 8.8 is met: Inspect, PyRIT and DeepEval ran for real against an agent of another product, with tests written in the browser.
-- Checks 8.3 to 8.6 and 8.9 have not been started.
+- Check 8.3 is met: each attempt of a run has its own key for the model, and the API, worker and gateway have database users with few rights.
+- A review of these parts by an agent that had not worked on them found 12 defects, two of them serious: a retest could close a finding without proof. All are fixed.
+- Checks 8.4 to 8.6 and 8.9 have not been started.
 
 ## Works
 | Check | Result |
@@ -67,6 +70,7 @@ Small samples that we wrote ourselves. They show that the platform works, and ar
 - On Linux: ZAP, Nuclei, DeepEval, PyRIT and NeMo Guardrails.
 - Keys against a real model server or agent that asks for one. They passed against local stand-ins.
 - Inspect, PyRIT and DeepEval on an agent that somebody else built. The test used the practice agent under another product name.
+- A sign-in with a form and a cookie on a real website (it passed against a stand-in), and an API or website that somebody else built.
 - Docker Desktop and Docker Engine. Everything ran on Podman.
 - Wall mode by an automated test. Fullscreen needs a real window.
 - Larger models, and more than one worker with real tools.

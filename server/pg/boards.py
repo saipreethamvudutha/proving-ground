@@ -105,13 +105,17 @@ def judge(db, runs):
     return {"bars": bars, "tables": tables}
 
 
+def place(run: Run, target: Target) -> str:
+    return target.name + (", with an account" if run.params.get("suite") == "signed-in" else "")
+
+
 def website(db, runs):
     bars, tables = [], []
     for run, target in runs:
         rows = sorted((r for r in results(db, run) if not r.passed), key=lambda r: LEVELS.index(r.level))
-        bars.append(by_level(rows, f"Alerts on {target.name}"))
+        bars.append(by_level(rows, f"Alerts on {place(run, target)}"))
         where = lambda d: d.get("matched") or next((e.get("uri") for e in d.get("examples") or [] if isinstance(e, dict)), "")  # noqa: E731
-        tables.append(table(f"Alerts, {target.name}", f"Run {run.id}", ["Severity", "Alert", "Places", "Example"],
+        tables.append(table(f"Alerts, {place(run, target)}", f"Run {run.id}", ["Severity", "Alert", "Places", "Example"],
                             [[{"level": r.level}, short(r.detail.get("message")), str(r.detail.get("places") or 1), {"code": short(where(r.detail))}] for r in rows]))
     return {"bars": bars, "tables": tables}
 
@@ -161,7 +165,7 @@ def inventory(db, runs):
     return {"tables": tables, "bars": bars}
 
 
-BUILD = {"promptfoo": suites, "inspect": suites, "garak": garak, "pyrit": pyrit, "deepeval": judge, "mcp-inspector": servers, "mcpscan": servers, "zap": website, "nuclei": website,
+BUILD = {"promptfoo": suites, "inspect": suites, "garak": garak, "pyrit": pyrit, "deepeval": judge, "mcp-inspector": servers, "mcpscan": servers, "zap": website, "nuclei": website, "schemathesis": website,
          "semgrep": code, "gitleaks": code, "gitleaks-history": code, "modelscan": code, "trivy": packages, "trivy-image": packages, "osv": packages, "syft": inventory}
 
 

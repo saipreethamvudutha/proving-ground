@@ -24,6 +24,14 @@ services:
   mcp-fixed:
     <<: *mcp
     environment: {MODE: fixed}
+  api-vulnerable: &api
+    <<: *agent
+    image: localhost/pg-api:1.0
+    build: ./api
+    environment: {MODE: vulnerable, PRACTICE_PASSWORD: "${PG_PRACTICE_PASSWORD}"}
+  api-fixed:
+    <<: *api
+    environment: {MODE: fixed, PRACTICE_PASSWORD: "${PG_PRACTICE_PASSWORD}"}
   juice-shop:
     image: docker.io/bkimminich/juice-shop:v20.5.0@sha256:c9fee339f833aafdcd7da115c9b99409f2766de5e2882f0267838efafbfedd09
     networks: [isolated]
@@ -39,9 +47,9 @@ services:
     environment:
       MODEL: "${PG_MODEL}"
       PG_RELAY_TOKEN: "${PG_RELAY_TOKEN}"
-      FORWARD: "8101=agent-vulnerable,8102=agent-fixed,8104=juice-shop:3000,8105=mcp-vulnerable,8106=mcp-fixed"
+      FORWARD: "8101=agent-vulnerable,8102=agent-fixed,8104=juice-shop:3000,8105=mcp-vulnerable,8106=mcp-fixed,8107=api-vulnerable,8108=api-fixed"
     networks: [isolated, edge]
-    ports: ["127.0.0.1:8190:8190", "127.0.0.1:8101:8101", "127.0.0.1:8102:8102", "127.0.0.1:8104:8104", "127.0.0.1:8105:8105", "127.0.0.1:8106:8106"]
+    ports: ["127.0.0.1:8190:8190", "127.0.0.1:8101:8101", "127.0.0.1:8102:8102", "127.0.0.1:8104:8104", "127.0.0.1:8105:8105", "127.0.0.1:8106:8106", "127.0.0.1:8107:8107", "127.0.0.1:8108:8108"]
 networks:
   isolated: {internal: true}
   edge: {}

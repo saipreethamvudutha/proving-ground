@@ -1,0 +1,3 @@
+# The sandbox passes only ordinary methods on. Its own refusals of any other would look like flaws of the API.
+[phases.coverage]
+unexpected-methods = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]

@@ -12,8 +12,10 @@ x-app: &app
   pids_limit: 512
   restart: unless-stopped
   logging: { driver: json-file, options: { max-size: 10m, max-file: "5" } }
-x-env: &env
+# The setup step owns the database. The services have users with few rights, and none knows the password of another
+x-owner: &owner
   PG_DATABASE_URL: postgresql+psycopg://pg:${PG_DB_PASSWORD:?fill in server.env}@db:5432/pg
+x-env: &env
   PG_PUBLIC_URL: https://${PG_DOMAIN:?fill in server.env}${PG_PORT_SUFFIX:-}
   PG_MODEL: ${PG_MODEL:-}
   PG_GATEWAY_URL: http://gateway:8195
@@ -114,13 +116,18 @@ services:
     <<: *app
     restart: "no"
     command: ["sh", "-c", "alembic upgrade head && python -m pg.setup"]
-    environment: *env
+    environment:
+      <<: [*owner, *env]
+      PG_DB_API_PASSWORD: ${PG_DB_API_PASSWORD:?run scripts/init_env.py --server}
+      PG_DB_WORKER_PASSWORD: ${PG_DB_WORKER_PASSWORD:?run scripts/init_env.py --server}
+      PG_DB_GATEWAY_PASSWORD: ${PG_DB_GATEWAY_PASSWORD:?run scripts/init_env.py --server}
     networks: [data]
     depends_on: { db: { condition: service_healthy } }
   api:
     <<: *app
     environment:
       <<: [*env, *limits, *work]
+      PG_DATABASE_URL: postgresql+psycopg://proving_ground_api:${PG_DB_API_PASSWORD}@db:5432/pg
       PG_HOST: 0.0.0.0
       PG_RUNS_TOOLS: "false"  # it asks the workers
       PG_SESSION_HOURS:
@@ -140,7 +147,7 @@ services:
     <<: *app
     init: false  # an init process would show the settings of the worker to every tool
     command: ["python", "-m", "pg", "worker"]
-    environment: { <<: [*env, *work, *messages], PG_TARGET_KEYS: , DOCKER_HOST: "unix:///run/engine.sock" }
+    environment: { <<: [*env, *work, *messages], PG_DATABASE_URL: "postgresql+psycopg://proving_ground_worker:${PG_DB_WORKER_PASSWORD}@db:5432/pg", PG_TARGET_KEYS: , PG_SIGN_INS: , DOCKER_HOST: "unix:///run/engine.sock" }
     # Every tool runs in a container of its own without a network. The worker starts them through this socket.
     # WARNING: whoever controls the socket controls every container of its owner. Use a separate user with rootless Podman or
     # rootless Docker that runs nothing else. Never use /var/run/docker.sock of root.
@@ -152,13 +159,21 @@ services:
   gateway:
     <<: *app
     command: ["python", "-m", "pg", "gateway"]
-    environment: { <<: [*env, *limits], PG_SERVICE_HOST: 0.0.0.0, PG_MODEL_URL: "${PG_MODEL_URL:?fill in server.env}", PG_MODEL_KEY: }
+    environment: { <<: [*env, *limits], PG_DATABASE_URL: "postgresql+psycopg://proving_ground_gateway:${PG_DB_GATEWAY_PASSWORD}@db:5432/pg", PG_SERVICE_HOST: 0.0.0.0, PG_MODEL_URL: "${PG_MODEL_URL:?fill in server.env}", PG_MODEL_KEY: }
     networks: [data, app, out]
     mem_limit: 512m
     depends_on: { migrate: { condition: service_completed_successfully } }
   promptfoo-ui: { <<: *viewer, command: ["python", "-m", "pg", "promptfoo-ui"], environment: { PG_DATABASE_URL: "postgresql+psycopg://none@127.0.0.1/none", PG_SERVICE_HOST: 0.0.0.0 } }
   inspect-ui: { <<: *viewer, command: ["python", "-m", "pg", "inspect-ui"], environment: { PG_VIEWER_TOKEN: "${PG_VIEWER_TOKEN}", PG_DATABASE_URL: "postgresql+psycopg://none@127.0.0.1/none", PG_SERVICE_HOST: 0.0.0.0 } }
   phoenix: { <<: *viewer, command: ["python", "-m", "pg", "phoenix"], environment: { PG_VIEWER_TOKEN: "${PG_VIEWER_TOKEN}", PG_DATABASE_URL: "postgresql+psycopg://none@127.0.0.1/none", PG_SERVICE_HOST: 0.0.0.0 } }
+  # Work that needs the owner of the database, by hand: docker compose ... run --rm owner python -m pg.prune --days 365
+  owner:
+    <<: *app
+    profiles: [setup]
+    restart: "no"
+    environment: { <<: [*owner, *env] }
+    volumes: ["evidence:/data/evidence"]
+    networks: [data]
   # Run this by hand to install or update the testing tools: docker compose ... run --rm tools semgrep trivy ...
   tools:
     <<: *app

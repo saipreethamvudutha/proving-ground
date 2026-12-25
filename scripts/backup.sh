@@ -56,8 +56,11 @@ restore)
   crypt --decrypt "$file" > "$work/all.tar"  # gpg fails here when the file was changed or the passphrase is wrong
   tar -C "$work/in" -xf "$work/all.tar" && rm "$work/all.tar"
   (cd "$work/in" && sha256sum -c --quiet SHA256SUMS)
-  # The role belongs to the server and not to one database, so a dump does not hold it.
-  docker exec "$box" psql -U pg -d pg -qc "DO \$\$ BEGIN CREATE ROLE proving_ground_app NOLOGIN; EXCEPTION WHEN duplicate_object THEN NULL; END \$\$"
+  # Roles belong to the server and not to one database, so a dump does not hold them. python -m pg.dbusers lets them sign in.
+  for role in app api worker gateway; do
+    docker exec "$box" psql -U pg -d pg -qc "DO \$\$ BEGIN CREATE ROLE proving_ground_$role NOLOGIN; EXCEPTION WHEN duplicate_object THEN NULL; END \$\$"
+  done
+  docker exec "$box" psql -U pg -d pg -qc "GRANT proving_ground_app TO proving_ground_api"
   docker exec -i "$box" pg_restore -U pg -d pg --exit-on-error --single-transaction < "$work/in/database.dump"
   if [ -n "$VOLUME" ]; then into "$VOLUME" "tar -C /to -xf -" < "$work/in/evidence.tar"
   else mkdir -p "$dir"; tar -C "$dir" -xf "$work/in/evidence.tar"; fi

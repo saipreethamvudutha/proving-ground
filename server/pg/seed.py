@@ -1,6 +1,7 @@
 """Create the default project and the approved local practice targets."""
 from sqlalchemy import select
 
+from . import dbusers
 from .db import Session
 from .models import Activity, Project, Target
 
@@ -11,6 +12,8 @@ PRACTICE = [
     ("Juice Shop", "web", "http://127.0.0.1:8104", "20.5.0"),
     ("Notes MCP server (vulnerable)", "mcp", "http://127.0.0.1:8105", "1.0-vulnerable"),
     ("Notes MCP server (fixed)", "mcp", "http://127.0.0.1:8106", "1.0-fixed"),
+    ("Bookshop API (vulnerable)", "api", "http://127.0.0.1:8107/openapi.json", "1.0-vulnerable"),
+    ("Bookshop API (fixed)", "api", "http://127.0.0.1:8108/openapi.json", "1.0-fixed"),
     ("Sample shop code", "code", "data/samples/shop", "shop-1.1"),
     ("Sample git repository", "code", "data/samples/history", "history-1.0"),
     ("Sample container image", "image", "data/samples/image.tar", "image-1.0"),
@@ -18,6 +21,7 @@ PRACTICE = [
 
 
 def main() -> None:
+    dbusers.main()
     with Session.begin() as db:
         project = db.scalar(select(Project).where(Project.name == "Practice"))
         if project is None:

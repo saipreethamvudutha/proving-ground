@@ -302,6 +302,29 @@ of these, and it is the exact file that was tested. Secrets that a later layer d
 They use the same versions, approval by a second person and fixed rules as the suites for Promptfoo. Text becomes data, never a pattern or code.
 A leak attack needs one secret that must never appear, so success is still checked as text and no model decides it.
 
+## D54 The model answers a run, not a program
+Whoever reached the gateway could use the model, spend money and book it on any active run. Now each attempt of a run gets a random key. The
+database holds only its hash, the worker adds the key outside the sandbox, and it stops working when the run ends, is cancelled or everything is
+stopped. A call that is under way is given up within about a second. Only the practice agent has a lasting key, and a server has none.
+
+## D55 Three database users instead of one superuser
+The API, the worker and the gateway signed in as the superuser of the database. A taken-over worker could have approved a target, accepted its own
+run or switched off the rule that evidence never changes. Each has a user of its own now, and PostgreSQL refuses what is not its work. Only the
+setup step and commands typed by a person, such as removing old evidence, use the owner. On a development machine all passwords are in one `.env`,
+so there the separation protects against mistakes and not against somebody who can read that file.
+
+## D56 A tool with an account never sees the session
+The worker signs in and checks the account before and after the test. Schemathesis holds a stand-in, and the door of D47 puts the real token into the
+requests that carry it. So the tool can also leave the account out, which is how it finds calls that forgot to ask for one. ZAP has its own network and no door:
+it gets the session in the environment variables that ZAP offers for this, and the session is removed from its reports before they are stored.
+ZAP must also open one page that needs the account and get status 200. This was added after a scan that looked signed in was not.
+A finding made with an account is a finding of its own, because a repair for visitors says nothing about the pages behind the sign-in.
+
+## D57 What a broken promise of an API means
+Schemathesis calls a server error "critical". We keep its level in the evidence and use our own: high when an account is not checked, medium when a
+request can crash the server, low when wrong input is accepted, and info for other differences from the description. It sends only
+ordinary methods, because the sandbox passes no others on. A flaw that needs a chain of calls is never closed by a retest, only by a person.
+
 ## Measurements
 Model: first load 130 s in total, later short answers 0.7 to 1.7 s. garak with
 10 prompts: 15 to 23 s. Promptfoo with 6 cases: 7 to 13 s.

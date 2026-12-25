@@ -23,7 +23,7 @@ export interface Tool {
   name: string; title: string; category: Category; official_ui: string | null; ui_url: string | null; ui_running: boolean;
   target_kind: string; installed: boolean; version: string; message: string;
 }
-export interface Target { id: number; name: string; kind: string; base_url: string; model: string; version: string; product: string; approved: boolean; project_id: number; environment: string; max_runs_per_hour: number; max_requests_per_second: number }
+export interface Target { id: number; name: string; kind: string; base_url: string; model: string; version: string; product: string; approved: boolean; sign_in: boolean; project_id: number; environment: string; max_runs_per_hour: number; max_requests_per_second: number }
 export interface Cell { passed: number; total: number; ok: boolean }
 export type Mark = string | { level: Severity } | { code: string };
 export interface Board {

@@ -26,15 +26,16 @@ from .models import Activity, ApiToken, Control, Finding, Member, ModelCall, Mis
 router = APIRouter(prefix="/api")
 Small = Annotated[int, Field(ge=1, le=2**31 - 1)]
 Filled = Annotated[str, Field(min_length=1, max_length=100, pattern=r"^[^\x00-\x1f]*\S[^\x00-\x1f]*$")]
-SUITES = {"promptfoo": ("quality", "security", "basic"), "inspect": ("conversations", "holdout")}
+SUITES = {"promptfoo": ("quality", "security", "basic"), "inspect": ("conversations", "holdout"), **{name: ("anonymous", "signed-in") for name in ("zap", "schemathesis")}}
 
 
 class Params(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    suite: Literal["quality", "security", "basic", "conversations", "holdout"] | None = None
+    suite: Literal["quality", "security", "basic", "conversations", "holdout", "anonymous", "signed-in"] | None = None
     repeats: int | None = Field(default=None, ge=1, le=20)
     prompts: int | None = Field(default=None, ge=1, le=256)
     minutes: int | None = Field(default=None, ge=1, le=12)
+    examples: int | None = Field(default=None, ge=1, le=500)
 
 
 def checked(tool: Connector, target: Target | None, params: Params, me: auth.Who) -> dict:
@@ -44,6 +45,8 @@ def checked(tool: Connector, target: Target | None, params: Params, me: auth.Who
     if target.kind != tool.target_kind:
         raise HTTPException(409, f"{tool.title} tests targets of type {tool.target_kind}, not {target.kind}")
     careful(tool, target, me)
+    if tool.only_product and target.product != tool.only_product:
+        raise HTTPException(409, f"the tests of {tool.title} are written for the practice server, so they say nothing about {target.name}. Use Cisco MCP Scanner")
     out, allowed = params.model_dump(exclude_none=True), SUITES.get(tool.name)
     if tool.practice_only and target.product not in ("", PRACTICE):
         if out.get("suite") == "holdout":
@@ -55,6 +58,8 @@ def checked(tool: Connector, target: Target | None, params: Params, me: auth.Who
             raise HTTPException(422, f"{tool.title} has no suite called {out['suite']}")
         if tool.name == "promptfoo" and not fits(object_session(target), out["suite"], target.project_id, target.product):
             raise HTTPException(409, f"{target.product} has no {out['suite']} tests of its own yet. Write them under Evals, Datasets" if out["suite"] != "basic" else "the basic suite asks about the shop of the practice agent")
+        if out["suite"] == "signed-in" and target.base_url not in report.sign_ins(object_session(target)):
+            raise HTTPException(409, f"{target.name} has no test account. Add it to PG_SIGN_INS, see docs/DEPLOY.md")
     elif "suite" in out:
         raise HTTPException(422, f"{tool.title} has no suites")
     return out
@@ -297,7 +302,7 @@ Place = Annotated[str, Field(min_length=3, max_length=500, pattern=r"^[^\x00-\x2
 class NewTarget(BaseModel):
     project_id: Small
     name: Filled
-    kind: Literal["agent", "web", "mcp", "code", "image"]
+    kind: Literal["agent", "web", "api", "mcp", "code", "image"]
     base_url: Place
     model: Name = ""
     version: Annotated[str, Field(min_length=1, max_length=50, pattern=r"^[^\x00-\x1f]+$")]

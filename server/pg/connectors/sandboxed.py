@@ -27,7 +27,8 @@ def pinned_node(folder: str, package: str) -> str:
 
 def scope() -> str:
     """Keeps the containers of two platforms apart, also when both use the same engine and the same name for their database."""
-    return re.sub(r"[^a-z0-9]", "", urlsplit(settings.database_url).path.lower()) + hashlib.sha256(settings.database_url.encode()).hexdigest()[:8]
+    at = urlsplit(settings.database_url)  # without the user, because each service has its own
+    return re.sub(r"[^a-z0-9]", "", at.path.lower()) + hashlib.sha256(f"{at.hostname}:{at.port}{at.path}{settings.evidence_dir}".encode()).hexdigest()[:8]
 
 
 def inside(path: str, folder: Path) -> str:
@@ -66,7 +67,7 @@ class Sandboxed(Connector):
             "name": container.name_of(scope(), run.id, attempt), "scope": scope(), "image": self.image, "argv": argv, "env": env or {}, "routes": routes, "per_second": getattr(target, "max_requests_per_second", None) or 40,
             "max_requests": 20000, "memory_mb": run.memory_mb, "work_mb": settings.max_work_mb, "results_mb": settings.max_evidence_mb, "copy_in": list(copy_in), "results": results}, indent=1), "utf-8")
         return Command([sys.executable, "-m", "pg.sandbox", "sandbox.json"],
-                       env={"PYTHONPATH": str(ROOT / "server"), "USERPROFILE": str(workdir), "HOME": str(workdir)} | container.engine_env(), ok_codes=ok_codes)
+                       env={"PYTHONPATH": str(ROOT / "server"), "USERPROFILE": str(workdir), "HOME": str(workdir)} | ({"PG_RUN_KEY": getattr(run, "model_key", "")} if model else {}) | container.engine_env(), ok_codes=ok_codes)
 
     def orphans(self) -> list[tuple[int, int]]:
         return container.leftovers(scope())

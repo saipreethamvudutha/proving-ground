@@ -128,7 +128,8 @@ def metrics(s: DbSession = Db):
 
 @app.get("/api/targets")
 def targets(s: DbSession = Db):
-    return [{k: getattr(t, k) for k in ("id", "name", "kind", "base_url", "model", "version", "product", "approved", "project_id", "environment", "max_runs_per_hour", "max_requests_per_second")}
+    accounts = report.sign_ins(s)
+    return [{"sign_in": t.base_url in accounts} | {k: getattr(t, k) for k in ("id", "name", "kind", "base_url", "model", "version", "product", "approved", "project_id", "environment", "max_runs_per_hour", "max_requests_per_second")}
             for t in s.scalars(select(Target).order_by(Target.id))]
 
 
@@ -193,7 +194,7 @@ def runs(tool: str | None = None, before: Annotated[int | None, Query(ge=1, le=M
     if tool:
         q = q.where(Run.tool == tool)
     if suites:
-        q = q.where(Run.params.has_key("suite"))
+        q = q.where(Run.tool.in_(("promptfoo", "inspect")), Run.params.has_key("suite"))
     if before:
         q = q.where(Run.id < before)
     return [run_json(r, t) for r, t in s.execute(q)]

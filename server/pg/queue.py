@@ -1,4 +1,6 @@
 """PostgreSQL job queue. A worker owns a run only while its lease is valid."""
+import hashlib
+import secrets
 from datetime import timedelta
 from sqlalchemy import func, select, text, update
 from sqlalchemy.orm import Session, aliased
@@ -68,10 +70,13 @@ def claim(db: Session, worker_id: str) -> Run | None:
         return None
     run.status, run.worker_id = "running", worker_id
     run.attempts += 1
+    key = secrets.token_urlsafe(32)  # a new one for each attempt, so a lost worker can not go on
+    run.model_key_hash = hashlib.sha256(key.encode()).hexdigest()
     run.started_at = func.now()
     run.lease_until = func.now() + timedelta(seconds=settings.lease_seconds)
     db.flush()
     db.refresh(run)
+    run.model_key = key
     return run
 
 

@@ -61,6 +61,7 @@ def test_zap_retest_that_cannot_repeat_the_request_proves_nothing(tmp_path):
 @pytest.mark.parametrize("error,code", [("Error: could not find the file /tmp/out.jsonl", 0), ("Error: connection reset", 125)])
 def test_a_report_that_was_lost_on_the_way_is_not_a_clean_scan(tmp_path, monkeypatch, capsys, error, code):
     CONNECTORS["nuclei"].command(RUN, WEB, tmp_path)
+    monkeypatch.setattr(container, "watch", lambda *a: 0)
     monkeypatch.setattr(container, "docker", lambda *a, **k: SimpleNamespace(returncode=int(a[0] == "cp" and ":" in a[1] and a[1].startswith("pg-run")), stderr=error, stdout=""))
     assert container.main(str(tmp_path / "box.json")) == code
     log = capsys.readouterr().out + "| Errors: 0 | Requests: 100/100 (100%)"
@@ -103,6 +104,7 @@ def test_containers_are_locked_down_and_have_no_way_out(tmp_path, monkeypatch):
     spec = json.loads((tmp_path / "box.json").read_text())
     assert spec["network"] == "pg-targets_isolated" and "@sha256:" in spec["image"]
     calls = []
+    monkeypatch.setattr(container, "watch", lambda *a: 0)
     monkeypatch.setattr(container, "docker", lambda *a, **k: calls.append(a) or SimpleNamespace(returncode=0, stderr="", stdout=""))
     assert container.main(str(tmp_path / "box.json")) == 0
     made = " ".join(next(c for c in calls if c[0] == "create"))
@@ -331,7 +333,7 @@ def test_every_tool_can_build_its_command(name, tmp_path, monkeypatch):
     monkeypatch.setattr("pg.connectors.scanners.image_file", lambda t: tmp_path / "x.tar")
     url = {"web": "http://127.0.0.1:8104", "code": "data/samples/x"}.get(tool.target_kind, "http://127.0.0.1:1")
     target = SimpleNamespace(base_url=url, model="m", version="1", kind=tool.target_kind, max_requests_per_second=40, name="t", id=1)
-    command = tool.command(SimpleNamespace(id=5, attempts=1, params={}, project_id=0, timeout_s=60, memory_mb=512), target, tmp_path)
+    command = tool.command(SimpleNamespace(id=5, attempts=1, params={}, project_id=0, timeout_s=60, memory_mb=512, model_key="the-key"), target, tmp_path)
     assert command.argv and all(isinstance(x, str) for x in command.argv)
     assert command.argv[1:3] in (["-m", "pg.sandbox"], ["-m", "pg.container"])  # nothing else ever starts a tool
     if (box := tmp_path / "sandbox.json").is_file():
@@ -343,6 +345,9 @@ def test_every_tool_can_build_its_command(name, tmp_path, monkeypatch):
         assert inner["argv"][inner["argv"].index("--project-root") + 1] == "/work/src" and not inner["routes"]  # code scanners need no way out
     if name in ("deepeval", "pyrit"):
         assert inner["routes"]["model"] == f"{settings.gateway_url}/{'judge' if name == 'deepeval' else 'attacker'}/5"
+        assert command.env["PG_RUN_KEY"] == "the-key" and "the-key" not in box.read_text()  # only the door outside the sandbox gets it
+    else:
+        assert "PG_RUN_KEY" not in command.env
 
 
 @pytest.mark.parametrize("log,ignore,partial,broken", [
