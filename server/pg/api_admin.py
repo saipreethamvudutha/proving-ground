@@ -53,6 +53,8 @@ def checked(tool: Connector, target: Target | None, params: Params, me: auth.Who
             raise HTTPException(409, f"the hidden test set asks about the shop of the practice agent, so it says nothing about {target.product}")
         if not own_suite(object_session(target), tool.own_kind, target.project_id, target.product):
             raise HTTPException(409, f"{target.product} has no {tool.own_kind} of its own for {tool.title} yet. Write them under Evals, Datasets")
+    if tool.name == "access" and target.base_url.rstrip("/") not in report.sign_ins(object_session(target)):
+        raise HTTPException(409, f"{target.name} has no test accounts. Add two of them to PG_SIGN_INS, see docs/DEPLOY.md")
     if allowed:
         if out.setdefault("suite", allowed[0]) not in allowed:
             raise HTTPException(422, f"{tool.title} has no suite called {out['suite']}")

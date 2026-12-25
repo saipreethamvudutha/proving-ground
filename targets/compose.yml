@@ -26,7 +26,7 @@ services:
     environment: {MODE: fixed}
   api-vulnerable: &api
     <<: *agent
-    image: localhost/pg-api:1.0
+    image: localhost/pg-api:1.1
     build: ./api
     environment: {MODE: vulnerable, PRACTICE_PASSWORD: "${PG_PRACTICE_PASSWORD}"}
   api-fixed:

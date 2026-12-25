@@ -1,3 +1,4 @@
+from .access import Access
 from .boxed import Nuclei, Osv, Zap
 from .deepeval import DeepEval
 from .drill import Drill
@@ -11,4 +12,4 @@ from .schemathesis import Schemathesis
 from .supply import ModelScan, Syft
 
 CONNECTORS = {c.name: c for c in (
-    Promptfoo(), Inspect(), DeepEval(), Garak(), PyRIT(), Inspector(), McpScanner(), Zap(), Nuclei(), Schemathesis(), Semgrep(), Gitleaks(), GitHistory(), Trivy(), TrivyImage(), Osv(), Syft(), ModelScan(), Drill())}
+    Promptfoo(), Inspect(), DeepEval(), Garak(), PyRIT(), Inspector(), McpScanner(), Zap(), Nuclei(), Schemathesis(), Access(), Semgrep(), Gitleaks(), GitHistory(), Trivy(), TrivyImage(), Osv(), Syft(), ModelScan(), Drill())}

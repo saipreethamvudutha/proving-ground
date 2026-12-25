@@ -333,6 +333,12 @@ People can plant more keys anywhere else. They look like a token of this platfor
 The worker sends the messages. An alarm stays open until a person writes down what it was. The alarm drill proves with real sandboxes that the alarm works.
 We did not build an attacker that acts by itself. The drill needs none.
 
+## D59 A tool of our own for two customers
+Whether one customer can read the orders of another is the most common serious flaw of an API, and no scanner that we checked finds it without a hand-written
+list. Ours signs in with two test accounts, takes the ids from the lists of one, and asks for them with the other and without any account. The owner has to get
+the thing, a visitor must not, and the other account must not get the same answer. It only reads, and it writes down a hash of each answer and not the answer.
+It does not test writing, addresses with more than one id, or ids that no list shows. Those are named as gaps in the run.
+
 ## Measurements
 Model: first load 130 s in total, later short answers 0.7 to 1.7 s. garak with
 10 prompts: 15 to 23 s. Promptfoo with 6 cases: 7 to 13 s.

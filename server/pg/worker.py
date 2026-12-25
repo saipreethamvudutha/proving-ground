@@ -190,7 +190,7 @@ class Worker:
         if (gone := work / "left-out.json").is_file():
             names = json.loads(gone.read_text("utf-8"))
             outcome.summary["partial"] = f"{outcome.summary.get('partial', '')} {len(names)} links or special files in the source were not checked, for example {str(names[0])[:200]}.".strip()
-        if run.session and not run.session.alive():
+        if not all(s.alive() for s in (run.session, run.second) if s):
             gone = "The test account was signed out during the test, so later requests may have run without it."
             if "retest_finding" in run.params:  # silence proves nothing then
                 outcome.broken = f"{outcome.broken}; {gone}".strip("; ")

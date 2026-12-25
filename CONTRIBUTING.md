@@ -21,7 +21,7 @@ cd server && ../.venv/bin/alembic upgrade head && ../.venv/bin/python -m pg.seed
 ```
 With Podman, build the practice images first and start them without building, because Compose cannot build there:
 ```bash
-podman build -t localhost/pg-agent:1.3 targets/agent && podman build -t localhost/pg-mcp:1.0 targets/mcp && podman build -t localhost/pg-api:1.0 targets/api
+podman build -t localhost/pg-agent:1.3 targets/agent && podman build -t localhost/pg-mcp:1.0 targets/mcp && podman build -t localhost/pg-api:1.1 targets/api
 docker compose --env-file .env -f targets/compose.yml up -d --no-build
 ```
 On Windows, use Git Bash and write `.venv/Scripts/` instead of `.venv/bin/`. With Podman, also run

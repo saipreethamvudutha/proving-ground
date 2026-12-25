@@ -17,6 +17,7 @@ class SignIn(BaseModel):
     check: str  # an address that only answers after signing in
     expect: str = ""  # a text that this address shows only then. Empty means that others are refused there
     register_path: str = ""  # makes the account first, with the same name and password. For a test site that forgets its accounts
+    second_body: dict[str, str] = {}  # name and password of another customer, for the test with two accounts
     pages: list[str] = []  # addresses behind the sign-in that a spider would not find
 
 

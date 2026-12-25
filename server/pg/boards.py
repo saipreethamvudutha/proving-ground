@@ -165,7 +165,7 @@ def inventory(db, runs):
     return {"tables": tables, "bars": bars}
 
 
-BUILD = {"promptfoo": suites, "inspect": suites, "garak": garak, "pyrit": pyrit, "deepeval": judge, "mcp-inspector": servers, "mcpscan": servers, "drill": servers, "zap": website, "nuclei": website, "schemathesis": website,
+BUILD = {"promptfoo": suites, "inspect": suites, "garak": garak, "pyrit": pyrit, "deepeval": judge, "mcp-inspector": servers, "mcpscan": servers, "drill": servers, "zap": website, "nuclei": website, "schemathesis": website, "access": website,
          "semgrep": code, "gitleaks": code, "gitleaks-history": code, "modelscan": code, "trivy": packages, "trivy-image": packages, "osv": packages, "syft": inventory}
 
 

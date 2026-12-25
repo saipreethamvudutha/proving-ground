@@ -69,6 +69,7 @@ PG_SIGN_INS={"https://staging.example.com": {"path": "/api/login", "body": {"ema
 | `header` | How the token is sent. Without it: `Authorization: Bearer {token}` |
 | `check` | An address that only answers with an account. It is asked before the test, without and with the account, and again afterwards |
 | `expect` | Text that `check` shows only when signed in, for a site that answers visitors with a sign-in page |
+| `second_body` | Name and password of another customer, in the same form as `body`. Needed for the tool "Two accounts" |
 | `pages` | Addresses behind the sign-in that a spider would not find |
 
 Use an account that exists only for tests, on a test system. The scan presses every button it finds and can change or delete whatever

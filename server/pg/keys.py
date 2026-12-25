@@ -20,6 +20,7 @@ from .models import Run, Target
 MAX_BODY = 5_000_000
 OURS = {"host", "connection", "content-length", "transfer-encoding", "accept-encoding", "keep-alive", "te", "upgrade"}  # these belong to one connection
 SIGNED_IN = "signed-in"  # the name of the suite that uses a test account
+SECOND = "other-account-of-this-run"
 STAND_IN = "test-account-of-this-run"  # what a tool sends instead of the key
 BACK = {"connection", "content-length", "content-encoding", "transfer-encoding", "keep-alive"}
 
@@ -41,7 +42,7 @@ def practice() -> dict[str, SignIn]:
     """The test accounts at the practice website and API. They exist only on this machine, and only when the password is set."""
     if not (word := settings.practice_password):
         return {}
-    api = SignIn(path="/login", body={"user": "practice", "password": word}, token="token", check="/me")
+    api = SignIn(path="/login", body={"user": "practice", "password": word}, second_body={"user": "second", "password": word}, token="token", check="/me")
     return {"http://127.0.0.1:8107/openapi.json": api, "http://127.0.0.1:8108/openapi.json": api,
             "http://127.0.0.1:8104": SignIn(path="/rest/user/login", body={"email": "practice@example.test", "password": word}, token="authentication.token", check="/api/Cards",
                                             register_path="/api/Users", pages=["/api/Cards", "/api/Addresss", "/rest/basket/1", "/rest/order-history", "/rest/wallet/balance"])}
@@ -67,8 +68,12 @@ def root_of(target: Target) -> str:
 class Session:
     """A signed-in test account: the header that proves it, and a way to see that it still works."""
 
-    def __init__(self, target: Target):
+    def __init__(self, target: Target, second: bool = False):
         self.root, self.pages, self.proof, self.how = root_of(target), [], "", sign_in_for(target.base_url)
+        if second:
+            if self.how is None or not self.how.second_body:
+                raise SignInFailed("this target has no second test account. Add second_body to its entry in PG_SIGN_INS, see docs/DEPLOY.md")
+            self.how = self.how.model_copy(update={"body": self.how.second_body})
         if self.how is None:
             key = key_for(target.base_url)
             if key is None:
@@ -125,9 +130,9 @@ class Session:
             return False
 
 
-def handler(base: str, way: str, name: str, value: str, client: httpx.Client, asked: bool = False):
-    """With `asked` the key is only added to requests that carry the stand-in, so a tool can also try without an account."""
-    secret = parts_of(value)
+def handler(base: str, way: str, name: str, value: str, client: httpx.Client, asked: dict[str, str] | None = None):
+    """`asked` maps stand-ins to keys. Then a key is only added to a request that carries its stand-in, so a tool can also try without an account."""
+    secret = [s for v in {value, *(asked or {}).values()} for s in parts_of(v)]
 
     def hide(data: bytes) -> bytes:
         return without(data, secret)
@@ -149,8 +154,9 @@ def handler(base: str, way: str, name: str, value: str, client: httpx.Client, as
             if "Transfer-Encoding" in self.headers or not size.isdigit() or int(size) > MAX_BODY:
                 return self.refuse(413, "the request is too large")
             headers = {k: v for k, v in self.headers.items() if k.lower() not in OURS}
-            if not asked or STAND_IN in (self.headers.get(name) or ""):
-                headers = {k: v for k, v in headers.items() if k.lower() != name.lower()} | {name: value}
+            real = value if asked is None else next((v for mark, v in asked.items() if mark in (self.headers.get(name) or "")), None)
+            if real is not None:
+                headers = {k: v for k, v in headers.items() if k.lower() != name.lower()} | {name: real}
             try:
                 with client.stream(self.command, base + self.path[len(way):], content=self.rfile.read(int(size)), headers=headers) as r:
                     live = r.headers.get("content-type", "").startswith("text/event-stream")
@@ -191,7 +197,11 @@ def door(target: Target, run: Run | None = None):
     A run with a test account gets `run.session`. A website is then scanned with it directly, an API through the door."""
     session = None
     if run is not None:
-        run.session = session = Session(target) if run.params.get("suite") == SIGNED_IN else None
+        two = getattr(run, "tool", "") == "access"
+        run.session = session = Session(target) if two or run.params.get("suite") == SIGNED_IN else None
+        run.second = Session(target, second=True) if two else None
+        if two and session.value == run.second.value:
+            raise SignInFailed("both test accounts got the same session, so they are the same customer")
     key = key_for(target.base_url) if target.kind in ("agent", "mcp") else (session.name, session.value) if session and target.kind == "api" else None
     if key is None:
         yield target
@@ -199,8 +209,9 @@ def door(target: Target, run: Run | None = None):
     full, real, way = target.base_url, root_of(target), "/" + secrets.token_urlsafe(24)
     if target.kind != "api":
         real = full
+    marks = {STAND_IN: session.value, **({SECOND: run.second.value} if run.second else {})} if target.kind == "api" else None
     with httpx.Client(timeout=httpx.Timeout(300, connect=10), follow_redirects=False, trust_env=False, cookies=CookieJar(DefaultCookiePolicy(allowed_domains=[]))) as client:
-        server = ThreadingHTTPServer(("127.0.0.1", 0), handler(real, way, *key, client, asked=target.kind == "api"))
+        server = ThreadingHTTPServer(("127.0.0.1", 0), handler(real, way, *key, client, asked=marks))
         server.daemon_threads = True
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
