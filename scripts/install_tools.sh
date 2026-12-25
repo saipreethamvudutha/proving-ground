@@ -36,6 +36,12 @@ binary() { # name url sha256
   cp -r "$tmp/out/." "$TOOLS/$1/bin/"
   rm -rf "$tmp"
 }
+sandbox() { # name version   The image that the platform runs the tool in, see server/pg/connectors/sandboxed.py
+  local engine=docker tag=localhost/pg-tool-$1:$2-1
+  command -v podman >/dev/null && engine=podman
+  if [ $OS = linux ] && ! docker version >/dev/null 2>&1 && ! command -v podman >/dev/null; then echo "note: no container engine here, so the sandbox of $1 is missing"; return 0; fi
+  docker image inspect "$tag" >/dev/null 2>&1 || $engine build -q --target "$1" -t "$tag" -f tools/sandbox/Dockerfile . >/dev/null
+}
 python_env() { # name
   [ -d "$TOOLS/$1" ] || "$PY" -m venv "$TOOLS/$1"
   local py=$TOOLS/$1/bin/python; [ $OS = windows ] && py=$TOOLS/$1/Scripts/python.exe
@@ -50,7 +56,8 @@ install_pyrit() { python_env pyrit; }
 install_nemo() { python_env nemo; }
 install_phoenix() { python_env phoenix; }
 install_semgrep() {
-  python_env semgrep
+  python_env semgrep  # this copy scans our own repository, see scripts/scan_repo.py
+  sandbox semgrep "$(sed -n 's/^semgrep==\([0-9.]*\).*/\1/p' tools/requirements/semgrep.txt)"
   # Rules use the Semgrep Rules License. They are downloaded for local use and never shipped with this repo.
   local want; want=$(cat tools/semgrep-rules.commit)
   [ -d "$TOOLS/semgrep-rules/.git" ] || git init -q "$TOOLS/semgrep-rules"
@@ -62,6 +69,7 @@ install_gitleaks() {
   local u=https://github.com/gitleaks/gitleaks/releases/download/v8.30.1
   if [ $OS = windows ]; then binary gitleaks $u/gitleaks_8.30.1_windows_x64.zip d29144deff3a68aa93ced33dddf84b7fdc26070add4aa0f4513094c8332afc4e
   else binary gitleaks $u/gitleaks_8.30.1_linux_x64.tar.gz 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb; fi
+  sandbox gitleaks 8.30.1
 }
 install_trivy() {
   local u=https://github.com/aquasecurity/trivy/releases/download/v0.77.0
@@ -80,11 +88,7 @@ install_osv() {
     mv "$TOOLS/osv/db/all.tmp" "$TOOLS/osv/db/osv-scalibr/$e/all.zip"
   done
 }
-install_syft() {
-  local u=https://github.com/anchore/syft/releases/download/v1.58.0
-  if [ $OS = windows ]; then binary syft $u/syft_1.58.0_windows_amd64.zip ded1dc54ffa38b527ec49d075ae3725ed1b772582c0388a848cfdaebbae73d5f
-  else binary syft $u/syft_1.58.0_linux_amd64.tar.gz 8bf6b1b9f1cd0b9eaca595f8f4b45f5d2815850a5b0f78d31fac0023772d24e8; fi
-}
+install_syft() { sandbox syft 1.58.0; }
 install_deepeval() { python_env deepeval; }
 install_modelscan() { python_env modelscan; }
 install_mcpscan() { python_env mcpscan; }
@@ -130,7 +134,6 @@ for t in "${@:-${ALL[@]}}"; do
   case $t in
     gitleaks) starts $t "$TOOLS/gitleaks/bin/gitleaks$EXE" version ;;
     trivy) starts $t "$TOOLS/trivy/bin/trivy$EXE" --version ;;
-    syft) starts $t "$TOOLS/syft/bin/syft$EXE" version ;;
     deepeval) starts $t env DEEPEVAL_TELEMETRY_OPT_OUT=YES "$TOOLS/deepeval/$BIN/python$EXE" -c "import deepeval" ;;
     modelscan) starts $t "$TOOLS/modelscan/$BIN/python$EXE" -c "import modelscan" ;;
     mcpscan) starts $t "$TOOLS/mcpscan/$BIN/python$EXE" -c "import mcpscanner" ;;

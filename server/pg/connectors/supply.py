@@ -2,23 +2,18 @@
 import json
 from pathlib import Path
 
-from ..config import settings
 from .base import Case, Command, Health, Outcome, dist_version, gaps, venv_python
-from .scanners import EXE, LEVEL, Cached, Scanner, list_files, source_folder
+from .sandboxed import SRC, Sandboxed
+from .scanners import LEVEL, Scanner, list_files, source_folder
 
 
-class Syft(Scanner):
-    name = "syft"
-    title = "Syft"
+class Syft(Sandboxed, Scanner):
+    name, title, version = "syft", "Syft", "1.58.0"
     report = "sbom.cdx.json"
 
-    def health(self):
-        v = Cached.version("syft", ["version"])
-        return Health(bool(v), v, "" if v else "Run scripts/install_tools.sh syft")
-
     def command(self, run, target, workdir):
-        return Command([str(settings.tools_dir / "syft/bin" / f"syft{EXE}"), "scan", f"dir:{source_folder(target)}", "--quiet", "--output", f"cyclonedx-json={workdir / self.report}"],
-                       env={"SYFT_CHECK_FOR_APP_UPDATE": "false", "USERPROFILE": str(workdir), "HOME": str(workdir), "LOCALAPPDATA": str(workdir)})
+        return self.sandboxed(run, workdir, ["syft", "scan", f"dir:{SRC}", "--quiet", "--output", f"cyclonedx-json={self.report}"], [self.report], [[str(source_folder(target)), "src"]],
+                              env={"SYFT_CHECK_FOR_APP_UPDATE": "false"})
 
     def collect(self, run, workdir):
         data = json.loads((workdir / self.report).read_text("utf-8"))

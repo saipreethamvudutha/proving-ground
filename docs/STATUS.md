@@ -14,6 +14,13 @@ memory, Podman, and one small local model (`ibm/granite4:tiny-h`).
 | M6 Hardening | Done and reviewed. Two reviewers who had not worked on it read everything. Their findings are fixed. Later three more read the whole platform: 35 reports, all fixed or answered in D45. |
 | M7 Ready for other teams | Done. A review of the plan found 15 gaps, and a review of the new code found 10 bugs. All are fixed (D46 to D50). |
 
+## M8 in progress (branch `build/sandbox`)
+- The sandbox without a network works on Windows with Podman. 21 tests cover it: a hostile tool cannot get out, and it ends with the worker.
+- Gitleaks, Syft and Semgrep run in it, with exactly the same results as before.
+- **Not yet in the sandbox:** Trivy, ModelScan, Promptfoo, garak, Inspect, PyRIT, DeepEval, MCP Inspector and MCP Scanner.
+- **Not yet done:** the server setup. Without a container engine in the worker, a server would lose the three tools above, so this branch must not be merged before that works.
+- M8 checks 8.3 to 8.9 have not been started.
+
 ## Works
 | Check | Result |
 |---|---|

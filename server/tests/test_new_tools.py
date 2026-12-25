@@ -333,7 +333,8 @@ def test_every_tool_can_build_its_command(name, tmp_path, monkeypatch):
     command = tool.command(SimpleNamespace(id=5, attempts=1, params={}, project_id=0, timeout_s=60, memory_mb=512), target, tmp_path)
     assert command.argv and all(isinstance(x, str) for x in command.argv)
     if name == "semgrep":
-        assert command.argv[command.argv.index("--project-root") + 1] == str(tmp_path)  # else it reads every file around the target
+        inner = json.loads((tmp_path / "sandbox.json").read_text())
+        assert inner["argv"][inner["argv"].index("--project-root") + 1] == "/work/src" and not inner["routes"]  # code scanners need no way out
     if name in ("deepeval", "pyrit"):
         assert any(f"{settings.gateway_url}/{'judge' if name == 'deepeval' else 'attacker'}/5" in p.read_text("utf-8") for p in tmp_path.glob("*.json"))
 
