@@ -130,3 +130,9 @@ def test_passwords_make_the_users_sign_in_as_themselves(monkeypatch, capsys):
             assert c.execute("SELECT session_user").fetchone()[0] == f"proving_ground_{x}"
             with pytest.raises(psycopg.errors.InsufficientPrivilege):
                 c.execute("SET ROLE proving_ground_worker" if x != "worker" else "SET ROLE proving_ground_api")
+
+
+def test_no_service_can_approve_a_change_for_a_person(as_):
+    """The worker holds the key of GitHub, so it must not be able to write the name of an approver."""
+    assert refused(as_("worker"), "UPDATE fixes SET decided_by = 'x'") and refused(as_("worker"), "INSERT INTO fixes (project_id) VALUES (1)")
+    assert refused(as_("gateway"), "SELECT * FROM fixes")

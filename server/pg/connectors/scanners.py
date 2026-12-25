@@ -15,6 +15,8 @@ LEVEL = {"CRITICAL": "critical", "HIGH": "high", "MEDIUM": "medium", "LOW": "low
 
 def source_folder(target) -> Path:
     """A code target is a folder under data/samples or data/checkouts. The repo itself also holds the answer key."""
+    if folder := getattr(target, "folder", None):  # a copy with a suggested change, or merged code. Made by fixes.py
+        return folder
     path = (ROOT / target.base_url).resolve()
     if not path.is_dir() or not any(path.is_relative_to(ROOT / "data" / d) and path != ROOT / "data" / d for d in ("samples", "checkouts")):
         raise ValueError(f"not an allowed source folder: {target.base_url}")

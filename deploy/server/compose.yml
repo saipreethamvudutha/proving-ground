@@ -149,7 +149,7 @@ services:
     <<: *app
     init: false  # an init process would show the settings of the worker to every tool
     command: ["python", "-m", "pg", "worker"]
-    environment: { <<: [*env, *work, *messages], PG_DATABASE_URL: "postgresql+psycopg://proving_ground_worker:${PG_DB_WORKER_PASSWORD}@db:5432/pg", PG_TARGET_KEYS: , PG_SIGN_INS: , DOCKER_HOST: "unix:///run/engine.sock" }
+    environment: { <<: [*env, *work, *messages], PG_DATABASE_URL: "postgresql+psycopg://proving_ground_worker:${PG_DB_WORKER_PASSWORD}@db:5432/pg", PG_TARGET_KEYS: , PG_REPOS: , PG_SIGN_INS: , DOCKER_HOST: "unix:///run/engine.sock" }
     # Every tool runs in a container of its own without a network. The worker starts them through this socket.
     # WARNING: whoever controls the socket controls every container of its owner. Use a separate user with rootless Podman or
     # rootless Docker that runs nothing else. Never use /var/run/docker.sock of root.

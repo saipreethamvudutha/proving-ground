@@ -81,6 +81,17 @@ during the test can still put that one into the evidence.
 `https://staging.example.com/openapi.json`. The registered version has to be the one in the description. Every call goes to the server of that
 address, also when the description names another one.
 
+**Pull requests for repairs.** A finding in source code offers "Suggest a change". For an approved change to become a pull request, name the
+repository of each code target in `PG_REPOS`, on one line, and set `PG_GITHUB_TOKEN`:
+```
+PG_REPOS={"data/checkouts/shop": {"name": "example/shop", "branch": "main", "folder": ""}}
+```
+The key is the exact address of the target, and `folder` is the part of the repository that the target holds. Use a fine-grained token for these
+repositories only, with the permissions "Contents" and "Pull requests" to read and write. It can not be limited to one branch, so protect your main branch.
+The platform makes a branch called `proving-ground/fix-<number>`, opens the pull request and never merges. After the merge it scans the merged commit. Update the
+folder of the target yourself, else the next ordinary scan finds the old problem again.
+Without `PG_REPOS`, download the change as a patch.
+
 **Alarms.** The page Alarms shows when somebody used a planted key, when a tool asked for a forbidden address, and when many sign-ins were refused.
 Run the tool "Alarm drill" after each update. Messages go to Slack and email if they are connected, and to any other system with `PG_WEBHOOK_URL` and `PG_WEBHOOK_SECRET`.
 Such a message is JSON with `id`, `project`, `created_at`, `subject` and `body`. The receiver has to compute HMAC-SHA256 over the header `X-PG-Time`, a dot and the

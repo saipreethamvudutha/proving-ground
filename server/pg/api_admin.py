@@ -42,6 +42,8 @@ def checked(tool: Connector, target: Target | None, params: Params, me: auth.Who
     """The settings of a run, or a clear refusal. Used for runs and for schedules."""
     if target is None:
         raise HTTPException(404, "unknown target")
+    if tool.internal:
+        raise HTTPException(409, "suggestions start from a finding")
     if target.kind != tool.target_kind:
         raise HTTPException(409, f"{tool.title} tests targets of type {tool.target_kind}, not {target.kind}")
     careful(tool, target, me)

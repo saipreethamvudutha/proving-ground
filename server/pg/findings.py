@@ -124,6 +124,12 @@ def expire_risks(db: Session) -> None:
         _move(db, f, "Confirmed", "system", "The accepted risk expired")
 
 
+def still_there(db: Session, f: Finding, tool: str, bad: list[dict]) -> bool:
+    """A flaw that moved or was rewritten but still breaks the same rule in the same file is not repaired."""
+    rules, file = set(db.scalars(select(FindingSource.rule).where(FindingSource.finding_id == f.id, FindingSource.tool == tool))), f.location.split(":")[0]
+    return any(i["rule"] in rules and i.get("location", "").split(":")[0] == file for i in bad)
+
+
 def settle_retest(db: Session, run: Run, status: str, outcome) -> None:
     """Decide a retest from what the run really checked. Silence is not proof."""
     f = db.get(Finding, run.params["retest_finding"], with_for_update=True)
@@ -132,8 +138,7 @@ def settle_retest(db: Session, run: Run, status: str, outcome) -> None:
     rules = set(db.scalars(select(FindingSource.rule).where(FindingSource.finding_id == f.id, FindingSource.tool == run.tool)))
     file = f.location.split(":")[0]
     bad = [c.finding for c in outcome.cases if c.finding and not c.passed and c.usable]
-    # A flaw that moved or was rewritten but still breaks the same rule in the same file is not repaired.
-    if any(make_key(i) == f.key or (outcome.present is not None and i["rule"] in rules and i.get("location", "").split(":")[0] == file) for i in bad):
+    if any(make_key(i) == f.key for i in bad) or (outcome.present is not None and still_there(db, f, run.tool, bad)):
         return _move(db, f, "Assigned", run.tool, "Retest failed: the problem is still there", run.id)
     if outcome.present is None:
         proven = bool(rules) and rules <= {c.finding["rule"] for c in outcome.cases if c.finding and c.passed}

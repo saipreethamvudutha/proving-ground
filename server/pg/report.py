@@ -14,7 +14,11 @@ LOW_DISK = 5 * 2**30
 
 
 def collect(connectors: dict[str, Connector]) -> dict:
-    return {"tools": {name: vars(tool.health()) for name, tool in connectors.items()}, "channels": notify.channels(), "sign_ins": keys.addresses()}
+    return {"tools": {name: vars(tool.health()) for name, tool in connectors.items()}, "channels": notify.channels(), "sign_ins": keys.addresses(), "repos": repositories()}
+
+
+def repositories() -> list[str]:
+    return sorted(settings.repos) if settings.github_token else []
 
 
 def _living(db: Session) -> list[dict]:
@@ -59,3 +63,8 @@ def channels(db: Session) -> dict[str, bool]:
 def sign_ins(db: Session) -> set[str]:
     """Addresses of the targets that can be tested with an account."""
     return set(keys.addresses()) if settings.runs_tools else {a for i in _living(db) for a in i.get("sign_ins", [])}
+
+
+def repos(db: Session) -> set[str]:
+    """Addresses of the code targets whose approved changes can become pull requests."""
+    return set(repositories()) if settings.runs_tools else {a for i in _living(db) for a in i.get("repos", [])}

@@ -12,7 +12,7 @@ import time
 import uuid
 from pathlib import Path
 
-from . import alarms, evidence, findings, keys, notify, queue, report, schedules, tracing, versions
+from . import alarms, evidence, findings, fixes, keys, notify, queue, report, schedules, tracing, versions
 from .clean import clean
 from .config import settings
 from .connectors.base import Command, Connector, tool_env
@@ -130,6 +130,8 @@ class Worker:
         end = time.monotonic() + 5  # a service that does not answer must not hold up the plans and the sign of life
         while time.monotonic() < end and not self.stop.is_set() and notify.deliver_one():
             pass
+        while time.monotonic() < end and not self.stop.is_set() and fixes.tick():
+            pass
 
     def _keep_house(self) -> None:
         while not self.stop.is_set():
@@ -169,7 +171,7 @@ class Worker:
         health = tool.health() if tool else None
         if not health or not health.installed:
             return self._finish(run, "error", f"tool not installed: {run.tool}. {health.message if health else ''}")
-        with keys.door(target, run):
+        with fixes.folder_for(run, target), keys.door(target, run):
             self._test(run, tool, target, health, work, logfile, lease)
 
     def _test(self, run: Run, tool: Connector, target: Target, health, work: Path, logfile: Path, lease: Lease) -> None:
@@ -213,12 +215,14 @@ class Worker:
                 row = Result(run_id=run.id, case_id=clean(c.case_id)[:200], passed=c.passed,
                              detail=clean(c.detail), evidence_id=saved[c.source])
                 db.add(row)
-                if c.finding and not c.passed and c.usable:  # an attack that worked counts, even if another request broke
+                if c.finding and not c.passed and c.usable and "fix" not in run.params:  # an attack that worked counts, even if another request broke
                     db.flush()
                     findings.ingest(db, run, row, c.finding)
             if "retest_finding" in run.params:
                 db.flush()
                 findings.settle_retest(db, run, status, outcome)
+            if "fix" in run.params:
+                fixes.settle(db, run, status, outcome)
             if not queue.finish(db, run.id, self.id, status, error=clean(error)[:4000],
                                 dataset_version=clean(outcome.dataset_version)[:80],
                                 summary=clean({"passed": passed, "total": total, "checked": outcome.checked, **outcome.summary}), **about):

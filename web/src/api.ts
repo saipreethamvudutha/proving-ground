@@ -52,6 +52,8 @@ export interface FindingDetail extends Finding {
   sources: { run_id: number; tool: string; rule: string; result_id: number; evidence_id: number; detail: Record<string, unknown> }[];
   events: { id: number; at: string; actor: string; from_status: string; to_status: string; note: string; run_id: number | null }[];
 }
+export interface Fix { id: number; state: "drafting" | "checking" | "ready" | "approved" | "open" | "merged" | "done" | "rejected" | "failed"; source: "rule" | "model" | "person"; file: string; first: number; last: number; old: string; new: string; why: string; note: string; created_by: string; created_at: string; decided_by: string; decided_at: string | null; draft_run_id: number | null; check_run_id: number | null; retest_run_id: number | null; link: string }
+export interface Fixes { possible: boolean; pull_requests: boolean; fixes: Fix[] }
 export interface Card {
   target: string; tool: string; run_id: number | null; key_version: string; tool_version?: string; found?: string[]; missed?: string[]; bonus?: string[];
   wrong?: { id: string; result_id: number; case_id: string }[]; unlisted?: { result_id: number; case_id: string }[];
