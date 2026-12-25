@@ -13,7 +13,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse, Response
 from fpdf import FPDF
-from sqlalchemy import case, func, select
+from sqlalchemy import Text, case, cast, func, or_, select
 from sqlalchemy.orm import Session as DbSession
 from starlette.background import BackgroundTask
 
@@ -22,7 +22,7 @@ from .api_work import Filters, Id, find, views
 from .auth import Db, Me, need
 from .clean import clean
 from .config import settings
-from .models import SEVERITIES, Activity, Evidence, Finding, FindingSource, Result, Run, Target
+from .models import SEVERITIES, Activity, Evidence, EvidenceRemoved, Finding, FindingSource, Result, Run, Target
 
 router = APIRouter(prefix="/api")
 IMPORT = "sarif-import"
@@ -31,7 +31,7 @@ BACK = {"error": "high", "warning": "medium", "note": "low", "none": "info"}
 MAX_RESULTS, MAX_PACKAGE_MB = 2000, 500  # 2000 results take about ten seconds
 TargetId = Annotated[int | None, Query(ge=1, le=2**31 - 1)]
 # Hints for an auditor, not a claim. The person who audits decides what a control needs.
-SOC2 = [("CC6.1", "Sign-on, roles and project separation", "activity"), ("CC7.1", "Vulnerability scans and their findings", "security runs"),
+SOC2 = [("CC6.1", "Sign-on, roles and project separation", "activity.csv in the package of a period"), ("CC7.1", "Vulnerability scans and their findings", "security runs"),
         ("CC7.2", "Scheduled checks and missed runs", "scheduled runs"), ("CC8.1", "Release gate, baselines and reviews before a change", "eval and security runs")]
 
 
@@ -68,6 +68,38 @@ def as_csv(where: Filters, view: View = "all", open_only: bool = False, s: DbSes
                                       f"{f.last_seen_at:%Y-%m-%d}", r.get("cve"), " ".join(r.get("cwe") or []), r.get("cvss"), r.get("cvss_source"), r.get("epss"), r.get("kev"), f.risk_owner,
                                       f.risk_reason, f.risk_expires and f"{f.risk_expires:%Y-%m-%d}")])
     return Response(out.getvalue().encode("utf-8-sig"), media_type="text/csv; charset=utf-8", headers=named("findings", "csv"))
+
+
+def activity_filters(q: Annotated[str, Query(max_length=100, pattern=r"^[^\x00]*$")] = "", action: Annotated[str, Query(max_length=100, pattern=r"^[a-z.]*$")] = "",
+                     days: Annotated[int | None, Query(ge=1, le=3660)] = None) -> list:
+    out = [Activity.action.startswith(action, autoescape=True)] if action else []
+    if days:
+        out.append(Activity.at > func.now() - timedelta(days=days))
+    return out + [or_(Activity.actor.icontains(w, autoescape=True), Activity.action.icontains(w, autoescape=True), cast(Activity.detail, Text).icontains(w, autoescape=True)) for w in q.split()]
+
+
+ActivityFilters = Annotated[list, Depends(activity_filters)]
+
+
+@router.get("/activity")
+def activity(where: ActivityFilters, before: Annotated[int | None, Query(ge=1, le=2**63 - 1)] = None, s: DbSession = Db):
+    """The newest 100 entries that match, or the 100 before an entry."""
+    q = select(Activity).where(*where, *([Activity.id < before] if before else [])).order_by(Activity.id.desc()).limit(100)
+    return [{k: getattr(a, k) for k in ("id", "at", "actor", "action", "detail")} for a in s.scalars(q)]
+
+
+def activity_csv(s: DbSession, where: list) -> str:
+    out = io.StringIO()
+    w = csv.writer(out)
+    w.writerow(["id", "time (UTC)", "project", "who", "action", "detail"])
+    for a in s.scalars(select(Activity).where(*where).order_by(Activity.id).execution_options(yield_per=2000)):
+        w.writerow([a.id, f"{a.at.astimezone(timezone.utc):%Y-%m-%d %H:%M:%S}", a.project_id, cell(a.actor), cell(a.action), cell(json.dumps(a.detail, ensure_ascii=False))])
+    return out.getvalue()
+
+
+@router.get("/reports/activity.csv")
+def activity_as_csv(where: ActivityFilters, s: DbSession = Db):
+    return Response(activity_csv(s, where).encode("utf-8-sig"), media_type="text/csv; charset=utf-8", headers=named("activity", "csv"))
 
 
 def place(location: str) -> dict:
@@ -152,9 +184,10 @@ def as_pdf(target_id: TargetId = None, s: DbSession = Db):
     return Response(bytes(pdf.output()), media_type="application/pdf", headers=named("report", "pdf"))
 
 
-def package(s: DbSession, runs: list[Run], me) -> Path:
+def package(s: DbSession, runs: list[Run], me, days: int | None = None) -> Path:
     """A zip with raw files, results, reviews and a list of hashes, so it can be checked without this platform."""
     names = dict(s.execute(select(Target.id, Target.name)).all())
+    removed = dict(s.execute(select(EvidenceRemoved.evidence_id, EvidenceRemoved.at).join(Evidence, Evidence.id == EvidenceRemoved.evidence_id).where(Evidence.run_id.in_([r.id for r in runs]))).all())
     fd, path = tempfile.mkstemp(suffix=".zip", prefix="pg-evidence-")
     sums, listed, size = [], [], 0
     try:
@@ -165,7 +198,7 @@ def package(s: DbSession, runs: list[Run], me) -> Path:
             for r in runs:
                 hidden, files = r.params.get("suite") == "holdout", []
                 for e in s.scalars(select(Evidence).where(Evidence.run_id == r.id).order_by(Evidence.id)):
-                    state = "left out: hidden test set" if hidden else "included" if evidence.verify(e) else "MISSING OR CHANGED since it was recorded"
+                    state = "left out: hidden test set" if hidden else f"removed on {removed[e.id]:%Y-%m-%d} after the time it had to be kept" if e.id in removed else "included" if evidence.verify(e) else "MISSING OR CHANGED since it was recorded"
                     name = f"runs/{r.id}/{e.id}-{Path(e.name).name}"
                     if state == "included":
                         size += e.size
@@ -182,6 +215,8 @@ def package(s: DbSession, runs: list[Run], me) -> Path:
                                "dataset": r.dataset_version, "category": r.category, "label": r.trigger, "status": r.status, "error": r.error, "started_by": r.requested_by, "started_at": r.started_at and r.started_at.isoformat(),
                                "finished_at": r.finished_at and r.finished_at.isoformat(), "summary": r.summary, "counts_as_evidence": counts, "why": why, "review": r.review, "reviewed_by": r.reviewed_by,
                                "review_note": r.review_note, "files": files})
+            if days:
+                add("activity.csv", activity_csv(s, activity_filters(days=days)).encode("utf-8-sig"))
             add("manifest.json", json.dumps({"made_at": datetime.now(timezone.utc).isoformat(), "made_by": me.name, "runs": listed,
                                              "suggested_controls": [{"control": c, "about": a, "look_at": x, "note": "Suggestion. Confirm with your auditor."} for c, a, x in SOC2]}, indent=1).encode())
             z.writestr("SHA256SUMS", "\n".join(sums) + "\n")
@@ -212,7 +247,7 @@ def packages(me: Me, days: Annotated[int, Query(ge=1, le=366)] = 30, all_runs: b
     runs = [r for r in runs if all_runs or gate.counts_as_evidence(r)[0]]
     if not runs:
         raise HTTPException(404, "no run of this period counts as evidence yet")
-    return download(package(s, runs, me), "evidence")
+    return download(package(s, runs, me, days), "evidence")
 
 
 def words(v, size: int) -> str:

@@ -25,7 +25,7 @@ browser ──HTTPS──> entry (Caddy) ──> API ──> PostgreSQL <── 
 ## Threats and answers
 | Threat | What prevents it | How it was checked |
 |---|---|---|
-| Reading without an account | Every API path except the health check needs a session or token. Without sign-on the API refuses to listen beyond 127.0.0.1 | API tests, `check_signon.py`, `check_server.py` |
+| Reading without an account | Every API path except the two health checks needs a session or token. Without sign-on the API refuses to listen beyond 127.0.0.1 | API tests, `check_signon.py`, `check_server.py` |
 | Doing more than a role allows | Each changing call checks the role on the server. Hidden buttons are only a courtesy | A test calls every changing path with every role |
 | Reading another project | Row-level security in PostgreSQL, so a forgotten filter in the code shows nothing | Tests with two projects, also after a restore |
 | Another website using your session | SameSite and HttpOnly cookies, a required own header, host check, no CORS | API and browser tests |
@@ -40,6 +40,9 @@ browser ──HTTPS──> entry (Caddy) ──> API ──> PostgreSQL <── 
 | Fooling the release gate | It needs a full, recent, reviewed run of the current tests on the registered version, and fails when nothing ran | Tests |
 | Harmful update of a tool or library | Versions, image digests, commits and checksums are pinned. Our own scanners run on this repository | `scan_repo.py`, installer |
 | Stolen CI token | Belongs to one project, acts as a tester, expires, is stored only as a hash, and ends when its creator is switched off | Tests |
+| The key of a target ends up in evidence or a tool | Tools never get it. A door inside the worker adds it for one exact address during one run, and removes it from answers | Tests with a target that repeats its key |
+| Tests written to always pass | A second reviewer has to approve each version of a suite. Rules are fixed forms, so no code comes from a browser. A new version ends the value of older runs for the gate | Tests |
+| Removing evidence to hide something | Only somebody with access to the server can do it, not the web interface. The hash, the result and the day of removal stay, and files that something rests on are kept | Tests |
 | Stolen backup | AES-256 with a passphrase that is not stored with it | `check_restore.sh` |
 | Official viewers without a login | They are only reachable through the entry, which lets administrators pass. They get no cookies and have no internet access | `check_server.py` |
 
@@ -49,7 +52,11 @@ browser ──HTTPS──> entry (Caddy) ──> API ──> PostgreSQL <── 
   there. The worker holds the database password and the keys for messages. The kernel does not let tools read its memory
   or settings, but this is one lock and not a wall. Give the worker its own machine if you test
   code you do not trust.
-- **The container socket.** With `scanners.yml` the worker controls a container engine. Use a separate
+- **Tools share the network of the worker.** A tool that was taken over, for example by the answer of a hostile target, can
+  reach the internet, the ports of the database and the gateway, and your internal network. Limit what the server may reach
+  with your firewall. A sandbox for each run is the next step in PLAN.md.
+- **The container socket.** With `scanners.yml` the worker controls a container engine, and so can every tool that runs in
+  the worker, because it is the same user. Do not use `scanners.yml` on a server that tests targets you do not trust. Use a separate
   user with a rootless engine. Leave the file out if you do not need ZAP, Nuclei or OSV-Scanner.
 - **Rights last as long as a session.** A role that was taken away at the identity provider ends at the
   next sign-in, or after 8 hours (`PG_SESSION_HOURS`). Switching a person off here works at once.

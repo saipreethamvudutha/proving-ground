@@ -10,7 +10,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select, text, update
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session as DbSession
+from sqlalchemy.orm import Session as DbSession, object_session
 
 from . import auth, gate, notify, queue, report, schedules
 from .api_work import Id, MAX_ID, Name, Text, careful, find
@@ -19,6 +19,7 @@ from .clean import clean
 from .config import settings
 from .connectors import CONNECTORS
 from .connectors.base import Connector
+from .connectors.promptfoo import PRACTICE, fits
 from .db import Session
 from .models import Activity, ApiToken, Control, Finding, Member, ModelCall, MissedRun, Outbox, Project, Run, Schedule, Target, User, WorkerSeen
 
@@ -44,9 +45,13 @@ def checked(tool: Connector, target: Target | None, params: Params, me: auth.Who
         raise HTTPException(409, f"{tool.title} tests targets of type {tool.target_kind}, not {target.kind}")
     careful(tool, target, me)
     out, allowed = params.model_dump(exclude_none=True), SUITES.get(tool.name)
+    if tool.practice_only and target.product not in ("", PRACTICE):
+        raise HTTPException(409, f"the questions of {tool.title} ask about the shop of the practice agent, so they say nothing about {target.product}")
     if allowed:
         if out.setdefault("suite", allowed[0]) not in allowed:
             raise HTTPException(422, f"{tool.title} has no suite called {out['suite']}")
+        if tool.name == "promptfoo" and not fits(object_session(target), out["suite"], target.project_id, target.product):
+            raise HTTPException(409, f"{target.product} has no {out['suite']} tests of its own yet. Write them under Evals, Datasets" if out["suite"] != "basic" else "the basic suite asks about the shop of the practice agent")
     elif "suite" in out:
         raise HTTPException(422, f"{tool.title} has no suites")
     return out
@@ -74,7 +79,7 @@ def system(s: DbSession = Db):
     delay = round((time.perf_counter() - began) * 1000, 1)
     now, disk = datetime.now(timezone.utc), shutil.disk_usage(settings.evidence_dir if settings.evidence_dir.is_dir() else settings.evidence_dir.parent)
     waiting = s.execute(select(func.count(), func.min(Run.created_at)).where(Run.status == "queued")).one()
-    return {"database_ms": delay, "disk_free_gb": round(disk.free / 2**30, 1), "disk_low": disk.free < 5 * 2**30, "queued": waiting[0], "oldest_queued": waiting[1],
+    return {"database_ms": delay, "disk_free_gb": round(disk.free / 2**30, 1), "disk_low": disk.free < report.LOW_DISK, "problems": report.problems(s), "queued": waiting[0], "oldest_queued": waiting[1],
             "workers": [{"id": w.id, "seen_at": w.seen_at, "alive": now - w.seen_at < timedelta(seconds=90)} for w in s.scalars(select(WorkerSeen).order_by(WorkerSeen.seen_at.desc()).limit(20))],
             "channels": report.channels(s)}
 
@@ -257,11 +262,37 @@ def add_project(body: NewProject, me: Me):
         raise HTTPException(409, "a project with this name exists") from None
 
 
+@router.post("/projects/{project_id}", dependencies=[need("admin")])
+def rename_project(project_id: Annotated[int, Field(ge=1, le=2**31 - 1)], body: NewProject, me: Me):
+    try:
+        with Session.begin() as db:
+            p = find(db, Project, project_id, lock=True)
+            before, p.name = p.name, body.name.strip()
+            db.flush()
+            note(db, me, "project.renamed", {"from": before, "to": p.name}, p.id)
+            return {"id": p.id}
+    except IntegrityError:
+        raise HTTPException(409, "a project with this name exists") from None
+
+
+def right_place(kind: str, base_url: str) -> str:
+    if kind != "code":
+        parts = urlsplit(base_url)
+        if parts.scheme not in ("http", "https") or not parts.hostname or parts.username or parts.password or parts.query or parts.fragment:
+            raise HTTPException(422, "give a plain http or https address without a password in it")
+    elif not base_url.startswith(("data/samples/", "data/checkouts/")) or ".." in base_url:
+        raise HTTPException(422, "source code has to be in data/samples or data/checkouts")
+    return base_url.rstrip("/")
+
+
+Place = Annotated[str, Field(min_length=3, max_length=500, pattern=r"^[^\x00-\x20]+$")]
+
+
 class NewTarget(BaseModel):
     project_id: Small
     name: Filled
     kind: Literal["agent", "web", "mcp", "code"]
-    base_url: str = Field(min_length=3, max_length=500, pattern=r"^[^\x00-\x20]+$")
+    base_url: Place
     model: Name = ""
     version: Annotated[str, Field(min_length=1, max_length=50, pattern=r"^[^\x00-\x1f]+$")]
     product: Name = ""
@@ -271,16 +302,11 @@ class NewTarget(BaseModel):
 @router.post("/targets", status_code=201, dependencies=[need("admin")])
 def add_target(body: NewTarget, me: Me):
     """A new target can not be scanned until it is approved in a second step."""
-    if body.kind != "code":
-        parts = urlsplit(body.base_url)
-        if parts.scheme not in ("http", "https") or not parts.hostname or parts.username or parts.password or parts.query or parts.fragment:
-            raise HTTPException(422, "give a plain http or https address without a password in it")
-    elif not body.base_url.startswith(("data/samples/", "data/checkouts/")) or ".." in body.base_url:
-        raise HTTPException(422, "source code has to be in data/samples or data/checkouts")
+    base_url, product = right_place(body.kind, body.base_url), body.product.strip() or (body.name.strip()[:100] if body.kind == "agent" else "")  # the tests of an agent belong to its product
     try:
         with Session.begin() as db:
             find(db, Project, body.project_id)
-            t = Target(**body.model_dump() | {"base_url": body.base_url.rstrip("/")}, approved=False)
+            t = Target(**body.model_dump() | {"base_url": base_url, "product": product}, approved=False)
             db.add(t)
             db.flush()
             note(db, me, "target.added", {"name": t.name, "address": t.base_url}, t.project_id)
@@ -291,6 +317,11 @@ def add_target(body: NewTarget, me: Me):
 
 class TargetSettings(BaseModel):
     approved: bool | None = None
+    name: Filled | None = None
+    base_url: Place | None = None
+    model: Name | None = None
+    product: Name | None = None
+    environment: Literal["practice", "development", "staging", "production"] | None = None
     version: Annotated[str, Field(min_length=1, max_length=50, pattern=r"^[^\x00-\x1f]+$")] | None = None
     max_runs_per_hour: int | None = Field(default=None, ge=1, le=1000)
     max_requests_per_second: int | None = Field(default=None, ge=1, le=150)
@@ -299,15 +330,32 @@ class TargetSettings(BaseModel):
 @router.post("/targets/{target_id}", dependencies=[need("admin")])
 def change_target(target_id: Annotated[int, Field(ge=1, le=2**31 - 1)], body: TargetSettings, me: Me, s: DbSession = Db):
     t, change = find(s, Target, target_id, lock=True), body.model_dump(exclude_none=True)
+    change |= {k: change[k].strip() for k in ("name", "model", "product", "version") if k in change}
+    if t.kind == "agent" and "product" in change and not change["product"]:
+        raise HTTPException(422, "an agent needs a product, because its tests belong to the product")
+    if "base_url" in change:
+        change["base_url"] = right_place(t.kind, change["base_url"])
+        if change["base_url"] != t.base_url:  # the approval was for the old address
+            if body.approved:
+                raise HTTPException(409, "save the new address first. It needs a new approval")
+            change["approved"] = False
+    change = {k: v for k, v in change.items() if v != getattr(t, k)}
+    if change.keys() & {"base_url", "model"}:
+        t.changed_at = func.now()
     before = {k: getattr(t, k) for k in change}
     for k, v in change.items():
         setattr(t, k, v)
+    try:
+        s.flush()
+    except IntegrityError:
+        raise HTTPException(409, "a target with this name exists") from None
     ended = 0
-    if body.approved is False:  # withdrawing approval also ends what is going on
+    if change.get("approved") is False:  # withdrawing approval also ends what is going on
         for run_id in s.scalars(select(Run.id).where(Run.target_id == t.id, Run.status.in_(("queued", "running")))).all():
             ended += queue.cancel(s, run_id, me.name)
-    note(s, me, "target.changed", {"name": t.name, "from": before, "to": change}, t.project_id)
-    return {"id": t.id, "cancelled": ended}
+    if change:
+        note(s, me, "target.changed", {"name": t.name, "from": before, "to": change}, t.project_id)
+    return {"id": t.id, "cancelled": ended, "approved": t.approved}
 
 
 @router.get("/users", dependencies=[need("admin")])

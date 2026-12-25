@@ -6,14 +6,14 @@ from sqlalchemy import func, select, text
 
 from .config import settings
 from .db import Session
-from .models import Activity, Evidence, Finding, Run
+from .models import Activity, Evidence, EvidenceRemoved, Finding, Run
 
 
 def main() -> int:
     bad, seen = [], 0
     with Session() as db:
         print("schema", db.scalar(text("SELECT version_num FROM alembic_version")), *(f"{m.__tablename__} {db.scalar(select(func.count()).select_from(m))}" for m in (Run, Finding, Evidence, Activity)))
-        for e in db.scalars(select(Evidence).order_by(Evidence.id)):
+        for e in db.scalars(select(Evidence).where(Evidence.id.not_in(select(EvidenceRemoved.evidence_id))).order_by(Evidence.id)):
             seen += 1
             path = (settings.evidence_dir / e.path).resolve()
             if not path.is_relative_to(settings.evidence_dir.resolve()) or not path.is_file():

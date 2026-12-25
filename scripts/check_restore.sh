@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Makes a backup, restores it into a new empty database server and compares every evidence file. Changes nothing real.
+# Makes a backup, restores it into a new empty database server and compares every evidence file and the files. Changes nothing real.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 case "$(uname -s)" in MINGW*|MSYS*) export DOCKER_HOST=${DOCKER_HOST:-npipe:////./pipe/docker_engine} MSYS_NO_PATHCONV=1; PY=$PWD/.venv/Scripts/python ;; *) PY=$PWD/.venv/bin/python ;; esac
@@ -16,7 +16,8 @@ expect_no() { local what=$1; shift; if "$@" >/dev/null 2>&1; then echo "FAIL $wh
 expect_no "a wrong passphrase is refused" env PG_BACKUP_PASSPHRASE=wrong bash scripts/backup.sh restore "$file" "$BOX" "$work/evidence"
 cp "$file" "$work/changed.gpg"; printf 'X' | dd of="$work/changed.gpg" bs=1 seek=$(( $(stat -c %s "$file") / 2 )) conv=notrunc status=none
 expect_no "a changed file is refused" bash scripts/backup.sh restore "$work/changed.gpg" "$BOX" "$work/evidence"
-bash scripts/backup.sh restore "$file" "$BOX" "$work/evidence"
+bash scripts/backup.sh restore "$file" "$BOX" "$work/evidence" "$work/files"
+diff -r -x backups -x shots data "$work/files"; echo "ok   code targets and hidden test set are unchanged"
 expect_no "a second restore over it is refused" bash scripts/backup.sh restore "$file" "$BOX" "$work/evidence2"
 case "$(uname -s)" in MINGW*|MSYS*) dir=$(cygpath -m "$work/evidence") ;; *) dir=$work/evidence ;; esac
 export PG_DATABASE_URL="postgresql+psycopg://pg:$secret@127.0.0.1:$PORT/pg" PG_EVIDENCE_DIR="$dir"

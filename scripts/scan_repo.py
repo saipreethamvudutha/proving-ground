@@ -67,7 +67,7 @@ def trivy(src: Path, out: Path):
 def osv(src: Path, out: Path):
     """Runs in a container without network, against the downloaded database."""
     sys.path.insert(0, str(ROOT / "server"))
-    image = next(x.split()[1] for x in (ROOT / "scripts/install_tools.sh").read_text().splitlines() if "image ghcr.io/google/osv-scanner@" in x)
+    image = next(x[4:] for x in (ROOT / "scripts/install_tools.sh").read_text().splitlines() if x.startswith("OSV="))
     env = os.environ | ({"DOCKER_HOST": os.environ.get("DOCKER_HOST", "npipe:////./pipe/docker_engine")} if os.name == "nt" else {})
     locks = sorted(x for p in src.rglob("*") if not (x := p.relative_to(src).as_posix()).startswith("samples/") and (p.name == "package-lock.json" or (p.suffix == ".txt" and "requirements" in x)))
     box = run(["docker", "create", "--network=none", "--memory=1500m", "-e", "OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY=/db", image, "scan", "source", "--offline-vulnerabilities", "--format=json", "--output-file=/tmp/osv.json",

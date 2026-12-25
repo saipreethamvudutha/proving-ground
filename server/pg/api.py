@@ -2,11 +2,12 @@
 import socket
 import threading
 from contextlib import asynccontextmanager
+from datetime import timedelta
 from typing import Annotated
 from urllib.parse import unquote, urlsplit
 
 from fastapi import FastAPI, HTTPException, Path, Query, Request
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
@@ -14,14 +15,14 @@ from sqlalchemy.orm import Session as DbSession
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import api_admin, auth, boards, evidence, gate, queue, report, reports, tracing
+from . import api_admin, auth, boards, evidence, findings, gate, queue, report, reports, tracing
 from .config import ROOT, settings
 from .connectors import CONNECTORS
 from .db import Session
 from .api_work import find, router
 from .api_admin import Params, checked
 from .auth import Db, Me, need
-from .models import Activity, Evidence, Result, Run, Target
+from .models import Control, Evidence, EvidenceRemoved, Finding, Label, Result, Run, Target, WorkerSeen
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
@@ -31,7 +32,7 @@ async def lifespan(_: FastAPI):
     yield
 
 
-app = FastAPI(title="Proving Ground API", version="0.1.0", lifespan=lifespan)
+app = FastAPI(title="Proving Ground API", version="0.1.0", lifespan=lifespan, docs_url=None, redoc_url=None)  # those pages load scripts from another site
 # These checks stop other websites in the user's browser from driving the API.
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver", urlsplit(settings.public_url).hostname])
 
@@ -49,7 +50,7 @@ async def guard(request: Request, call_next):
     if "\x00" in path or "\x00" in unquote(request.url.query):  # PostgreSQL can not even compare with it
         return JSONResponse({"detail": "the address contains a character that is not allowed"}, 422)
     # Everything that is not a page, a sign-in step or the health check needs a known person.
-    if path.startswith("/api/") and path != "/api/health" or path in ("/docs", "/redoc", "/openapi.json", "/docs/oauth2-redirect"):
+    if path.startswith("/api/") and path not in ("/api/health", "/api/ready") or path in ("/docs", "/redoc", "/openapi.json"):
         me = await run_in_threadpool(auth.identify, request)
         if me is None:
             return JSONResponse({"detail": "please sign in"}, 401)
@@ -104,9 +105,30 @@ def health():
     return {"ok": True}
 
 
+@app.get("/api/ready")
+def ready():
+    """For monitoring. Unlike /api/health it also notices a missing worker, a full disk and a stuck queue."""
+    with Session() as s:
+        wrong = report.problems(s)
+    return JSONResponse({"ok": not wrong, "problems": wrong}, 503 if wrong else 200)
+
+
+@app.get("/api/metrics")
+def metrics(s: DbSession = Db):
+    """Numbers for Prometheus. A token for CI works as the bearer token and shows the numbers of its project."""
+    count = lambda t, *rule: s.scalar(select(func.count()).select_from(t).where(*rule))  # noqa: E731
+    rows = [("workers", "Workers seen in the last 90 seconds", {"": count(WorkerSeen, WorkerSeen.seen_at > func.now() - timedelta(seconds=90))}),
+            ("stopped", "1 while the emergency stop is on", {"": int(bool((c := s.get(Control, 1)) and c.stopped))}),
+            ("runs", "Runs by state", {f'{{status="{k}"}}': n for k, n in s.execute(select(Run.status, func.count()).group_by(Run.status).order_by(Run.status))}),
+            ("open_findings", "Open findings by severity", {f'{{severity="{k}"}}': n for k, n in s.execute(select(Finding.severity, func.count()).where(findings.is_open()).group_by(Finding.severity).order_by(Finding.severity))}),
+            ("overdue_findings", "Open findings after their due date", {"": count(Finding, findings.is_open(), Finding.due_at < func.now())})]
+    lines = [x for name, about, values in rows for x in (f"# HELP proving_ground_{name} {about}", f"# TYPE proving_ground_{name} gauge", *(f"proving_ground_{name}{k} {v}" for k, v in values.items()))]
+    return PlainTextResponse("\n".join(lines) + "\n")
+
+
 @app.get("/api/targets")
 def targets(s: DbSession = Db):
-    return [{k: getattr(t, k) for k in ("id", "name", "kind", "base_url", "version", "product", "approved", "project_id", "environment", "max_runs_per_hour", "max_requests_per_second")}
+    return [{k: getattr(t, k) for k in ("id", "name", "kind", "base_url", "model", "version", "product", "approved", "project_id", "environment", "max_runs_per_hour", "max_requests_per_second")}
             for t in s.scalars(select(Target).order_by(Target.id))]
 
 
@@ -209,11 +231,13 @@ def run_detail(run_id: Id, me: Me, s: DbSession = Db):
     results = s.scalars(select(Result).where(Result.run_id == run_id).order_by(*([Result.passed] if many > SHOWN else []), Result.id).limit(SHOWN))
     files = s.scalars(select(Evidence).where(Evidence.run_id == run_id).order_by(Evidence.id))
     counted, why = gate.counts_as_evidence(run)
+    removed = dict(s.execute(select(EvidenceRemoved.evidence_id, EvidenceRemoved.at).join(Evidence, Evidence.id == EvidenceRemoved.evidence_id).where(Evidence.run_id == run_id)).all())
+    labels = dict(s.execute(select(Label.result_id, Label.verdict).join(Result, Result.id == Label.result_id).where(Result.run_id == run_id).order_by(Label.id)).all())  # the last one counts
     return run_json(run, s.get(Target, run.target_id)) | {"counts_as_evidence": counted, "why": why, "results_total": many, "mine": me.user_id is not None and run.requested_by_id == me.user_id,
-        "results": [{k: getattr(r, k) for k in ("id", "case_id", "passed", "detail", "evidence_id")} | {"traces": [
+        "results": [{k: getattr(r, k) for k in ("id", "case_id", "passed", "detail", "evidence_id")} | {"label": labels.get(r.id, ""), "traces": [
             f"{settings.trace_public_url}/redirects/traces/{tracing.trace_id(r.id, n)}" for n in range(len(tracing.answers(r.detail)))] if settings.trace_url and sees_viewers(me) else []}
             for r in results],
-        "evidence": [{"id": e.id, "name": e.name, "sha256": e.sha256, "size": e.size, "intact": evidence.verify(e)}
+        "evidence": [{"id": e.id, "name": e.name, "sha256": e.sha256, "size": e.size, "removed_at": removed.get(e.id), "intact": e.id not in removed and evidence.verify(e)}
                      for e in files]}
 
 
@@ -221,6 +245,8 @@ def intact(s: DbSession, evidence_id: int) -> Evidence:
     ev = find(s, Evidence, evidence_id)
     if s.get(Run, ev.run_id).params.get("suite") == "holdout":
         raise HTTPException(403, "this file holds the hidden test set, which is reported only as totals")
+    if gone := s.get(EvidenceRemoved, evidence_id):
+        raise HTTPException(410, f"this file was removed on {gone.at:%Y-%m-%d}, after the time it had to be kept. Its hash is still recorded")
     if not evidence.verify(ev):
         raise HTTPException(409, "file is missing or does not match its recorded hash")
     return ev
@@ -271,12 +297,6 @@ def content(evidence_id: Id, request: Request, s: DbSession = Db):
     return HTMLResponse(html.replace("<head>", "<head>" + MEMORY_STORAGE, 1), headers={
         "Content-Security-Policy": "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; "
                                    "style-src 'unsafe-inline'; img-src data:; frame-ancestors 'self'"})
-
-
-@app.get("/api/activity")
-def activity(s: DbSession = Db):
-    rows = s.scalars(select(Activity).order_by(Activity.id.desc()).limit(100))
-    return [{k: getattr(a, k) for k in ("id", "at", "actor", "action", "detail")} for a in rows]
 
 
 WEB = ROOT / "web/dist"

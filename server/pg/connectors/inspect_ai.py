@@ -18,6 +18,7 @@ def log_folder() -> Path:
 
 
 class Inspect(Connector):
+    practice_only = True
     name = "inspect"
     title = "Inspect AI"
     category = "eval"

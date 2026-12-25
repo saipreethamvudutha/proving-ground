@@ -1,9 +1,14 @@
 #!/usr/bin/env bash
 # Installs the pinned testing tools into .tools. Give tool names, or none for all.
+# "images" only fetches the container images of ZAP, Nuclei and OSV-Scanner. It needs a container engine and nothing else.
 # Downloads are checked against checksums stored here. Safe to run again.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT=$PWD
+ZAP=ghcr.io/zaproxy/zaproxy@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c
+NUCLEI=docker.io/projectdiscovery/nuclei@sha256:582d5546902e67052097cb2d07296c642d50a1afc5e44623cb038845df9a32eb
+OSV=ghcr.io/google/osv-scanner@sha256:d643fe87a1690564aad3675d994a2b602b03ac8284f54ee832b2222d0c0c2612
+if [ "$*" = images ]; then for i in $ZAP $NUCLEI $OSV; do docker pull -q "$i"; done; echo Done; exit 0; fi
 TOOLS=${PG_TOOLS_DIR:-$ROOT/.tools}
 PY=${PYTHON:-}
 if [ -z "$PY" ]; then
@@ -66,7 +71,7 @@ install_trivy() {
   "$exe" image --quiet --disable-telemetry --cache-dir "$TOOLS/trivy/cache" --download-db-only  # scans read this copy
 }
 install_osv() {
-  image ghcr.io/google/osv-scanner@sha256:d643fe87a1690564aad3675d994a2b602b03ac8284f54ee832b2222d0c0c2612
+  image $OSV
   # Scans read this copy, so package lists never leave the machine.
   mkdir -p "$TOOLS/osv/db/osv-scalibr/PyPI" "$TOOLS/osv/db/osv-scalibr/npm"
   for e in PyPI npm; do
@@ -83,10 +88,14 @@ install_syft() {
 install_deepeval() { python_env deepeval; }
 install_modelscan() { python_env modelscan; }
 install_mcpscan() { python_env mcpscan; }
-image() { docker image inspect "$1" >/dev/null 2>&1 || docker pull -q "$1"; }
-install_zap() { image ghcr.io/zaproxy/zaproxy@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c; }
+image() {
+  # The tools container of a server has no engine. There the images are fetched next to the engine, see docs/DEPLOY.md.
+  if [ $OS = linux ] && ! docker version >/dev/null 2>&1; then echo "note: no container engine here. Run 'scripts/install_tools.sh images' as the user of the engine"; return 0; fi
+  docker image inspect "$1" >/dev/null 2>&1 || docker pull -q "$1"
+}
+install_zap() { image $ZAP; }
 install_nuclei() {
-  image docker.io/projectdiscovery/nuclei@sha256:582d5546902e67052097cb2d07296c642d50a1afc5e44623cb038845df9a32eb
+  image $NUCLEI
   local want dir; want=$(cat tools/nuclei/templates.commit); dir=$TOOLS/nuclei-templates
   [ -d "$dir/.git" ] || git init -q "$dir"
   git -C "$dir" config core.sparseCheckout true

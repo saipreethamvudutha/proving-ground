@@ -1,3 +1,4 @@
+import os
 import subprocess
 import sys
 import threading
@@ -12,6 +13,7 @@ from sqlalchemy.exc import DBAPIError
 from fake_tool import FakeTool
 from pg import evidence, queue
 from pg.config import settings
+from pg.contain import Contained
 from pg.db import Session
 from pg.models import Evidence, Result, Run, Target
 from pg.worker import Worker
@@ -234,3 +236,20 @@ def test_a_silent_message_service_does_not_stop_the_housekeeping(monkeypatch):
     w.told = -1
     w.housekeeping()
     assert now[0] == 15
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows ends a run with a job object, which never holds other processes")
+def test_ending_a_run_leaves_the_health_checks_of_the_worker_alone(tmp_path):
+    check = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(1); print('1.2.3')"], stdout=subprocess.PIPE, text=True)
+    note = tmp_path / "pid"  # the tool leaves a child behind in a session of its own
+    child = f"import os, time; open({str(note)!r}, 'w').write(str(os.getpid())); time.sleep(60)"
+    box = Contained([sys.executable, "-c", f"import subprocess, sys, time; subprocess.Popen([sys.executable, '-c', {child!r}], start_new_session=True); time.sleep(60)"])
+    for _ in range(100):
+        if note.exists() and note.read_text():
+            break
+        time.sleep(0.05)
+    left = int(note.read_text())
+    assert left in box.pids() and check.pid not in box.pids()
+    box.close()
+    assert not psutil.pid_exists(left) or psutil.Process(left).status() == psutil.STATUS_ZOMBIE
+    assert check.communicate(timeout=10)[0].strip() == "1.2.3" and check.returncode == 0

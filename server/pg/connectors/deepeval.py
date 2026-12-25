@@ -11,6 +11,7 @@ SPEC = ROOT / "evals/judge.json"
 
 
 class DeepEval(Connector):
+    practice_only = True
     name = "deepeval"
     title = "DeepEval"
     category = "eval"

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { file, may, message, post, useApi, type Result, type RunDetail } from "../api";
-import { cap, Fields, Head, Icon, Modal, Out, outcome, Panel, pct, Proof, Rate, RunTag, State, Table, Tag, took, Verdict, when } from "../ui";
+import { cap, day, Fields, Head, Icon, Modal, Out, outcome, Panel, pct, Proof, Rate, RunTag, State, Table, Tag, took, Verdict, when } from "../ui";
 
 /** A trace viewer on a local address only answers on the machine of the platform. */
 const local = (host: string) => ["127.0.0.1", "localhost"].includes(host), reachable = (url: string) => local(location.hostname) || !local(new URL(url, location.href).hostname);
@@ -19,7 +19,7 @@ function Transcript({ r }: { r: Result }) {
 
 function ResultRow({ r, run, name, said }: { r: Result; run: RunDetail; name: string; said: (s: string) => void }) {
   const [form, setForm] = useState<null | { case_id: string; suite: string; rule: string; value: string; severity: string }>(null);
-  const [error, setError] = useState(""), [mine, setMine] = useState("");
+  const [error, setError] = useState(""), [mine, setMine] = useState(r.label);
   const label = async (verdict: string) => { try { await post(`/api/results/${r.id}/label`, { verdict }); setMine(verdict); } catch (e) { said(message(e)); } };
   const save = async () => { try { await post(`/api/results/${r.id}/regression`, form); setForm(null); said(`Regression test ${form?.case_id} was added. It runs with the ${form?.suite} suite from now on.`); } catch (e) { setError(message(e)); } };
   const agent = run.tool === "promptfoo" || run.tool === "garak", judged = run.tool === "deepeval", ask = judged ? "Is this answer correct?" : "Is this verdict right?", set = (k: string, v: string) => form && setForm({ ...form, [k]: v });
@@ -42,7 +42,7 @@ export function RunPage({ id }: { id: string }) {
   const [reject, setReject] = useState<string | null>(null);
   const [failed, setFailed] = useState(false), [only, setOnly] = useState(""), [note, setNote] = useState(""), [show, setShow] = useState(50);
   if (!r) return <State error={error} loading />;
-  const live = r.status === "running" || r.status === "queued", report = r.evidence.find((e) => e.name.endsWith(".html")), cases = Object.entries(r.summary.cases ?? {});
+  const drafted = r.trigger === "Dashboard" || r.tool === "sarif-import", live = r.status === "running" || r.status === "queued", report = r.evidence.find((e) => e.name.endsWith(".html")), cases = Object.entries(r.summary.cases ?? {});
   const rows = r.results.filter((x) => (!failed || !x.passed) && (!only || x.case_id === only)), tries = new Map<string, number>();
   const names = new Map(r.results.map((x) => { const n = (tries.get(x.case_id) ?? 0) + 1; tries.set(x.case_id, n); return [x.id, cases.length ? `${x.case_id}, try ${n}` : x.case_id]; }));
   const act = async (path: string, body: unknown, done: string) => { try { await post(path, body); setNote(done); await reload(); } catch (e) { setNote(message(e)); } };
@@ -54,8 +54,8 @@ export function RunPage({ id }: { id: string }) {
       {r.params.retest_finding && <a className="btn" href={`#/finding/${r.params.retest_finding}`}>Finding being retested</a>}{report && <Out button href={`/api/evidence/${report.id}/view`}>Official {r.tool} report</Out>}
       {cases.length > 0 && r.status === "passed" && !r.params.case && r.counts_as_evidence && !r.mine && may("reviewer") && <button className="btn" onClick={() => void act("/api/baselines", { run_id: r.id }, "This run is now the approved baseline.")}>Approve as baseline</button>}{cases.length > 0 && !live && <a className="btn" href={`#/evals?tab=compare&new=${r.id}`}>Compare</a>}{!live && <a className="btn" href={file(`/api/reports/runs/${r.id}.zip`)} download><Icon name="down" />Evidence package</a>}</Head>
     {note && <div className="note" role="status">{note}</div>}{r.error && <div className="note bad"><Icon name="warn" /><pre tabIndex={0}>{r.error}</pre></div>}
-    {(r.review || r.trigger === "Dashboard" || r.tool === "sarif-import") && ["passed", "failed"].includes(r.status) && <div className="note"><Proof r={r} /><span>{r.review ? <>{r.review === "accepted" ? "Accepted" : "Rejected"} by {r.reviewed_by} on {when(r.reviewed_at)}. {r.review_note}</> : r.mine ? "You started this run, so another reviewer has to accept it before it counts as evidence." : "A person started this run, so it counts as evidence only after a review."}</span>
-      {!r.review && !r.mine && may("reviewer") && <span className="btns end"><button className="btn small" onClick={() => void act(`/api/runs/${id}/review`, { verdict: "accepted" }, "This run now counts as evidence.")}>Accept as evidence</button><button className="btn small" onClick={() => setReject("")}>Reject</button></span>}</div>}
+    {r.trigger !== "Tool UI" && ["passed", "failed"].includes(r.status) && <div className="note"><Proof r={r} /><span>{r.review ? <>{r.review === "accepted" ? "Accepted" : "Rejected"} by {r.reviewed_by} on {when(r.reviewed_at)}. {r.review_note}</> : !drafted ? `Started by ${r.trigger}, so it counts as evidence without a review. A reviewer can still reject it.` : r.mine ? "You started this run, so another reviewer has to accept it before it counts as evidence." : "A person started this run, so it counts as evidence only after a review."}</span>
+      {!r.review && !r.mine && may("reviewer") && <span className="btns end">{drafted && <button className="btn small" onClick={() => void act(`/api/runs/${id}/review`, { verdict: "accepted" }, "This run now counts as evidence.")}>Accept as evidence</button>}<button className="btn small" onClick={() => setReject("")}>Reject</button></span>}</div>}
     {reject !== null && <Modal title="Reject this run" onClose={() => setReject(null)}><form onSubmit={(e) => { e.preventDefault(); void act(`/api/runs/${id}/review`, { verdict: "rejected", note: reject }, "The run was rejected."); setReject(null); }}><label>Reason<textarea required rows={3} maxLength={2000} value={reject} onChange={(e) => setReject(e.target.value)} /></label><div className="buttons"><button type="button" className="btn" onClick={() => setReject(null)}>Cancel</button><button className="btn primary">Reject run</button></div></form></Modal>}
     {live && <Panel title="Live log"><pre tabIndex={0} aria-live="polite">{r.progress || "Waiting for a worker"}</pre></Panel>}
     <Panel title="What was tested"><dl className="wide">{facts.filter(([, v]) => v != null && v !== "").map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl></Panel>
@@ -66,6 +66,6 @@ export function RunPage({ id }: { id: string }) {
       {r.results_total > r.results.length && <p className="note">The first {r.results.length.toLocaleString("en")} of {r.results_total.toLocaleString("en")} results are listed, failed ones first. The raw evidence holds all of them.</p>}
       {rows.length === 0 ? <div className="empty">{live ? "Results appear when the run finishes." : r.results.length ? "No results match." : r.summary.hidden ? "Only totals are shown for the hidden test set." : r.summary.checked ? `${outcome(r)}.` : "No results were recorded."}</div> : rows.slice(0, show).map((x) => <ResultRow key={x.id} r={x} run={r} name={names.get(x.id) ?? x.case_id} said={setNote} />)}
       {rows.length > show && <button className="btn" onClick={() => setShow(show + 100)}>Show more of {rows.length}</button>}</Panel></div>
-    <Panel title="Raw evidence" side="Each file is checked against its recorded hash" flush>{r.evidence.length === 0 ? <div className="empty">No files were saved.</div> : <Table label="Raw evidence" heads={["File", "Size", "Hash check", "SHA-256"]}>{r.evidence.map((e) => <tr key={e.id}><td>{r.params.suite === "holdout" ? e.name : <Out href={`/api/evidence/${e.id}`}>{e.name}</Out>}</td><td className="num">{e.size.toLocaleString()} bytes</td><td><Verdict ok={e.intact} yes="Matches" no="Changed or missing" /></td><td className="mono">{e.sha256}</td></tr>)}</Table>}</Panel>
+    <Panel title="Raw evidence" side="Each file is checked against its recorded hash" flush>{r.evidence.length === 0 ? <div className="empty">No files were saved.</div> : <Table label="Raw evidence" heads={["File", "Size", "Hash check", "SHA-256"]}>{r.evidence.map((e) => <tr key={e.id}><td>{r.params.suite === "holdout" || e.removed_at ? e.name : <Out href={`/api/evidence/${e.id}`}>{e.name}</Out>}</td><td className="num">{e.size.toLocaleString()} bytes</td><td>{e.removed_at ? <Tag tone="wait" icon="clock">Removed on {day(e.removed_at)}</Tag> : <Verdict ok={e.intact} yes="Matches" no="Changed or missing" />}</td><td className="mono">{e.sha256}</td></tr>)}</Table>}</Panel>
   </>;
 }

@@ -44,6 +44,9 @@ class Settings(BaseSettings):
     github_repo: str = ""
     github_token: str = ""
     model_url: str = "http://127.0.0.1:11434"
+    model_key: str = ""  # for a model server that asks for one. Only the gateway needs it, and sends it as "Authorization: Bearer"
+    # Keys of agents and MCP servers under test: exact address -> header. Only the worker needs them, see keys.py.
+    target_keys: dict[str, str] = {}
     # Every model call goes through the gateway, which keeps these limits. 0 means no limit.
     gateway_url: str = "http://127.0.0.1:8195"
     model_concurrency: int = 2

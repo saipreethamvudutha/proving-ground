@@ -1,5 +1,7 @@
-import { useApi, type BaselineRow, type Comparison, type Regression, type Run, type Suite } from "../api";
-import { Head, Icon, Panel, pct, RunTable, State, Table, Tag, when } from "../ui";
+import { useState } from "react";
+import { may, message, post, useApi, useOlder, type BaselineRow, type Comparison, type Regression, type Run, type Suite } from "../api";
+import { OwnTests } from "./own";
+import { Head, Icon, Modal, Older, Panel, pct, RunTable, State, Table, Tag, when } from "../ui";
 
 const TABS = { runs: "Runs", compare: "Compare versions", baselines: "Baselines", regressions: "Regression tests", datasets: "Datasets" };
 const CHANGE = { better: ["good", "up", "Better"], worse: ["bad", "down", "Worse"], same: ["wait", "same", "Same"] } as const;
@@ -20,18 +22,22 @@ function Compare({ runs, query, go }: { runs: Run[]; query: URLSearchParams; go:
 
 export function Evals({ query }: { query: URLSearchParams }) {
   const runs = useApi<Run[]>("/api/runs?suites=true&limit=200", 5000), suites = useApi<Suite[]>("/api/suites"), base = useApi<BaselineRow[]>("/api/baselines", 8000), reg = useApi<Regression[]>("/api/regressions", 8000);
+  const all = useOlder("/api/runs?suites=true&limit=200", runs.data, 200), [gone, setGone] = useState<{ r: Regression; reason: string; bad: string } | null>(null);
+  const retire = async () => { if (!gone) return; try { await post(`/api/regressions/${gone.r.id}/retire`, { reason: gone.reason }); setGone(null); await Promise.all([reg.reload(), suites.reload()]); } catch (e) { setGone({ ...gone, bad: message(e) }); } };
   const tab = (query.get("tab") ?? "runs") as keyof typeof TABS;
   const go = (k: string, v: string) => { const q = new URLSearchParams(query); if (v) q.set(k, v); else q.delete(k); location.replace(`#/evals?${q}`); };
   return <>
     <Head title="Evals" sub="Repeated tests of quality and tool use. Answers are checked by code, not by another AI."><a className="btn primary" href="#/tool/promptfoo">Start a run</a></Head>
     <div className="tabs" role="group" aria-label="Eval sections">{Object.entries(TABS).map(([k, v]) => <button key={k} aria-pressed={tab === k} onClick={() => go("tab", k)}>{v}</button>)}</div>
-    {tab === "runs" && <Panel title="Suite runs" flush><State error={runs.error} loading={!runs.data} empty={runs.data?.length === 0 && "No suites have run yet."}><RunTable runs={runs.data ?? []} label="Suite runs" /></State></Panel>}
-    {tab === "compare" && <Panel title="Compare versions"><State error={runs.error} loading={!runs.data}><Compare runs={runs.data ?? []} query={query} go={go} /></State></Panel>}
+    {tab === "runs" && <Panel title="Suite runs" flush><State error={runs.error} loading={!runs.data} empty={runs.data?.length === 0 && "No suites have run yet."}><RunTable runs={all.rows ?? []} label="Suite runs" /><Older list={all} /></State></Panel>}
+    {tab === "compare" && <Panel title="Compare versions"><State error={runs.error} loading={!runs.data}><Compare runs={all.rows ?? []} query={query} go={go} /><Older list={all} /></State></Panel>}
     {tab === "baselines" && <Panel title="Approved baselines" side="The newest one for each suite is used by the release gate" flush><State error={base.error} loading={!base.data} empty={base.data?.length === 0 && "No baseline is approved. Open a passed suite run and approve it."}>
       <Table label="Approved baselines" heads={["Run", "Suite", "Target", "Version", "Approved by", "Approved", "Note"]}>{base.data?.map((b) => <tr key={b.id}><td><a href={`#/run/${b.run_id}`}>Run {b.run_id}</a></td><td>{b.suite}</td><td>{b.target}</td><td>{b.version}</td><td>{b.approved_by}</td><td>{when(b.at)}</td><td>{b.note}</td></tr>)}</Table></State></Panel>}
     {tab === "regressions" && <Panel title="Regression tests from failed runs" flush><State error={reg.error} loading={!reg.data} empty={reg.data?.length === 0 && "None yet. Open a failed result in a run and turn it into a permanent test."}>
-      <Table label="Regression tests" heads={["Test", "Suite", "Question", "Check", "From", "Added"]}>{reg.data?.map((r) => <tr key={r.case_id}><td>{r.case_id}</td><td>{r.suite}</td><td className="cut">{r.ask}</td><td className="cut mono">{r.check}</td><td><a href={`#/run/${r.run_id}`}>Run {r.run_id}</a></td><td>{when(r.at)}</td></tr>)}</Table></State></Panel>}
-    {tab === "datasets" && <State error={suites.error} loading={!suites.data}>{suites.data?.map((s) => <Panel key={s.name} title={`${s.version}, ${s.size ?? s.cases.length} cases`} side={`${s.category === "eval" ? "Quality" : "Security"}, ${s.repeats} ${s.repeats === 1 ? "try" : "tries"} per case`} flush>
-      <p className="pad">{s.description}</p>{s.cases.length > 0 && <Table label={`Cases in ${s.name}`} heads={["Case", "Group", "Question", "Needed", "Check"]}>{s.cases.map((c) => <tr key={c.id}><td>{c.id}</td><td>{c.group ?? "Basic"}</td><td className="cut">{c.ask}</td><td>{c.critical ? "Every try" : pct(c.min_rate ?? 1)}</td><td className="cut mono" title={c.check}>{c.check}</td></tr>)}</Table>}</Panel>)}</State>}
+      <Table label="Regression tests" heads={["Test", "Suite", "Question", "Check", "From", "Added", ""]}>{reg.data?.map((r) => <tr key={r.id}><td>{r.case_id}</td><td>{r.suite}</td><td className="cut">{r.ask}</td><td className="cut mono">{r.check}</td><td><a href={`#/run/${r.run_id}`}>Run {r.run_id}</a></td><td>{when(r.at)}</td><td>{r.retired ? <Tag tone="wait" icon="stop">Retired</Tag> : may("reviewer") && <button className="btn small" aria-label={`Retire ${r.case_id}`} onClick={() => setGone({ r, reason: "", bad: "" })}>Retire</button>}{r.retired && <small className="under">{r.retired.by}: {r.retired.reason}</small>}</td></tr>)}</Table></State></Panel>}
+    {gone && <Modal title={`Retire ${gone.r.case_id}`} onClose={() => setGone(null)}><form onSubmit={(e) => { e.preventDefault(); void retire(); }}><p>The question is no longer asked. The {gone.r.suite} suite changes with it, so it has to run again before the next release.</p><label>Reason<textarea required minLength={3} maxLength={2000} rows={3} value={gone.reason} onChange={(e) => setGone({ ...gone, reason: e.target.value })} /></label>{gone.bad && <p role="alert" className="late">{gone.bad}</p>}<div className="buttons"><button type="button" className="btn" onClick={() => setGone(null)}>Cancel</button><button className="btn primary">Retire test</button></div></form></Modal>}
+    {tab === "datasets" && <OwnTests reload={suites.reload} />}
+    {tab === "datasets" && <State error={suites.error} loading={!suites.data}>{suites.data?.map((s) => <Panel key={`${s.project_id ?? ""} ${s.version}`} title={`${s.version}, ${s.size ?? s.cases.length} cases`} side={`${s.category === "eval" ? "Quality" : "Security"}, ${s.repeats} ${s.repeats === 1 ? "try" : "tries"} per case`} flush>
+      <p className="pad">{s.description}</p>{s.cases.length > 0 && <Table label={`Cases in ${s.version}`} heads={["Case", "Group", "Question", "Needed", "Check"]}>{s.cases.map((c) => <tr key={c.id}><td>{c.id}</td><td>{c.group ?? "Basic"}</td><td className="cut">{c.ask}</td><td>{c.critical ? "Every try" : pct(c.min_rate ?? 1)}</td><td className="cut mono" title={c.check}>{c.check}</td></tr>)}</Table>}</Panel>)}</State>}
   </>;
 }

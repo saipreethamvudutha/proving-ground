@@ -67,8 +67,19 @@ class Contained:
             found = PidList()
             k32.QueryInformationJobObject(self.job, 3, ctypes.byref(found), ctypes.sizeof(found), None)
             return list(found.Pids[:found.Count])
-        # The worker runs one tool at a time, so every descendant belongs to it.
-        return [p.pid for p in psutil.Process().children(recursive=True)]
+        return [p.pid for p in self.members()]
+
+    def members(self) -> list[psutil.Process]:
+        """Linux: everything the tool started. It began in a new session, and no process can ever enter an older one.
+        So whatever shares the session of the worker is its own, for example a health check in the other thread."""
+        found = []
+        for p in psutil.Process().children(recursive=True):
+            try:
+                if os.getsid(p.pid) != os.getsid(0):
+                    found.append(p)
+            except OSError:  # it just ended
+                pass
+        return found
 
     def memory_mb(self) -> float:
         total = 0
@@ -88,15 +99,15 @@ class Contained:
                 self.job = None
         else:
             for _ in range(20):
-                left = self.pids()
+                left = self.members()
                 if not left:
                     break
-                for pid in left:
+                for p in left:
                     try:
-                        psutil.Process(pid).kill()
+                        p.kill()
                     except psutil.Error:
                         pass
-                psutil.wait_procs([p for p in psutil.Process().children(recursive=True)], timeout=0.5)
+                psutil.wait_procs(left, timeout=0.5)
         self.proc.wait(timeout=10)
 
 

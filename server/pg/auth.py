@@ -190,16 +190,18 @@ def callback(request: Request, state: str = "", code: str = ""):
     if role is None:  # rights that were taken away also end the sessions that still have them
         with Session.begin() as db:
             db.execute(delete(SignIn).where(SignIn.user_id.in_(select(User.id).where(User.subject == subject))))
+            db.add(Activity(actor=str(clean(claims.get("name") or claims["sub"]))[:100], action="sign.in.refused", detail={"reason": "no role"}))
         raise HTTPException(403, "your account has no role in Proving Ground. Ask an administrator")
     name = str(clean(claims.get("name") or claims.get("preferred_username") or claims["sub"]))[:100]
     secret = secrets.token_urlsafe(32)
     with Session.begin() as db:
         user = db.scalar(insert(User).values(subject=subject, name=name, role=role).on_conflict_do_update(
             index_elements=["subject"], set_={"name": name, "role": role, "last_seen_at": func.now()}).returning(User))
-        if user.disabled:
-            raise HTTPException(403, "this account is switched off")
-        db.add_all([SignIn(hash=hashed(secret), user_id=user.id, expires_at=datetime.now(timezone.utc) + timedelta(hours=settings.session_hours)),
+        off = user.disabled
+        db.add_all([Activity(actor=name, action="sign.in.refused", detail={"reason": "switched off"})] if off else [SignIn(hash=hashed(secret), user_id=user.id, expires_at=datetime.now(timezone.utc) + timedelta(hours=settings.session_hours)),
                     Activity(actor=name, action="signed.in", detail={"role": role})])
+    if off:
+        raise HTTPException(403, "this account is switched off")
     out = RedirectResponse("/")
     set_cookie(out, COOKIE, secret, settings.session_hours * 3600)
     out.delete_cookie(STEP, path="/")
@@ -210,6 +212,8 @@ def callback(request: Request, state: str = "", code: str = ""):
 def logout(request: Request):
     if cookie := request.cookies.get(COOKIE):
         with Session.begin() as db:
+            if name := db.scalar(select(User.name).join(SignIn, SignIn.user_id == User.id).where(SignIn.hash == hashed(cookie))):
+                db.add(Activity(actor=name, action="signed.out"))
             db.execute(delete(SignIn).where(SignIn.hash == hashed(cookie)))
     end = "/"
     if settings.oidc_issuer:

@@ -3,10 +3,8 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from . import findings, stats
-from .connectors.promptfoo import suite_version
+from .connectors.promptfoo import TRIES as MIN_TRIES, fits, suite_version
 from .models import Baseline, Finding, Run, Target
-
-MIN_TRIES = {"quality": 5, "security": 3}
 
 
 def plural(n: int, one: str, many: str) -> str:
@@ -59,10 +57,14 @@ def counts_as_evidence(run: Run) -> tuple[bool, str]:
 def evaluate(db: Session, target: Target) -> dict:
     out = {"target": target.name, "target_id": target.id, "version": target.version, "baseline": "none", "serious": 0}
     for part, suite in (("eval", "quality"), ("security", "security")):
-        run, reasons = latest(db, target, suite), []
-        if run is None:
+        run, reasons = latest(db, target, suite), [] if target.approved else ["The target is not approved"]
+        if not fits(db, suite, target.project_id, target.product):
+            reasons.append(f"{target.product} has no {suite} tests of its own. Write them under Evals, Datasets")
+        elif run is None:
             reasons.append(f"The {suite} suite has never run")
-        else:
+        if run:
+            if target.changed_at and (run.started_at or run.created_at) < target.changed_at:
+                reasons.append("The address or model of the target has changed since the last run")
             if run.status == "error":
                 reasons.append(f"The last {suite} run did not give a valid result")
             elif run.status == "failed":
@@ -76,7 +78,7 @@ def evaluate(db: Session, target: Target) -> dict:
             elif run.trigger == "Dashboard" and run.review != "accepted":
                 reasons.append(f"Run {run.id} was started by hand and has not been reviewed")
             if run.status != "error":
-                if run.dataset_version != suite_version(suite, target.project_id, db):
+                if run.dataset_version != suite_version(suite, target.project_id, db, target.product):
                     reasons.append(f"The {suite} suite has changed since the last run")
                 few = sum(c["total"] < MIN_TRIES[suite] for c in run.summary.get("cases", {}).values())
                 if few or not run.summary.get("cases"):

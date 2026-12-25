@@ -172,6 +172,8 @@ test("a failed answer becomes a permanent test and can be labelled", async ({ pa
   await page.locator("details summary").first().click();
   await page.getByRole("button", { name: "Yes" }).click();
   await expect(page.getByRole("button", { name: "Yes" })).toHaveAttribute("aria-pressed", "true");
+  await page.reload(); await page.getByLabel("Only failed").check(); await page.locator("details summary").first().click();
+  await expect(page.getByRole("button", { name: "Yes" })).toHaveAttribute("aria-pressed", "true"); // it was saved
   await page.getByRole("button", { name: "Make a regression test" }).click();
   const name = `from-browser-${Date.now()}`;
   await page.getByLabel("Test name").fill(name); await page.getByLabel(/^Severity/).selectOption("low");
@@ -183,6 +185,8 @@ test("a failed answer becomes a permanent test and can be labelled", async ({ pa
   await page.getByRole("button", { name: "Add test" }).click();
   await expect(page.getByText(`Regression test ${name} was added`)).toBeVisible();
   await page.goto("/#/evals?tab=regressions"); await expect(page.getByRole("cell", { name, exact: true })).toBeVisible();
+  await page.getByRole("button", { name: `Retire ${name}` }).click(); await page.getByRole("dialog").getByLabel("Reason").fill("Only for this check"); await page.getByRole("dialog").getByRole("button", { name: "Retire test" }).click();
+  await expect(page.getByRole("row", { name: new RegExp(name) })).toContainText("Retired");
 });
 
 test("scorecard, pins, search and views work from the keyboard", async ({ page }) => {

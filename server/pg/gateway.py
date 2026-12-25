@@ -186,7 +186,8 @@ def tokens(data) -> tuple[int, int]:
 @asynccontextmanager
 async def life(app: FastAPI):
     limits = httpx.Limits(max_connections=settings.model_concurrency + 2, max_keepalive_connections=settings.model_concurrency)
-    async with httpx.AsyncClient(base_url=settings.model_url, limits=limits, timeout=httpx.Timeout(settings.model_timeout_s, connect=5)) as client:
+    async with httpx.AsyncClient(base_url=settings.model_url, limits=limits, timeout=httpx.Timeout(settings.model_timeout_s, connect=5),
+                                 headers={"Authorization": f"Bearer {settings.model_key}"} if settings.model_key else {}) as client:
         app.state.client, app.state.gate = client, Gate()
         yield
 
