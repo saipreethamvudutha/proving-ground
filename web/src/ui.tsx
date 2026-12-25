@@ -50,6 +50,7 @@ function result(r: Run) {
   if (r.status === "error") return "No valid result";
   if (r.status === "cancelled") return "Stopped before it finished";
   if (r.summary.hidden) return `${passed} of ${total} hidden cases passed`;
+  if (r.summary.traffic) return `${total - passed} of ${some(total, "answer")} with a sign of failure`;
   if (r.summary.imported) return `${some(total, "issue")} imported`;
   if (r.summary.inventory) return `${some(total, "package")} listed`;
   if (r.summary.judged) return `Judge accepted ${passed} of ${total}, not validated`;

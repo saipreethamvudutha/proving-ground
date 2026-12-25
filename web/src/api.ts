@@ -7,7 +7,7 @@ export type Category = "eval" | "security";
 export interface CaseRate { passed: number; total: number; low: number; high: number; need: number; critical: boolean; group: string; ok: boolean }
 export interface Summary {
   passed?: number; total?: number; checked?: number; files?: number; tokens?: number; median_latency_ms?: number | null;
-  tokens_per_success?: number | null; not_tested?: number; cases?: Record<string, CaseRate>; cases_ok?: number; hidden?: boolean; inventory?: boolean; version_unverified?: boolean; imported?: boolean; partial?: string; judged?: boolean; pages?: number; packages?: number; requests?: number; need?: number; low?: number; high?: number; cases_total?: number;
+  tokens_per_success?: number | null; not_tested?: number; cases?: Record<string, CaseRate>; cases_ok?: number; hidden?: boolean; inventory?: boolean; version_unverified?: boolean; imported?: boolean; traffic?: boolean; drop?: string; partial?: string; judged?: boolean; pages?: number; packages?: number; requests?: number; need?: number; low?: number; high?: number; cases_total?: number;
 }
 export interface Run {
   id: number; tool: string; category: Category; trigger: string; status: Status; summary: Summary; progress: string; error: string;

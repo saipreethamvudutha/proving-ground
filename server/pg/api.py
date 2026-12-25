@@ -44,7 +44,7 @@ def not_allowed(request: Request) -> JSONResponse | None:
     if request.method not in ("GET", "HEAD") and request.headers.get("x-pg-request") != "1":
         return JSONResponse({"detail": "missing X-PG-Request header"}, 403)
     path, size = request.url.path, request.headers.get("content-length", "0")
-    if "transfer-encoding" in request.headers or not size.isdigit() or int(size) > (10 * 1048576 if path == "/api/import/sarif" else 1048576):
+    if "transfer-encoding" in request.headers or not size.isdigit() or int(size) > (10 * 1048576 if path in ("/api/import/sarif", "/api/import/traffic") else 1048576):
         return JSONResponse({"detail": "the request is too large"}, 413)
     if "\x00" in path or "\x00" in unquote(request.url.query):  # PostgreSQL can not even compare with it
         return JSONResponse({"detail": "the address contains a character that is not allowed"}, 422)

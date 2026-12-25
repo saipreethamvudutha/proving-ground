@@ -1,4 +1,5 @@
 """People, projects, targets, schedules, run review, emergency stop and connections to other systems."""
+import re
 import secrets
 import shutil
 import time
@@ -291,6 +292,9 @@ def right_place(kind: str, base_url: str) -> str:
     if kind == "image":
         if not base_url.startswith(("data/images/", "data/samples/")) or ".." in base_url or not base_url.endswith(".tar"):
             raise HTTPException(422, "an image has to be a .tar file in data/images, made with docker save")
+    elif kind == "cloud":
+        if not re.fullmatch(r"[a-z0-9]{2,20}:[\w.-]{1,100}", base_url):
+            raise HTTPException(422, "a cloud account is written as provider and number, for example aws:123456789012")
     elif kind != "code":
         parts = urlsplit(base_url)
         if parts.scheme not in ("http", "https") or not parts.hostname or parts.username or parts.password or parts.query or parts.fragment:
@@ -306,7 +310,7 @@ Place = Annotated[str, Field(min_length=3, max_length=500, pattern=r"^[^\x00-\x2
 class NewTarget(BaseModel):
     project_id: Small
     name: Filled
-    kind: Literal["agent", "web", "api", "mcp", "code", "image"]
+    kind: Literal["agent", "web", "api", "mcp", "code", "image", "cloud"]
     base_url: Place
     model: Name = ""
     version: Annotated[str, Field(min_length=1, max_length=50, pattern=r"^[^\x00-\x1f]+$")]

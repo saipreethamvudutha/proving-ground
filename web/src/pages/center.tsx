@@ -47,7 +47,7 @@ function Doors() {
 }
 
 /** Runs that count for nothing until a person has looked at them. */
-const unread = (runs: Run[]) => runs.filter((r) => !r.review && (r.trigger === "Dashboard" || r.tool === "sarif-import") && ["passed", "failed"].includes(r.status)).sort((a, b) => b.id - a.id);
+const unread = (runs: Run[]) => runs.filter((r) => !r.review && (r.trigger === "Dashboard" || r.tool.endsWith("-import")) && ["passed", "failed"].includes(r.status)).sort((a, b) => b.id - a.id);
 function Waiting({ rows, error, loading }: { rows: Run[]; error: string; loading: boolean }) {
   return <Panel title="Needs a review" side={rows.length > 0 && `${rows.length} ${rows.length === 1 ? "run" : "runs"}`}><State error={error} loading={loading}>{rows.length === 0 ? <p className="dim">Every latest run has been reviewed.</p> : <><p className="dim">A run started by hand counts only after a review.</p><ul className="doorlist">{rows.slice(0, 6).map((r) => <li key={r.id}><a href={`#/run/${r.id}`}><strong>Run {r.id}</strong></a><small>{r.tool}{r.params.suite && ` ${r.params.suite}`}, {r.target}</small></li>)}</ul></>}</State></Panel>;
 }

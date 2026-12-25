@@ -263,7 +263,7 @@ test("SARIF goes out, comes back in and never repeats a finding", async ({ page,
   const shop = await targetId(request, "Juice Shop"), count = async () => (await (await request.get(`/api/findings?target_id=${shop}`)).json()).length as number;
   let after = 0;
   for (const _ of [1, 2]) {
-    await page.goto("/#/findings"); await page.getByRole("button", { name: "Import SARIF" }).click();
+    await page.goto("/#/findings"); await page.getByRole("button", { name: "Import a report" }).click();
     const dialog = page.getByRole("dialog");
     await dialog.getByLabel("Target").selectOption({ label: "Juice Shop" }); await dialog.getByLabel(/^File/).setInputFiles(await sarif.path().then(async (p) => ({ name: "x.sarif", mimeType: "application/json", buffer: (await import("node:fs")).readFileSync(p) })));
     await dialog.getByRole("button", { name: "Import file" }).click();

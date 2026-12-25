@@ -130,6 +130,12 @@ def still_there(db: Session, f: Finding, tool: str, bad: list[dict]) -> bool:
     return any(i["rule"] in rules and i.get("location", "").split(":")[0] == file for i in bad)
 
 
+def proven(db: Session, f: Finding, run_id: int, actor: str) -> None:
+    f.retest_run_id = run_id
+    db.flush()
+    _move(db, f, "Retested", actor, "Retest passed", run_id)
+
+
 def settle_retest(db: Session, run: Run, status: str, outcome) -> None:
     """Decide a retest from what the run really checked. Silence is not proof."""
     f = db.get(Finding, run.params["retest_finding"], with_for_update=True)
@@ -148,6 +154,4 @@ def settle_retest(db: Session, run: Run, status: str, outcome) -> None:
         db.add(FindingEvent(finding_id=f.id, actor=run.tool, from_status=f.status, to_status=f.status,
                             note="Retest proved nothing: the check did not run", run_id=run.id))
         return
-    f.retest_run_id = run.id
-    db.flush()
-    _move(db, f, "Retested", run.tool, "Retest passed", run.id)
+    proven(db, f, run.id, run.tool)

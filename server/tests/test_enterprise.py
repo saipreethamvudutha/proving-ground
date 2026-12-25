@@ -156,7 +156,7 @@ def test_an_auditor_cannot_change_anything(issuer):
     assert client.get("/api/users").status_code == 403
 
 
-ROLE_OF = {"/api/runs": "tester", "/api/import/sarif": "tester", "/api/baselines": "reviewer", "/api/stop": "reviewer", "/api/schedules": "reviewer", "/api/release": "admin", "/api/projects": "admin",
+ROLE_OF = {"/api/runs": "tester", "/api/import/sarif": "tester", "/api/import/traffic": "tester", "/api/baselines": "reviewer", "/api/stop": "reviewer", "/api/schedules": "reviewer", "/api/release": "admin", "/api/projects": "admin",
            "/api/targets": "admin", "/api/tokens": "admin", "/api/integrations/test": "admin", "/api/runs/1/review": "reviewer", "/api/results/1/label": "reviewer", "/api/users/1": "admin", "/api/own-suites": "reviewer", "/api/own-suites/1/approve": "reviewer", "/api/regressions/1/retire": "reviewer", "/api/findings/1/rate": "reviewer", "/api/projects/1": "admin"}
 
 

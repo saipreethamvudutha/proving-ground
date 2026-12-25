@@ -166,7 +166,7 @@ def inventory(db, runs):
 
 
 BUILD = {"promptfoo": suites, "inspect": suites, "garak": garak, "pyrit": pyrit, "deepeval": judge, "mcp-inspector": servers, "mcpscan": servers, "drill": servers, "zap": website, "nuclei": website, "schemathesis": website, "access": website,
-         "semgrep": code, "gitleaks": code, "gitleaks-history": code, "modelscan": code, "trivy": packages, "trivy-image": packages, "osv": packages, "syft": inventory}
+         "semgrep": code, "gitleaks": code, "gitleaks-history": code, "modelscan": code, "kubescape": code, "trivy": packages, "trivy-image": packages, "osv": packages, "syft": inventory}
 
 
 def reports(db: Session, tool: str | None = None) -> list[dict]:

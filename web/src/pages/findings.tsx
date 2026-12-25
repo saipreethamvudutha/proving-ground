@@ -30,9 +30,9 @@ export function Findings({ query }: { query: URLSearchParams }) {
   const error = list.error || sum.error || targets.error, rows = lost ? [] : data ?? [], busy = !lost && (old || filter !== now), exported = { ...Object.fromEntries(wanted), view };
   const pick = (k: string, label: string, options: string[]) => <label>{label}<select value={get(k)} onChange={(e) => set(k, e.target.value)}><option value="">All</option>{[...new Set([...options, ...(get(k) ? [get(k)] : [])])].map((o) => <option key={o} value={o}>{cap(o)}</option>)}</select></label>;
   return <>
-    <Head title="Findings" sub="Problems found by all tools. Duplicates are merged, and every tool that saw one is listed."><button className="btn" onClick={() => setName("")}>Save this view</button>{may("tester") && <button className="btn" onClick={() => setLoad(true)}>Import SARIF</button>}
+    <Head title="Findings" sub="Problems found by all tools. Duplicates are merged, and every tool that saw one is listed."><button className="btn" onClick={() => setName("")}>Save this view</button>{may("tester") && <button className="btn" onClick={() => setLoad(true)}>Import a report</button>}
       {(["csv", "pdf", "sarif"] as const).map((x) => <a key={x} className="btn" download href={file(`/api/reports/findings.${x}`, x === "pdf" ? { ...(aim && { target_id: String(aim.id) }) } : exported)} title={x === "pdf" ? "A report on all open findings of the chosen target" : "The findings of this view and these filters"}><Icon name="down" />{x === "pdf" ? "PDF report" : x.toUpperCase()}</a>)}</Head>
-    {load && <Import targets={targets.data ?? []} close={() => setLoad(false)} />}
+    {load && <Import title="Import a report" path="/api/import/sarif" accept=".sarif,.json" about="Reads SARIF 2.1.0 from any tool, and Prowler's report about a cloud account (json-ocsf). The file is kept as evidence." targets={targets.data ?? []} close={() => setLoad(false)} />}
     <div className="tabs" role="group" aria-label="Views">{Object.entries(VIEWS).map(([k, label]) => <button key={k} aria-pressed={view === k} onClick={() => set("view", k)}>{label} <span className="count">{totals && !lost ? totals.views[k].toLocaleString("en") : ""}</span></button>)}</div>
     {saved.length > 0 && <div className="chips" aria-label="Saved views">{saved.map((v) => <span key={v.name} className="chip"><a href={`#/findings?${v.query}`}>{v.name}</a><button aria-label={`Delete view ${v.name}`} onClick={() => setSaved(saved.filter((x) => x !== v))}><Icon name="cross" /></button></span>)}</div>}
     <div className="filters"><label className="grow">Search<SearchBox value={get("q")} onChange={(v) => set("q", v)} /></label>
@@ -47,12 +47,12 @@ export function Findings({ query }: { query: URLSearchParams }) {
   </>;
 }
 
-function Import({ targets, close }: { targets: Target[]; close: () => void }) {
+export function Import({ targets, close, title, about, path, accept }: { targets: Target[]; close: () => void; title: string; about: string; path: string; accept: string }) {
   const [to, setTo] = useState(""), [pick, setPick] = useState<File | null>(null), [note, setNote] = useState(""), [busy, setBusy] = useState(false);
-  const go = async () => { if (!pick) return; setBusy(true); setNote(""); try { const r = await send(`/api/import/sarif?target_id=${to || targets[0].id}`, pick); close(); location.hash = `/run/${r.id}`; } catch (e) { setNote(message(e)); } setBusy(false); };
-  return <Modal title="Import SARIF" onClose={close}><form onSubmit={(e) => { e.preventDefault(); void go(); }}><p>Reads findings from any tool that writes SARIF 2.1.0. The file is kept as evidence.</p>
+  const go = async () => { if (!pick) return; setBusy(true); setNote(""); try { const r = await send(`${path}?target_id=${to || targets[0].id}`, pick); close(); location.hash = `/run/${r.id}`; } catch (e) { setNote(message(e)); } setBusy(false); };
+  return <Modal title={title} onClose={close}><form onSubmit={(e) => { e.preventDefault(); void go(); }}><p>{about}</p>
     <label>Target<select value={to || String(targets[0]?.id ?? "")} onChange={(e) => setTo(e.target.value)}>{targets.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select></label>
-    <label>File, up to 10 MB<input type="file" required accept=".sarif,.json" onChange={(e) => setPick(e.target.files?.[0] ?? null)} /></label>
+    <label>File, up to 10 MB<input type="file" required accept={accept} onChange={(e) => setPick(e.target.files?.[0] ?? null)} /></label>
     {note && <p role="alert" className="late">{note}</p>}<div className="buttons"><button type="button" className="btn" onClick={close}>Cancel</button><button className="btn primary" disabled={busy || !targets.length}>Import file</button></div></form></Modal>;
 }
 

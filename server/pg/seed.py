@@ -16,6 +16,8 @@ PRACTICE = [
     ("Bookshop API (fixed)", "api", "http://127.0.0.1:8108/openapi.json", "1.1-fixed"),
     ("Sample shop code", "code", "data/samples/shop", "shop-1.1"),
     ("Sample git repository", "code", "data/samples/history", "history-1.0"),
+    ("Sample cluster settings (vulnerable)", "code", "data/samples/cluster", "cluster-1.0"),
+    ("Sample cluster settings (fixed)", "code", "data/samples/cluster-fixed", "cluster-1.0-fixed"),
     ("Sample container image", "image", "data/samples/image.tar", "image-1.0"),
 ]
 

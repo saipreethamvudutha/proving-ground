@@ -326,3 +326,30 @@ def test_a_newer_package(tmp_path, file, text, package, old, to, new):
 @pytest.mark.parametrize("change,words", [({"file": "package-lock.json"}, "package manager"), ({"fixed_in": "$(rm -rf)"}, "no repaired version"), ({"text": "django==3.2 \\\n  --hash=sha256:x\n"}, "checksums"), ({"text": "django==3.2.1\n"}, "is not written")])
 def test_a_package_that_needs_its_own_tool(tmp_path, change, words):
     assert words in draft(tmp_path, **{"file": "requirements.txt", "text": "django==3.2\n", "package": "django", "installed": "3.2", "fixed_in": "3.2.5"} | change)
+
+
+APP = "import db\n\n\ndef find(name):\n    return db.run('x' + name)\n\n\ndef other():\n    return 1\n"
+
+
+def by_model(tmp_path, monkeypatch, code, file="app.py", line=5):
+    """Runs the script with an answer of the model that is already there."""
+    (tmp_path / "job.json").write_text(json.dumps({"file": file, "text": APP, "line": line, "message": "joined", "model": "m"}))
+    (tmp_path / "answer.json").write_text(json.dumps({"choices": [{"message": {"content": json.dumps({"code": code, "why": "w"})}}]}))
+    start = f"import sys, runpy, urllib.request as u; u.urlopen = lambda *a, **k: open('answer.json', 'rb'); runpy.run_path({str(ROOT / 'tools/fix/run.py')!r}, run_name='__main__')"
+    done = subprocess.run([sys.executable, "-c", start], cwd=tmp_path, capture_output=True, text=True, timeout=30)
+    return json.loads((tmp_path / "draft.json").read_text()) if done.returncode == 0 else done.stderr
+
+
+FIXED_LINE = "    return db.run('x', name)\n"
+
+
+@pytest.mark.parametrize("answer", [APP.replace("'x' + name", "'x', name"), "import other\n\n\ndef find(name):\n" + FIXED_LINE + "\n\ndef other():\n    return 2\n", "```python\n" + APP.replace("'x' + name", "'x', name") + "```"])
+def test_only_the_reported_line_is_taken_from_the_model(tmp_path, monkeypatch, answer):
+    """Seen in a real run: the model repaired one line and dropped three functions next to it."""
+    out = by_model(tmp_path, monkeypatch, answer)
+    assert (out["first"], out["last"], out["new"]) == (5, 5, FIXED_LINE), out
+
+
+@pytest.mark.parametrize("answer,words", [("import db\n", "wanted to remove"), (APP, "did not change the line"), (APP.replace("'x' + name)", "'x', name"), "not valid Python"), (APP.replace("name)\n\n", "name)  # nosec\n\n"), "switch the scanner off")])
+def test_what_the_model_may_not_do(tmp_path, monkeypatch, answer, words):
+    assert words in by_model(tmp_path, monkeypatch, answer)
