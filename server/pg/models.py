@@ -121,6 +121,23 @@ class Activity(Base):
     project_id: Mapped[int | None] = mapped_column(ForeignKey("projects.id"))
 
 
+class ActivityUnsent(Base):
+    """Entries that the other system does not have yet. A trigger fills it, see stream.py."""
+    __tablename__ = "activity_unsent"
+    activity_id: Mapped[int] = mapped_column(ForeignKey("activity.id"), primary_key=True, autoincrement=False)
+
+
+class LogStream(Base):
+    __tablename__ = "log_stream"
+    __table_args__ = (CheckConstraint("id = 1", name="ck_log_stream_one"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    sent_at: Mapped[datetime | None]
+    failing_since: Mapped[datetime | None]
+    next_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    tries: Mapped[int] = mapped_column(server_default="0")
+    error: Mapped[str] = mapped_column(Text, server_default="")
+
+
 SEVERITIES = ("critical", "high", "medium", "low", "info")
 FINDING_STATES = ("New", "Confirmed", "Assigned", "Fixed", "Retested", "Closed", "Risk accepted")
 
@@ -434,6 +451,9 @@ class Fix(Base):
     decided_by: Mapped[str] = mapped_column(String(100), server_default="")
     decided_at: Mapped[datetime | None]
     next_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+RUN_LIMIT = "run limit: "  # the gateway writes it as a reason, and the worker ends the run
 
 
 class ModelCall(Base):

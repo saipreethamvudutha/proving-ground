@@ -13,7 +13,7 @@ from sqlalchemy import func, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session as DbSession, object_session
 
-from . import auth, gate, notify, queue, report, schedules
+from . import auth, gate, notify, queue, report, schedules, signing
 from .api_work import Id, MAX_ID, Name, Text, careful, find
 from .auth import Db, Me, need
 from .clean import clean
@@ -94,7 +94,8 @@ def system(s: DbSession = Db):
     waiting = s.execute(select(func.count(), func.min(Run.created_at)).where(Run.status == "queued")).one()
     return {"database_ms": delay, "disk_free_gb": round(disk.free / 2**30, 1), "disk_low": disk.free < report.LOW_DISK, "problems": report.problems(s), "queued": waiting[0], "oldest_queued": waiting[1],
             "workers": [{"id": w.id, "seen_at": w.seen_at, "alive": now - w.seen_at < timedelta(seconds=90)} for w in s.scalars(select(WorkerSeen).order_by(WorkerSeen.seen_at.desc()).limit(20))],
-            "channels": report.channels(s)}
+            "channels": report.channels(s), "log_stream": report.log_stream(s), "signing_key": signing.fingerprint(),
+            "limits": {"requests": settings.run_max_requests, "steps": settings.run_max_steps, "tokens": settings.run_max_tokens, "seconds": settings.default_timeout_s}}
 
 
 @router.get("/model-calls")

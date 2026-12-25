@@ -28,6 +28,7 @@ from .decoys import Decoys
 HEAD = struct.Struct(">cII")
 CHUNK = 1 << 16
 MAX_FRAME = 20_000_000
+LIMIT = "limit.txt"  # why a run was ended, for the worker
 ELSEWHERE = "not an allowed destination"
 MAX_DENIED, MAX_OPEN = 200, 500  # a tool that goes beyond this is ended, so it can not flood the log or the memory
 INSIDE = "http://127.0.0.1:8900"
@@ -49,6 +50,7 @@ class Rules:
 
     def __init__(self, routes: dict[str, str], per_second: float, most: int):
         self.routes, self.gap, self.left = routes, 1 / per_second, most
+        self.most, self.spent = most, False
         self.next, self.lock = {}, threading.Lock()
 
     def address(self, method: str, path: str) -> tuple[str, str]:
@@ -85,6 +87,7 @@ class Rules:
     def turn(self, route: str) -> None:
         with self.lock:
             if self.left <= 0:
+                self.spent = True
                 raise Denied("too many requests in one run")
             self.left -= 1
             if route != "target":
@@ -239,6 +242,10 @@ class Box:
             if self.denied > (most := self.spec.get("max_denied", MAX_DENIED)):
                 self.alarm("flood")
                 raise RuntimeError(f"ended, because the tool tried more than {most} requests that are not allowed")
+            if self.rules.spent:  # what a tool says after requests that failed is worth nothing
+                why = f"limit of {self.rules.most} requests in one run reached"
+                (self.out / LIMIT).write_text(why, "utf-8")
+                raise RuntimeError(why)
             if kind == b"L":
                 self.watch("printed", self.rest + data)  # with the end of the last part, because a key can be cut in two
                 self.rest, self.spoke = (self.rest + data)[-self.decoys.longest:], time.monotonic()

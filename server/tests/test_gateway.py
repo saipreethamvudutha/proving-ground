@@ -96,6 +96,13 @@ def test_only_known_callers_paths_and_the_set_model(door, model):
     assert door.get("/health", headers={"Host": "evil.test"}).status_code == 400 and model.seen == []
 
 
+def test_a_second_model_reads_images_when_it_is_set(door, model, monkeypatch):
+    assert ask(door, model="").status_code == 400  # not set is not a name
+    monkeypatch.setattr(settings, "vision_model", "eyes")
+    assert ask(door, model="eyes").status_code == 200 and ask(door).status_code == 200 and ask(door, model="").status_code == 400
+    assert [c.model for c in calls()] == ["eyes", "m"]
+
+
 def test_connections_are_reused_and_never_too_many_at_once(door, model, monkeypatch):
     model.delay = 0.03
     with ThreadPoolExecutor(16) as pool:

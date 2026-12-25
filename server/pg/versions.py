@@ -56,4 +56,6 @@ def check(target: Target, uses_model: bool, run=None) -> dict:
             model = next((f"{m['name']}@{m['digest'][:12]}" for m in tags if m["name"] == settings.model), settings.model)
         except (httpx.HTTPError, ValueError, KeyError, TypeError):
             model = f"{settings.model}@unknown"
+    if run is not None and run.tool == "agent-users" and settings.vision_model and target.product in ("", PRACTICE):
+        model = f"{model}, images: {settings.vision_model}"[:150]
     return {"model_version": model}

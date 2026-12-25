@@ -12,13 +12,16 @@ import time
 import uuid
 from pathlib import Path
 
-from . import alarms, evidence, findings, fixes, keys, notify, queue, report, schedules, tracing, versions
+from sqlalchemy import select
+
+from . import alarms, evidence, findings, fixes, keys, notify, queue, report, schedules, stream, tracing, versions
 from .clean import clean
 from .config import settings
 from .connectors.base import Command, Connector, tool_env
 from .contain import Contained
 from .db import Session
-from .models import Activity, Result, Run, Target
+from .models import RUN_LIMIT, Activity, ModelCall, Result, Run, Target
+from .sandbox import LIMIT
 
 log = logging.getLogger("pg.worker")
 
@@ -131,6 +134,8 @@ class Worker:
         while time.monotonic() < end and not self.stop.is_set() and notify.deliver_one():
             pass
         while time.monotonic() < end and not self.stop.is_set() and fixes.tick():
+            pass
+        while time.monotonic() < end and not self.stop.is_set() and stream.tick():
             pass
 
     def _keep_house(self) -> None:
@@ -250,10 +255,18 @@ class Worker:
                 log.exception("an alarm of run %s could not be stored", run.id)
                 time.sleep(wait)
 
+    def _limit(self, run: Run, work: Path) -> str:
+        """The limit that this run reached. A tool may carry on after a refusal, but its result would be worth nothing."""
+        if (file := work / LIMIT).is_file():
+            return file.read_text("utf-8")
+        with Session() as db:
+            reason = db.scalar(select(ModelCall.reason).where(ModelCall.run_id == run.id, ModelCall.reason.startswith(RUN_LIMIT)).limit(1))
+        return f"limit of {reason[len(RUN_LIMIT):]} in one run reached" if reason else ""
+
     def _supervise(self, run: Run, cmd: Command, work: Path, logfile: Path, lease: Lease) -> str:
         """Returns why the tool was stopped, or '' when it ended normally."""
         env = tool_env() | {"TEMP": str(work), "TMP": str(work)} | cmd.env
-        deadline, told = time.monotonic() + run.timeout_s, set()
+        deadline, told, looked = time.monotonic() + run.timeout_s, set(), time.monotonic()
         with logfile.open("wb") as out:
             box = Contained(cmd.argv, cwd=work, env=env, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT)
         stop = ""
@@ -268,12 +281,15 @@ class Worker:
                     stop = f"memory limit of {run.memory_mb} MB exceeded ({used:.0f} MB used)"
                 elif folder_size(work) > settings.max_work_mb * 1048576:
                     stop = f"output limit of {settings.max_work_mb} MB exceeded"
+                elif time.monotonic() - looked > 2:
+                    stop, looked = self._limit(run, work), time.monotonic()
                 else:
                     time.sleep(min(self.poll_s, 0.5))
             code = box.proc.returncode
         finally:
             box.close()
             self._alarms(run, work, told, last=True)  # also when the run was lost or stopped
+        stop = stop or self._limit(run, work)
         if not stop and code not in cmd.ok_codes:
             stop = f"tool exited with code {code}" + (". The log is hidden, because it may show the hidden test set" if run.params.get("suite") == "holdout" else f": {tail(logfile, 800).strip()}")
         return stop

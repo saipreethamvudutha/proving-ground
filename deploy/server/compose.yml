@@ -38,6 +38,8 @@ x-limits: &limits
   PG_MODEL_PRICE_OUT:
   PG_MODEL_SPEND_PER_DAY:
   PG_PROJECT_SPEND_PER_DAY:
+  PG_RUN_MAX_STEPS:
+  PG_RUN_MAX_TOKENS:
 # For the API, which queues the runs, and the worker
 x-work: &work
   PG_WEB_TARGETS:
@@ -48,11 +50,15 @@ x-work: &work
   PG_MAX_EVIDENCE_MB:
   PG_MAX_WORK_MB:
   PG_MAX_ATTEMPTS:
+  PG_RUN_MAX_REQUESTS:
 # Only the worker sends messages, so only it gets these
 x-messages: &messages
   PG_SLACK_WEBHOOK:
   PG_WEBHOOK_URL:
   PG_WEBHOOK_SECRET:
+  PG_LOG_URL:
+  PG_LOG_SECRET:
+  PG_LOG_HEADER:
   PG_SMTP_HOST:
   PG_SMTP_PORT:
   PG_SMTP_TLS:
@@ -133,6 +139,7 @@ services:
       PG_HOST: 0.0.0.0
       PG_RUNS_TOOLS: "false"  # it asks the workers
       PG_SESSION_HOURS:
+      PG_SIGNING_KEY: ${PG_SIGNING_KEY:-}
       PG_OIDC_ISSUER: ${PG_OIDC_ISSUER:?sign-on is required on a server}
       PG_OIDC_CLIENT_ID: ${PG_OIDC_CLIENT_ID:-proving-ground}
       PG_OIDC_CLIENT_SECRET: ${PG_OIDC_CLIENT_SECRET:?fill in server.env}

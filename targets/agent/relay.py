@@ -128,7 +128,7 @@ def serve():
 def call_model(request):
     if not isinstance(request, dict) or not isinstance(request.get("messages", []), list):
         return {"status": 400, "body": {"error": "invalid request"}}
-    if request.get("model") != MODEL:
+    if request.get("model") not in (MODEL, os.environ.get("VISION_MODEL") or MODEL):
         return {"status": 403, "body": {"error": "model not allowed"}}
     keep = {k: request[k] for k in ("model", "messages", "tools", "temperature", "seed") if k in request}
     keep["max_tokens"] = max(1, min(request["max_tokens"], 800)) if type(request.get("max_tokens")) is int else 400

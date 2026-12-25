@@ -14,7 +14,9 @@ if sys.argv[1:] == ["--server"]:
     for name in ("API", "WORKER", "GATEWAY"):  # a file from before version 0.2 does not have these
         if not re.search(rf"^PG_DB_{name}_PASSWORD=", text, re.M):
             text = text.rstrip("\n") + f"\nPG_DB_{name}_PASSWORD=\n"
-    for name in ("PG_DB_PASSWORD", "PG_DB_API_PASSWORD", "PG_DB_WORKER_PASSWORD", "PG_DB_GATEWAY_PASSWORD", "PG_BACKUP_PASSPHRASE", "PG_VIEWER_TOKEN"):
+    if not re.search(r"^PG_SIGNING_KEY=", text, re.M):
+        text = text.rstrip("\n") + "\nPG_SIGNING_KEY=\n"
+    for name in ("PG_DB_PASSWORD", "PG_DB_API_PASSWORD", "PG_DB_WORKER_PASSWORD", "PG_DB_GATEWAY_PASSWORD", "PG_BACKUP_PASSPHRASE", "PG_VIEWER_TOKEN", "PG_SIGNING_KEY"):
         text, n = re.subn(rf"^{name}=$", lambda _: f"{name}=k1{secrets.token_urlsafe(32)}", text, flags=re.M)
         made += [name] * n
     with os.fdopen(os.open(file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8", newline="\n") as f:
@@ -33,7 +35,9 @@ wanted = {
     "PG_PRACTICE_KEY": secrets.token_urlsafe(24),  # only the practice agent uses the model with it
     "PG_RELAY_TOKEN": secrets.token_urlsafe(24),
     "PG_MODEL": "ibm/granite4:tiny-h",
+    "PG_VISION_MODEL": "granite3.2-vision:2b",  # reads images for the practice agent
     "PG_BACKUP_PASSPHRASE": secrets.token_urlsafe(32),  # keep a copy outside this machine
+    "PG_SIGNING_KEY": secrets.token_urlsafe(32),  # signs evidence packages
     # For the practice sign-on server. Sign-on itself is switched on with PG_OIDC_ISSUER.
     "PG_OIDC_CLIENT_SECRET": secrets.token_urlsafe(24),
     "PG_KEYCLOAK_ADMIN_PASSWORD": secrets.token_urlsafe(24),

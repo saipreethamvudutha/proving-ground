@@ -65,7 +65,7 @@ class Sandboxed(Connector):
         routes = ({"target": target.base_url} if target else {}) | ({"model": f"{settings.gateway_url}/{model}/{run.id}"} if model else {})
         (workdir / "sandbox.json").write_text(json.dumps({
             "name": container.name_of(scope(), run.id, attempt), "scope": scope(), "image": self.image, "argv": argv, "env": env or {}, "routes": routes, "per_second": getattr(target, "max_requests_per_second", None) or 40,
-            "max_requests": 20000, "memory_mb": run.memory_mb, "work_mb": settings.max_work_mb, "results_mb": settings.max_evidence_mb, "copy_in": list(copy_in), "results": results}, indent=1), "utf-8")
+            "max_requests": settings.run_max_requests, "memory_mb": run.memory_mb, "work_mb": settings.max_work_mb, "results_mb": settings.max_evidence_mb, "copy_in": list(copy_in), "results": results}, indent=1), "utf-8")
         return Command([sys.executable, "-m", "pg.sandbox", "sandbox.json"],
                        env={"PYTHONPATH": str(ROOT / "server"), "USERPROFILE": str(workdir), "HOME": str(workdir)} | ({"PG_RUN_KEY": getattr(run, "model_key", "")} if model else {}) | container.engine_env(), ok_codes=ok_codes)
 
