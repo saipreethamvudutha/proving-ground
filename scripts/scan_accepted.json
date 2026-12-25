@@ -304,5 +304,41 @@
   "place": "tools/sandbox/shim.py",
   "reason": "Starting the tool is the purpose of this file. It runs inside a container without a network or rights, as a list and without a shell.",
   "until": "2027-03-24"
+ },
+ {
+  "rule": "formatted-sql-query",
+  "place": "server/migrations/versions/0011_least_privilege.py",
+  "reason": "Only fixed names written in the same file are put into the statement. Names of roles, tables and columns cannot be parameters.",
+  "until": "2027-03-24"
+ },
+ {
+  "rule": "sqlalchemy-execute-raw-query",
+  "place": "server/migrations/versions/0011_least_privilege.py",
+  "reason": "Only fixed names written in the same file are put into the statement. Names of roles, tables and columns cannot be parameters.",
+  "until": "2027-03-24"
+ },
+ {
+  "rule": "generic-api-key",
+  "place": "server/pg/seed.py:15",
+  "reason": "Not a key. It is the version of a practice API, next to the word \"api\".",
+  "until": "2027-03-24"
+ },
+ {
+  "rule": "generic-api-key",
+  "place": "targets/compose.yml:50",
+  "reason": "Not a key. It is a list of ports and practice containers, one of them called \"api-vulnerable\".",
+  "until": "2027-03-24"
+ },
+ {
+  "rule": "dangerous-subprocess-use-tainted-env-args",
+  "place": "server/pg/container.py",
+  "reason": "A fixed command of the container engine as a list, without a shell. The environment only names the engine, and the operator sets it.",
+  "until": "2027-03-24"
+ },
+ {
+  "rule": "dynamic-urllib-use-detected",
+  "place": "tools/schemathesis/run.py",
+  "reason": "It runs inside a container without a network. The address is the fixed door of the sandbox, which only leads to the approved target.",
+  "until": "2027-03-24"
  }
 ]
