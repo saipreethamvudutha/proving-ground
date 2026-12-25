@@ -25,12 +25,16 @@ def upgrade() -> None:
     op.execute("ALTER TABLE regression_cases DISABLE TRIGGER append_only")
     op.execute("UPDATE regression_cases c SET product = t.product FROM results r JOIN runs x ON x.id = r.run_id JOIN targets t ON t.id = x.target_id WHERE r.id = c.result_id")
     op.execute("ALTER TABLE regression_cases ENABLE TRIGGER append_only")
-    for t in ("retired_cases", "evidence_removed"):
-        op.execute(f"CREATE TRIGGER append_only BEFORE UPDATE OR DELETE OR TRUNCATE ON {t} FOR EACH STATEMENT EXECUTE FUNCTION pg_append_only()")
-    for t, rule in (("suites", "pg_sees(project_id)"), ("retired_cases", "EXISTS (SELECT 1 FROM regression_cases c WHERE c.id = regression_id)"),
-                    ("evidence_removed", "EXISTS (SELECT 1 FROM evidence e WHERE e.id = evidence_id)")):
-        op.execute(f"ALTER TABLE {t} ENABLE ROW LEVEL SECURITY")
-        op.execute(f"CREATE POLICY own_projects ON {t} TO proving_ground_app USING ({rule}) WITH CHECK ({rule})")
+    op.execute("CREATE TRIGGER append_only BEFORE UPDATE OR DELETE OR TRUNCATE ON retired_cases FOR EACH STATEMENT EXECUTE FUNCTION pg_append_only()")
+    op.execute("CREATE TRIGGER append_only BEFORE UPDATE OR DELETE OR TRUNCATE ON evidence_removed FOR EACH STATEMENT EXECUTE FUNCTION pg_append_only()")
+    op.execute("ALTER TABLE suites ENABLE ROW LEVEL SECURITY")
+    op.execute("CREATE POLICY own_projects ON suites TO proving_ground_app USING (pg_sees(project_id)) WITH CHECK (pg_sees(project_id))")
+    op.execute("ALTER TABLE retired_cases ENABLE ROW LEVEL SECURITY")
+    op.execute("""CREATE POLICY own_projects ON retired_cases TO proving_ground_app USING (EXISTS (SELECT 1 FROM regression_cases c WHERE c.id = regression_id))
+                  WITH CHECK (EXISTS (SELECT 1 FROM regression_cases c WHERE c.id = regression_id))""")
+    op.execute("ALTER TABLE evidence_removed ENABLE ROW LEVEL SECURITY")
+    op.execute("""CREATE POLICY own_projects ON evidence_removed TO proving_ground_app USING (EXISTS (SELECT 1 FROM evidence e WHERE e.id = evidence_id))
+                  WITH CHECK (EXISTS (SELECT 1 FROM evidence e WHERE e.id = evidence_id))""")
     op.execute("GRANT SELECT, INSERT, UPDATE (approved_by) ON suites TO proving_ground_app")  # the questions of a version never change
     op.execute("GRANT SELECT, INSERT ON retired_cases TO proving_ground_app")
     op.execute("GRANT SELECT ON evidence_removed TO proving_ground_app")  # only python -m pg.prune removes files

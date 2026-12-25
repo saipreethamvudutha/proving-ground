@@ -205,7 +205,7 @@ def two(target, issuer, monkeypatch):
 
 def join(client, project_id):
     with Session.begin() as db:
-        db.add(Member(user_id=db.scalar(select(User.id).where(User.subject.endswith("#" + client.sub))), project_id=project_id))
+        db.add(Member(user_id=db.scalar(select(User.id).where(User.subject == f"{settings.oidc_issuer}#{client.sub}")), project_id=project_id))
 
 
 def person(issuer, role, project_id, sub=None):

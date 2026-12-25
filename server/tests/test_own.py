@@ -17,6 +17,7 @@ from sqlalchemy import select, text, update
 
 from pg import api, evidence, findings, gate, keys, prune, report, versions
 from pg.config import ROOT, settings
+from pg.connectors.base import Health
 from pg.connectors.promptfoo import Promptfoo, load_suite, suite_version
 from pg.db import Session
 from pg.models import Activity, Baseline, Evidence, Finding, Project, Result, Run, Target, WorkerSeen
@@ -46,7 +47,8 @@ def suite(client, agent, kind="quality", cases=None, **more):
     return client.post("/api/own-suites", headers=H, json={"project_id": agent.project_id, "product": "Invoice bot", "kind": kind, "cases": cases or [case()]} | more)
 
 
-def test_another_product_is_never_judged_by_the_questions_of_the_practice_shop(agent):
+def test_another_product_is_never_judged_by_the_questions_of_the_practice_shop(agent, monkeypatch):
+    monkeypatch.setattr(Promptfoo, "health", lambda self: Health(True, "1"))  # also where it is not installed
     client = TestClient(api.app)
     r = client.post("/api/runs", json={"target_id": agent.id, "tool": "promptfoo", "params": {"suite": "quality"}}, headers=H)
     assert r.status_code == 409 and "no quality tests of its own" in r.text
@@ -56,8 +58,7 @@ def test_another_product_is_never_judged_by_the_questions_of_the_practice_shop(a
     assert "no quality tests of its own" in client.get(f"/api/gate/{agent.id}").json()["eval"]["reasons"][0]
     assert suite(client, agent).status_code == 201
     assert "has never run" in client.get(f"/api/gate/{agent.id}").json()["eval"]["reasons"][0]
-    if shutil.which("node") and Promptfoo().health().installed:
-        assert client.post("/api/runs", json={"target_id": agent.id, "tool": "promptfoo", "params": {"suite": "quality"}}, headers=H).status_code == 202
+    assert client.post("/api/runs", json={"target_id": agent.id, "tool": "promptfoo", "params": {"suite": "quality"}}, headers=H).status_code == 202
 
 
 def test_a_new_version_of_a_suite_replaces_the_old_one_and_outdates_its_runs(agent):

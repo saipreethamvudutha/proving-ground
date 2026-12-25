@@ -94,7 +94,7 @@ def main() -> int:
     accepted = json.loads((ROOT / "scripts/scan_accepted.json").read_text("utf-8"))
     src = Path(tempfile.mkdtemp(prefix="pgscan-"))
     try:
-        for f in run(["git", "ls-files", "-z"], ok=(0,), cwd=ROOT).stdout.split("\0"):  # exactly what is published
+        for f in run(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"], ok=(0,), cwd=ROOT).stdout.split("\0"):  # what is published, and what would be after the next commit
             if f and (ROOT / f).is_file():
                 (src / f).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy(ROOT / f, src / f)
