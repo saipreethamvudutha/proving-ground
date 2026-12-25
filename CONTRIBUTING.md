@@ -3,6 +3,30 @@
 Set up the project as described in the [README](README.md). By contributing you agree that your
 work is licensed under Apache-2.0.
 
+## The single steps of `scripts/start.sh`
+Useful when you work on one part, or when one of them fails:
+```bash
+git clone https://github.com/saipreethamvudutha/proving-ground && cd proving-ground
+python -m venv .venv
+.venv/bin/python -m pip install --require-hashes --no-deps -r server/requirements.txt   # Windows: .venv/Scripts/python
+.venv/bin/python scripts/init_env.py          # writes .env with random passwords
+ollama pull ibm/granite4:tiny-h
+bash scripts/install_tools.sh gitleaks trivy feeds semgrep promptfoo   # or no names for all tools (many GB)
+.venv/bin/python scripts/make_samples.py      # sample code with planted flaws
+.venv/bin/python scripts/make_holdout.py      # a hidden test set that only this machine has
+(cd web && npm ci && npm run build)
+docker compose --env-file .env -f deploy/compose.yml up -d --wait
+docker compose --env-file .env -f targets/compose.yml up -d --build   # vulnerable on purpose, this machine only
+cd server && ../.venv/bin/alembic upgrade head && ../.venv/bin/python -m pg.seed && ../.venv/bin/python -m pg up
+```
+With Podman, build the practice images first and start them without building, because Compose cannot build there:
+```bash
+podman build -t localhost/pg-agent:1.3 targets/agent && podman build -t localhost/pg-mcp:1.0 targets/mcp && podman build -t localhost/pg-api:1.0 targets/api
+docker compose --env-file .env -f targets/compose.yml up -d --no-build
+```
+On Windows, use Git Bash and write `.venv/Scripts/` instead of `.venv/bin/`. With Podman, also run
+`export DOCKER_HOST=npipe:////./pipe/docker_engine`.
+
 ## Before you send a change
 ```bash
 (cd server && ../.venv/bin/python -m pytest -q -n 4)   # needs the database
