@@ -406,5 +406,11 @@
   "place": "server/pg/sandbox.py",
   "reason": "A short wait, one second at most in total, while Windows still holds the file that is replaced.",
   "until": "2027-03-24"
+ },
+ {
+  "rule": "generic-api-key",
+  "place": "server/tests/test_fixes.py:133",
+  "reason": "A made-up word in an older commit. The test shows that a change with a secret in it is refused.",
+  "until": "2027-03-24"
  }
 ]
