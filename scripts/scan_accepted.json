@@ -292,5 +292,17 @@
   "place": "scripts/check_server.py",
   "reason": "The person who runs this test on their own machine can name their bash. Nobody else sets it, and no shell joins the words.",
   "until": "2027-03-24"
+ },
+ {
+  "rule": "dangerous-subprocess-use-audit",
+  "place": "server/pg/sandbox.py",
+  "reason": "A fixed command of the container engine as a list, without a shell. Tools cannot influence it.",
+  "until": "2027-03-24"
+ },
+ {
+  "rule": "dangerous-subprocess-use-audit",
+  "place": "tools/sandbox/shim.py",
+  "reason": "Starting the tool is the purpose of this file. It runs inside a container without a network or rights, as a list and without a shell.",
+  "until": "2027-03-24"
  }
 ]
