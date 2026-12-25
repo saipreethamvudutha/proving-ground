@@ -22,8 +22,10 @@ memory, Podman, and one small local model (`ibm/granite4:tiny-h`).
   because of it, as it should.
 - The server setup requires a container engine now. Its whole check passes on Linux with eleven real runs.
 - Check 8.7 has begun: secrets in git history work on Windows, with a practice repository that tries to hide them. Changes inside merge commits
-  and commits that no branch reaches are not read. The browser tests have not run since. Images and signed-in scans are still to come.
-- Checks 8.3 to 8.6, 8.8 and 8.9 have not been started.
+  and commits that no branch reaches are not read. Trivy reads packages and secrets of container images from an archive, and found a secret that a later
+  layer deletes. Signed-in scans are still to come.
+- Check 8.8 is met: Inspect, PyRIT and DeepEval ran for real against an agent of another product, with tests written in the browser.
+- Checks 8.3 to 8.6 and 8.9 have not been started.
 
 ## Works
 | Check | Result |
@@ -64,7 +66,7 @@ Small samples that we wrote ourselves. They show that the platform works, and ar
 - A sign-on service other than Keycloak, a public certificate (`PG_TLS=public`), and a real server.
 - On Linux: ZAP, Nuclei, DeepEval, PyRIT and NeMo Guardrails.
 - Keys against a real model server or agent that asks for one. They passed against local stand-ins.
-- Inspect, PyRIT and DeepEval on an agent other than the practice agent. They refuse it (D46).
+- Inspect, PyRIT and DeepEval on an agent that somebody else built. The test used the practice agent under another product name.
 - Docker Desktop and Docker Engine. Everything ran on Podman.
 - Wall mode by an automated test. Fullscreen needs a real window.
 - Larger models, and more than one worker with real tools.

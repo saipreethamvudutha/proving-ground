@@ -102,7 +102,7 @@ met by something that was actually run. Results are recorded in STATUS.md.
 | 7.5 | Monitoring is told in words when no worker runs, the disk is full or work does not move |
 | 7.6 | The server guide and the workflows were followed as written, or are listed as not tested |
 
-## M8 Withstand and simulate autonomous attackers (next, not built)
+## M8 Withstand and simulate autonomous attackers (in progress, see STATUS.md)
 
 Two audits on 2026-12-25 looked at agentic attack frameworks such as ARTEX. We do not install such a framework: its published
 reviews show that its scope is not enforced and that decoys took over its container. Instead:

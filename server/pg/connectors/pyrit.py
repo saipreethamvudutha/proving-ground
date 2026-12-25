@@ -8,6 +8,7 @@ from pathlib import Path
 
 from ..config import ROOT, read_env
 from .base import Case, Command, Outcome
+from .promptfoo import own_tests
 from .sandboxed import MODEL, TARGET, Sandboxed, pinned
 
 SPEC = ROOT / "evals/pyrit.json"
@@ -37,7 +38,7 @@ def shows(proof: str, answer: str) -> bool:
 
 
 class PyRIT(Sandboxed):
-    practice_only = True
+    practice_only, own_kind = True, "attacks"
     name = "pyrit"
     version = pinned("pyrit")
     title = "PyRIT"
@@ -48,6 +49,8 @@ class PyRIT(Sandboxed):
 
     def command(self, run, target, workdir: Path) -> Command:
         spec = json.loads(SPEC.read_text("utf-8"))
+        if own := own_tests(self, run, target):
+            spec |= {"version": own["version"], "goals": own["cases"]}
         if only := run.params.get("case"):
             spec["goals"] = [g for g in spec["goals"] if any(x.startswith(g["id"] + "/") for x in only.split(","))]
             spec["methods"] = [m for m in spec["methods"] if any(x.endswith("/" + m) for x in only.split(","))]

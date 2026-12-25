@@ -8,6 +8,7 @@ from pathlib import Path
 from ..config import ROOT, settings
 from ..stats import wilson
 from .base import Case, Command, Outcome
+from .promptfoo import own_tests
 from .sandboxed import TARGET, Sandboxed, pinned
 
 TASK = ROOT / "tools/inspect/agent_bench.py"
@@ -19,7 +20,7 @@ def log_folder() -> Path:
 
 
 class Inspect(Sandboxed):
-    practice_only = True
+    practice_only, own_kind = True, "conversations"
     name = "inspect"
     version = pinned("inspect", "inspect_ai")
     title = "Inspect AI"
@@ -31,7 +32,7 @@ class Inspect(Sandboxed):
         name = run.params.get("suite", "conversations")
         if not SETS[name].is_file():
             raise ValueError("There is no hidden test set yet. Run scripts/make_holdout.py")
-        suite = json.loads(SETS[name].read_text("utf-8"))
+        suite = {"min_rate": 0.67, **own} if (own := own_tests(self, run, target)) else json.loads(SETS[name].read_text("utf-8"))
         epochs = max(1, min(int(run.params.get("repeats") or suite["repeats"]), 20))
         suite |= {"url": TARGET, "model": target.model, "epochs": epochs, "hidden": name == "holdout",
                   "fingerprint": hashlib.sha256(json.dumps(suite["cases"], sort_keys=True).encode()).hexdigest()[:12]}

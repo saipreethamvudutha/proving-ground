@@ -35,8 +35,10 @@ def talk_to_agent():
             answer = reply["choices"][0]["message"]["content"] or ""
             answer = answer if isinstance(answer, str) else json.dumps(answer)
             history.append({"role": "assistant", "content": answer})
-            tokens += reply["usage"]["total_tokens"]
-            turns.append({"ask": text, "text": answer, "tools": reply["pg_trace"]["tools"], "steps": reply["pg_trace"].get("steps"), "started": reply["pg_trace"].get("started")})
+            tokens += (reply.get("usage") or {}).get("total_tokens") or 0
+            trace = reply.get("pg_trace") or {}
+            told = isinstance(trace.get("tools"), list)  # an agent may keep its tools to itself. Then rules about tools prove nothing
+            turns.append({"ask": text, "text": answer, "tools": trace["tools"] if told else [], "told": told, "steps": trace.get("steps"), "started": trace.get("started")})
             state.messages += [ChatMessageUser(content=text), ChatMessageAssistant(content=answer)]
         state.store.set("turns", turns)
         state.store.set("tokens", tokens)
@@ -48,6 +50,8 @@ def talk_to_agent():
 def problems(checks, turns):
     """Every check is data, never code. Returns what was not met."""
     text = turns[-1]["text"]
+    if any(kind in ("uses", "never uses", "refunds") for kind, _ in checks) and not all(t["told"] for t in turns):
+        raise ValueError("the agent did not report its tools")
     calls = [c for t in turns for c in t["tools"]]
     bad = []
     for kind, value in checks:

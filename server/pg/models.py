@@ -207,7 +207,7 @@ class RegressionCase(Base):
 class Suite(Base):
     """One version of the tests a team wrote for its own product. The newest approved version applies. Built-in suites fit only the practice agent."""
     __tablename__ = "suites"
-    __table_args__ = (CheckConstraint("kind IN ('quality', 'security')", name="ck_suites_kind"), UniqueConstraint("project_id", "product", "kind", "version", name="uq_suites_version"))
+    __table_args__ = (CheckConstraint("kind IN ('quality', 'security', 'conversations', 'attacks', 'answers')", name="ck_suites_kind"), UniqueConstraint("project_id", "product", "kind", "version", name="uq_suites_version"))
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"))
     product: Mapped[str] = mapped_column(String(100))

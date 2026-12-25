@@ -56,8 +56,9 @@ export interface Card {
   target: string; tool: string; run_id: number | null; key_version: string; tool_version?: string; found?: string[]; missed?: string[]; bonus?: string[];
   wrong?: { id: string; result_id: number; case_id: string }[]; unlisted?: { result_id: number; case_id: string }[];
 }
-export interface OwnCase { id: string; ask: string; group: string; severity: "critical" | "high" | "medium" | "low"; rules: { rule: string; value: string }[] }
-export interface OwnSuite { id: number; project_id: number; project: string; product: string; kind: "quality" | "security"; number: number; note: string; cases: OwnCase[]; created_by: string; approved_by: string; at: string; mine: boolean }
+export interface OwnCase { id: string; ask: string; group: string; severity: "critical" | "high" | "medium" | "low"; rules: { rule: string; value: string }[]; expected?: string; goal?: string }
+export type OwnKind = "quality" | "security" | "conversations" | "attacks" | "answers";
+export interface OwnSuite { id: number; project_id: number; project: string; product: string; kind: OwnKind; number: number; note: string; cases: OwnCase[]; created_by: string; approved_by: string; at: string; mine: boolean }
 export interface Suite { name: string; product?: string; project_id?: number; tool: string; size?: number; version: string; description: string; category: Category; repeats: number; cases: { id: string; group: string | null; ask: string; check: string; critical: boolean | null; min_rate: number | null }[] }
 interface Side { id: number; target: string; version: string; model: string; dataset: string; latency_ms: number | null; tokens_per_success: number | null }
 export interface Comparison {

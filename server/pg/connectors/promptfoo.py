@@ -19,6 +19,7 @@ log = logging.getLogger("pg.promptfoo")
 ENTRY = ROOT / "tools/promptfoo/node_modules/promptfoo"
 PRACTICE = "Support agent"  # the built-in suites ask about its shop, so they say nothing about any other product
 TRIES = {"quality": 5, "security": 3}
+OWN = {"quality": "promptfoo", "security": "promptfoo", "conversations": "inspect", "attacks": "pyrit", "answers": "deepeval"}  # which tool asks the tests a team wrote
 SUITES = {name: ROOT / f"evals/{name}.json" for name in ("basic", "quality", "security")}
 # These live in a file, never in the config: Promptfoo runs config text through a template engine that can execute code.
 HELPERS = r"""const make = output => {
@@ -88,8 +89,21 @@ def fits(db, name: str, project_id: int, product: str) -> bool:
 
 
 def as_suite(row) -> dict:
-    return {"version": f"{row.product[:40]} {row.kind} {row.version}", "description": row.note or f"Tests written for {row.product}.", "category": "security" if row.kind == "security" else "eval",
-            "repeats": TRIES[row.kind], "cases": [dict(c) for c in row.cases]}
+    return {"version": f"{row.product[:40]} {row.kind} {row.version}", "description": row.note or f"Tests written for {row.product}.", "category": "security" if row.kind in ("security", "attacks") else "eval",
+            "repeats": TRIES.get(row.kind, 3 if row.kind == "conversations" else 1), "cases": [dict(c) for c in row.cases]}
+
+
+def own_tests(tool, run, target) -> dict | None:
+    """The tests a team wrote for its agent and this tool. None means the practice agent, which has the built-in ones."""
+    from ..db import Session
+    product = getattr(target, "product", "")
+    if product in ("", PRACTICE):
+        return None
+    with Session() as s:
+        row = own_suite(s, tool.own_kind, run.project_id, product)
+        if row is None or run.params.get("suite") == "holdout":
+            raise ValueError(f"{product} has no {tool.own_kind} of its own")
+        return as_suite(row)
 
 
 def load_suite(name: str, project_id: int | None = None, db=None, product: str = "") -> dict:

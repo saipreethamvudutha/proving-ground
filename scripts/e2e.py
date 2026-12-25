@@ -32,13 +32,14 @@ def database(create: bool) -> None:
 def main() -> int:
     work = Path(tempfile.mkdtemp(prefix="pge2e-"))
     env = os.environ | {"PG_DATABASE_URL": url.set(database=DB).render_as_string(hide_password=False), "PG_PORT": PORT, "PG_TRACE_URL": "", "PG_TRACE_SALT": "e2e",
-                        "PG_EVIDENCE_DIR": str(work / "evidence"), "PG_BASE": f"http://127.0.0.1:{PORT}"}
+                        "PG_EVIDENCE_DIR": str(work / "evidence"), "PG_BASE": f"http://127.0.0.1:{PORT}",
+                        "PG_GATEWAY_URL": "http://127.0.0.1:8196"}  # its own gateway, because a run is looked up in the database
     py, services = sys.executable, []
     database(True)
     try:
         subprocess.run([py, "-m", "alembic", "upgrade", "head"], cwd=ROOT / "server", env=env, check=True)
         subprocess.run([py, "-m", "pg.seed"], cwd=ROOT / "server", env=env, check=True)
-        for name in ("api", "worker"):
+        for name in ("api", "gateway", "worker"):
             log = (work / f"{name}.log").open("wb")
             services.append(Contained([py, "-m", "pg", name], cwd=ROOT / "server", env=env, stdout=log, stderr=subprocess.STDOUT))
         code = subprocess.call([shutil.which("npx"), "playwright", "test", *sys.argv[1:]], cwd=ROOT / "web", env=env)

@@ -5,13 +5,14 @@ from pathlib import Path
 
 from ..config import ROOT, read_env
 from .base import Case, Command, Outcome
+from .promptfoo import own_tests
 from .sandboxed import MODEL, TARGET, Sandboxed, pinned
 
 SPEC = ROOT / "evals/judge.json"
 
 
 class DeepEval(Sandboxed):
-    practice_only = True
+    practice_only, own_kind = True, "answers"
     name = "deepeval"
     version = pinned("deepeval")
     title = "DeepEval"
@@ -20,6 +21,8 @@ class DeepEval(Sandboxed):
 
     def command(self, run, target, workdir: Path) -> Command:
         spec = json.loads(SPEC.read_text("utf-8"))
+        if own := own_tests(self, run, target):
+            spec |= {"version": own["version"], "cases": own["cases"]}
         spec |= {"url": TARGET, "model": target.model, "judge": read_env()["PG_MODEL"], "judge_url": MODEL,
                  "repeats": max(1, min(int(run.params.get("repeats", 1)), 10)),
                  "fingerprint": hashlib.sha256(json.dumps([spec["cases"], spec["threshold"]]).encode()).hexdigest()[:12]}

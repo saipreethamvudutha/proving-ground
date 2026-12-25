@@ -294,6 +294,14 @@ same on Windows and Linux. Results come back through the same pipe, as ordinary 
 no switch to go without the sandbox. The price: a server needs a rootless container engine, and the images need many GB, large sources do not fit
 into memory, and a run that is stopped halfway keeps its console and request log but no partial results.
 
+## D52 Images are scanned from an archive
+Trivy could pull an image itself, but then it would need a network, a registry password and an engine. An archive from `docker save` needs none
+of these, and it is the exact file that was tested. Secrets that a later layer deletes are still found, because anyone who has the image can read them.
+
+## D53 A team's own tests for Inspect, PyRIT and DeepEval
+They use the same versions, approval by a second person and fixed rules as the suites for Promptfoo. Text becomes data, never a pattern or code.
+A leak attack needs one secret that must never appear, so success is still checked as text and no model decides it.
+
 ## Measurements
 Model: first load 130 s in total, later short answers 0.7 to 1.7 s. garak with
 10 prompts: 15 to 23 s. Promptfoo with 6 cases: 7 to 13 s.
