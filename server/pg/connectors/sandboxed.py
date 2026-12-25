@@ -42,7 +42,7 @@ def inside(path: str, folder: Path) -> str:
 class Sandboxed(Connector):
     boxed = True
     version = ""
-    build = 1  # raise it when tools/sandbox changes without a new version of the tool
+    build = 2  # raise it when tools/sandbox changes without a new version of the tool
     _seen: dict[str, tuple[float, bool]] = {}
 
     @property

@@ -291,7 +291,8 @@ Decided by the owner on 2026-12-25. Tools ran as one user in the worker, with it
 over a tool could have reached the database port, other tools and the internal network. Now each run has a container without any network.
 Requests leave through a pipe to the worker, which knows two destinations: the target and the model. This needs no firewall rules, so it works the
 same on Windows and Linux. Results come back through the same pipe, as ordinary files only. A tool without its image does not run, and there is
-no switch to go without the sandbox. The price: a server needs a rootless container engine, and the images need many GB.
+no switch to go without the sandbox. The price: a server needs a rootless container engine, and the images need many GB, large sources do not fit
+into memory, and a run that is stopped halfway keeps its console and request log but no partial results.
 
 ## Measurements
 Model: first load 130 s in total, later short answers 0.7 to 1.7 s. garak with

@@ -58,9 +58,13 @@ Every tool runs in a container of its own, without a network. It reaches only it
 writes each request down. There is no way to run a tool without this. So the worker needs a container engine:
 1. Create a user that runs nothing else, with rootless Podman or rootless Docker. Whoever controls its socket controls all of its
    containers, so never use the engine of root.
-2. Set `PG_ENGINE_SOCKET` to its socket, for example `/run/user/1001/podman/podman.sock`. With rootless Podman or Docker the group
-   `PG_ENGINE_GROUP` stays 0.
+2. Set `PG_ENGINE_SOCKET` to its socket, for example `/run/user/1001/podman/podman.sock`. Set `PG_ENGINE_GROUP` to the
+   group number of that socket (`stat -c %g SOCKET`). Leave it at 0 only when the platform itself runs on the same rootless engine.
+   If the tools show as not installed, the worker may not open the socket: look at `logs worker`.
 3. In a checkout of this repository, run `bash scripts/install_tools.sh images` as that user. Run it again after an update of the platform.
+
+The source code of a target is copied into the memory of the sandbox. A folder close to 1 GB, for example with a large model file, does not fit
+and ends the run as an error. Links in a source folder are left out, and the run then says that it was incomplete.
 
 ## Web scanners
 ZAP and Nuclei need one more thing. They run in a network of their own, because they open many connections.

@@ -2,12 +2,14 @@
 standard input and output, where the platform decides about each one. Standard library only.
 
 A frame is one letter, a number, a length and that many bytes.
-In:  F files (tar)  G start  R head of an answer  D data of an answer
-Out: L log  Q request  T results (tar)  X exit code
+In:  F files (tar)  G start  R head of an answer  D data of an answer, empty at its end  E the answer broke off
+Out: L log  Q request  C the tool hung up  T results (tar)  X exit code
 """
 import io
 import json
 import os
+import select
+import socket
 import struct
 import subprocess
 import sys
@@ -61,19 +63,40 @@ class Door(BaseHTTPRequestHandler):
         try:
             head = {"method": self.command, "path": self.path, "headers": self.headers.items()}
             send(b"Q", number, json.dumps(head).encode() + b"\n" + self.rfile.read(int(size)))
-            answer = json.loads(box.get(timeout=600)[1])
+            kind, data = self.wait(box, number)
+            answer = json.loads(data)
             self.send_response(answer["status"])
             for k, v in answer["headers"]:
                 self.send_header(k, v)
+            body = self.command != "HEAD" and answer["status"] not in (204, 304)
+            chunked = body and self.request_version == "HTTP/1.1"
+            if chunked:  # without a last chunk the tool sees that the answer broke off
+                self.send_header("Transfer-Encoding", "chunked")
             self.send_header("Connection", "close")
             self.end_headers()
-            while part := box.get(timeout=600)[1]:
-                self.wfile.write(part)
+            while True:
+                kind, data = self.wait(box, number)
+                if kind == b"E":
+                    return
+                if chunked:
+                    self.wfile.write(b"%x\r\n%s\r\n" % (len(data), data))
+                elif body:
+                    self.wfile.write(data)
                 self.wfile.flush()
-        except (OSError, Empty):
-            pass
+                if not data:
+                    return
+        except OSError:
+            send(b"C", number)
         finally:
             waiting.pop(number, None)
+
+    def wait(self, box, number):
+        while True:
+            try:
+                return box.get(timeout=1)
+            except Empty:
+                if select.select([self.connection], [], [], 0)[0] and not self.connection.recv(1, socket.MSG_PEEK):
+                    raise OSError("the tool hung up") from None
 
     do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = do_HEAD = do_OPTIONS = pass_on
 
@@ -107,8 +130,9 @@ def main() -> None:
         code = 127
     with io.BufferedWriter(Out(), CHUNK) as raw, tarfile.open(fileobj=raw, mode="w|") as out:
         for name in job["results"]:
-            if os.path.lexists(os.path.join(WORK, name)):
-                out.add(os.path.join(WORK, name), name)
+            place, name = (os.path.join(WORK, name), name) if isinstance(name, str) else name
+            if os.path.lexists(place):
+                out.add(place, name)
     send(b"T")
     send(b"X", 0, json.dumps(code if code >= 0 else 128 - code).encode())
 

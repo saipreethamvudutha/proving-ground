@@ -36,10 +36,10 @@ binary() { # name url sha256
   rm -rf "$tmp"
 }
 sandbox() { # name version stage   The image that the platform runs the tool in, see server/pg/connectors/sandboxed.py
-  local tag=localhost/pg-tool-$1:$2-1 engine=docker
-  command -v podman >/dev/null && engine=podman
+  local tag=localhost/pg-tool-$1:$2-2 engine=docker
   if [ -n "${PG_NO_ENGINE:-}" ]; then echo "note: make the image of $1 with 'scripts/install_tools.sh images $1' as the user of the engine"; return 0; fi
   docker version >/dev/null 2>&1 || { echo "$1 needs a running container engine, because it only runs in a sandbox" >&2; FAILED=1; return 0; }
+  [[ "$(docker version 2>/dev/null)" == *[Pp]odman* ]] && engine=podman  # both may be installed, so ask the engine that runs the tools
   [ "$1" != trivy ] && docker image inspect "$tag" >/dev/null 2>&1 && return 0
   $engine build -q --target "${3:-$1}" --build-arg "TOOL=$1" --build-arg "DAY=$(date +%F)" -t "$tag" -f tools/sandbox/Dockerfile . >/dev/null
 }
@@ -134,6 +134,7 @@ make_image() {
 if [ "${1:-}" = images ]; then
   shift; FAILED=0
   for t in "${@:-${BOXED[@]}}"; do
+    t=${t//-/_}
     [[ " ${BOXED[*]} " == *" $t "* ]] || { echo "Unknown image: $t. Choose from: ${BOXED[*]}" >&2; exit 1; }
     echo "Image for $t"; make_image "$t"
   done
@@ -143,6 +144,7 @@ fi
 
 ALL=(gitleaks trivy feeds semgrep promptfoo garak inspect pyrit nemo phoenix osv syft deepeval modelscan mcpscan mcp_inspector zap nuclei)
 for t in "${@:-${ALL[@]}}"; do
+  t=${t//-/_}
   declare -F "install_$t" >/dev/null || { echo "Unknown tool: $t. Choose from: ${ALL[*]}" >&2; exit 1; }
 done
 starts() { # name command...   Windows Smart App Control can block unsigned files. Report it, never work around it.
@@ -152,6 +154,7 @@ starts() { # name command...   Windows Smart App Control can block unsigned file
 FAILED=0
 EXE=""; BIN=bin; [ $OS = windows ] && EXE=.exe && BIN=Scripts
 for t in "${@:-${ALL[@]}}"; do
+  t=${t//-/_}
   echo "Installing $t"; "install_$t"
   case $t in
     gitleaks) starts $t "$TOOLS/gitleaks/bin/gitleaks$EXE" version ;;

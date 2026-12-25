@@ -8,6 +8,7 @@ import io
 import json
 import os
 import shutil
+import socket
 import struct
 import subprocess
 import sys
@@ -15,8 +16,9 @@ import tarfile
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from http.cookiejar import CookieJar, DefaultCookiePolicy
 from pathlib import Path
-from urllib.parse import unquote, urlsplit
+from urllib.parse import unquote, urljoin
 
 import httpx
 
@@ -25,6 +27,8 @@ from .container import LABEL, docker, engine_env
 HEAD = struct.Struct(">cII")
 CHUNK = 1 << 16
 MAX_FRAME = 20_000_000
+MAX_DENIED, MAX_OPEN = 200, 500  # a tool that goes beyond this is ended, so it can not flood the log or the memory
+INSIDE = "http://127.0.0.1:8900"
 METHODS = {"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"}
 OURS = {"host", "connection", "content-length", "transfer-encoding", "accept-encoding", "keep-alive", "te", "upgrade", "proxy-authorization"}
 BACK = {"connection", "content-length", "content-encoding", "transfer-encoding", "keep-alive"}
@@ -46,15 +50,24 @@ class Rules:
         base = self.routes.get(route)
         if base is None or not path.startswith(f"/{route}"):
             raise Denied("not an allowed destination")
-        plain = rest
-        for _ in range(3):  # hidden behind more than one encoding
+        place, _, query = rest.partition("?")
+        plain = place
+        for _ in range(5):  # hidden behind more than one encoding
             plain = unquote(plain)
-        if method not in METHODS or "\\" in plain or any(part in (".", "..") for part in plain.partition("?")[0].split("/")) or not plain.isprintable():
+        if method not in METHODS or unquote(plain) != plain or not plain.isprintable() or not query.isprintable() or any(x in plain for x in "\\?#") or any(part in (".", "..") for part in plain.split("/")):
             raise Denied("not an allowed request")
-        url = f"{base}/{rest}"
-        if urlsplit(url)[:2] != urlsplit(base)[:2]:
+        url, home = httpx.URL(f"{base}/{rest}"), httpx.URL(f"{base}/")
+        if (url.scheme, url.host, url.port, url.userinfo) != (home.scheme, home.host, home.port, home.userinfo) or not url.path.startswith(home.path):  # what is really sent decides
             raise Denied("not an allowed destination")
-        return route, url
+        return route, str(url)
+
+    def inward(self, url: str, location: str) -> str:
+        """A redirect within a destination leads through the sandbox again. Any other one stays as it is, and leads nowhere."""
+        to = urljoin(url, location)
+        for route, base in self.routes.items():
+            if to.startswith(f"{base}/"):
+                return f"{INSIDE}/{route}{to[len(base):]}"
+        return location
 
     def turn(self, route: str) -> None:
         with self.lock:
@@ -72,13 +85,14 @@ class Rules:
 class Box:
     def __init__(self, spec: dict, out: Path):
         self.spec, self.out, self.lock, self.code = spec, out, threading.Lock(), None
+        self.log_lock, self.open, self.denied, self.told, self.left_out = threading.Lock(), {}, 0, 0, []
         self.rules = Rules(spec["routes"], spec["per_second"], spec["max_requests"])
         self.log = (out / "requests.jsonl").open("w", encoding="utf-8")
 
     def argv(self) -> list[str]:
         s = self.spec
         return ["run", "-i", "--rm", "--name", s["name"], "--label", f"{LABEL}={s['scope']}", "--pull", "never", "--network", "none", "--read-only", "--cap-drop", "ALL",
-                "--security-opt", "no-new-privileges", "--pids-limit", "512", "--memory", f"{s['memory_mb']}m", "--memory-swap", f"{s['memory_mb']}m", "--cpus", "4", "--user", "10001:10001",
+                "--security-opt", "no-new-privileges", "--pids-limit", "512", "--memory", f"{s['memory_mb']}m", "--memory-swap", f"{s['memory_mb']}m", *cpus(), "--user", "10001:10001",
                 "--tmpfs", f"/work:rw,nosuid,nodev,mode=1777,size={s['work_mb']}m", "--tmpfs", "/tmp:rw,nosuid,nodev,mode=1777,size=512m", "--log-driver", "none",
                 "-e", "HOME=/work", "-e", "PYTHONUTF8=1", "-e", "NO_COLOR=1", "--entrypoint", s.get("python", "python"), s["image"], "-I", "/shim.py"]
 
@@ -88,47 +102,66 @@ class Box:
             self.pipe.stdin.flush()
 
     def note(self, **row) -> None:
-        with self.lock:
+        with self.log_lock:
             self.log.write(json.dumps({"at": round(time.time(), 3), **row}) + "\n")
             self.log.flush()
 
     def request(self, number: int, data: bytes) -> None:
         method = path = ""
-        began, size = time.monotonic(), 0
+        began, size, answered = time.monotonic(), 0, False
         try:
             try:
                 head, _, body = data.partition(b"\n")
                 ask = json.loads(head)
-                method, path = str(ask["method"]), str(ask["path"])
+                method, path = str(ask["method"])[:20], str(ask["path"])
+                headers = [(str(k), str(v)) for k, v in ask["headers"] if str(k).lower() not in OURS]
                 route, url = self.rules.address(method, path)
                 self.rules.turn(route)
-                headers = [(k, v) for k, v in ask["headers"] if k.lower() not in OURS]
+                self.note(n=number, method=method, path=path[:500], sent=len(body))  # before anything leaves
                 with self.client.stream(method, url, headers=headers, content=body) as r:
-                    self.send(b"R", number, json.dumps({"status": r.status_code, "headers": [(k, v) for k, v in r.headers.multi_items() if k.lower() not in BACK]}).encode())
-                    for part in r.iter_bytes(CHUNK):
+                    self.open[number] = r
+                    back = [(k, self.rules.inward(url, v) if k.lower() == "location" else v) for k, v in r.headers.multi_items() if k.lower() not in BACK]
+                    answered = True
+                    self.send(b"R", number, json.dumps({"status": r.status_code, "headers": back}).encode())
+                    for part in r.iter_bytes():  # as it arrives, because some answers are streams
                         size += len(part)
                         if size > MAX_FRAME:
                             raise Denied("the answer is too large")
-                        if part:
-                            self.send(b"D", number, part)
-                self.note(method=method, path=path[:500], status=r.status_code, bytes=size, ms=round((time.monotonic() - began) * 1000))
+                        for at in range(0, len(part), CHUNK):
+                            self.send(b"D", number, part[at:at + CHUNK])
+                self.note(n=number, status=r.status_code, bytes=size, ms=round((time.monotonic() - began) * 1000))
+                self.send(b"D", number)
             except Denied as exc:
-                self.note(method=method[:20], path=path[:500], denied=str(exc))
-                self.short(number, 403, f"sandbox: {exc}", size)
-            except (httpx.HTTPError, httpx.InvalidURL) as exc:
-                self.note(method=method, path=path[:500], error=type(exc).__name__)
-                self.short(number, 502, f"sandbox: no answer ({type(exc).__name__})", size)
-            except (ValueError, KeyError, TypeError):
-                self.note(denied="not a request")
-                self.short(number, 400, "sandbox: not a request", size)
-            self.send(b"D", number)
+                self.denied += 1
+                self.note(n=number, method=method, path=path[:500], denied=str(exc))
+                self.refuse(number, 403, f"sandbox: {exc}", answered)
+            except (httpx.HTTPError, httpx.InvalidURL, httpx.StreamError) as exc:
+                self.note(n=number, error=type(exc).__name__, bytes=size)
+                self.refuse(number, 502, f"sandbox: no answer ({type(exc).__name__})", answered)
+            except (ValueError, KeyError, TypeError, AttributeError):
+                self.denied += 1
+                self.note(n=number, denied="not a request")
+                self.refuse(number, 400, "sandbox: not a request", answered)
         except OSError:  # the container ended
             pass
+        finally:
+            self.open.pop(number, None)
 
-    def short(self, number: int, status: int, why: str, begun: int) -> None:
-        if not begun:
-            self.send(b"R", number, json.dumps({"status": status, "headers": [["Content-Type", "text/plain"]]}).encode())
-            self.send(b"D", number, why.encode())
+    def refuse(self, number: int, status: int, why: str, answered: bool) -> None:
+        if answered:  # the tool has to see that the answer broke off
+            return self.send(b"E", number)
+        self.send(b"R", number, json.dumps({"status": status, "headers": [["Content-Type", "text/plain"]]}).encode())
+        self.send(b"D", number, why.encode())
+        self.send(b"D", number)
+
+    def hang_up(self, number: int) -> None:
+        """The tool no longer listens, so the request outside ends too."""
+        r = self.open.get(number)
+        try:
+            if r is not None and hasattr(r, "extensions"):
+                r.extensions["network_stream"].get_extra_info("socket").shutdown(socket.SHUT_RDWR)
+        except (KeyError, AttributeError, OSError):
+            pass
 
     def receive(self):
         head = self.pipe.stdout.read(HEAD.size)
@@ -142,53 +175,85 @@ class Box:
     def files(self) -> None:
         with tarfile.open(fileobj=Sender(self), mode="w|", bufsize=CHUNK) as tar:
             for src, name in self.spec["copy_in"]:
-                tar.add(src, name, filter=plain)
+                tar.add(src, name, filter=self.plain)
+
+    def plain(self, m: tarfile.TarInfo) -> tarfile.TarInfo | None:
+        if not (m.isreg() or m.isdir()):  # a link could lead out of the source folder
+            self.left_out.append(m.name)
+            print(f"left out, because it is not an ordinary file: {m.name[:200]!r}", flush=True)
+            return None
+        m.uid = m.gid = 10001
+        m.uname = m.gname = ""
+        m.mode = 0o755 if m.isdir() else 0o644
+        return m
+
+    def follow(self, results: io.BytesIO, pool: ThreadPoolExecutor) -> None:
+        room, say = self.spec["results_mb"] * 1048576, self.spec["results_mb"] * 1048576 // 2
+        while (got := self.receive()) is not None:
+            kind, number, data = got
+            if self.denied > MAX_DENIED:
+                raise RuntimeError(f"ended, because the tool tried more than {MAX_DENIED} requests that are not allowed")
+            if kind == b"L":
+                self.told += len(data)
+                if self.told > say:
+                    raise RuntimeError("ended, because the tool wrote too much to its console")
+                sys.stdout.buffer.write(data)
+                sys.stdout.buffer.flush()
+            elif kind == b"Q":
+                if len(self.open) >= MAX_OPEN or number in self.open:
+                    raise RuntimeError("ended, because the tool keeps too many requests open")
+                self.open[number] = None
+                pool.submit(self.request, number, data)
+            elif kind == b"C":
+                self.hang_up(number)
+            elif kind == b"T":
+                if results.tell() + len(data) > room:
+                    raise RuntimeError("the results are too large")
+                results.write(data)
+            elif kind == b"X":
+                self.code = int(json.loads(data))
+                return
+            else:
+                raise RuntimeError("the sandbox sent something unknown")
 
     def run(self) -> int:
+        results = io.BytesIO()
         self.pipe = subprocess.Popen([shutil.which("docker") or "docker", *self.argv()], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=dict(os.environ) | engine_env())
-        results, room = io.BytesIO(), self.spec["results_mb"] * 1048576
-        with httpx.Client(timeout=httpx.Timeout(300, connect=10), follow_redirects=False, trust_env=False, limits=httpx.Limits(max_connections=64)) as self.client:
-            pool = ThreadPoolExecutor(64)  # a tool may keep several streams open
+        self.client = httpx.Client(timeout=httpx.Timeout(300, connect=10), follow_redirects=False, trust_env=False, limits=httpx.Limits(max_connections=MAX_OPEN),
+                                   cookies=CookieJar(DefaultCookiePolicy(allowed_domains=[])))  # each request stands alone, as the tool sent it
+        pool = ThreadPoolExecutor(64)  # a tool may keep several streams open
+        why = "the sandbox ended before the tool did"
+        try:
             try:
                 self.files()
-                self.send(b"G", 0, json.dumps({"argv": self.spec["argv"], "env": self.spec["env"], "results": self.spec["results"]}).encode())
-                while (got := self.receive()) is not None:
-                    kind, number, data = got
-                    if kind == b"L":
-                        sys.stdout.buffer.write(data)
-                        sys.stdout.buffer.flush()
-                    elif kind == b"Q":
-                        pool.submit(self.request, number, data)
-                    elif kind == b"T":
-                        if results.tell() + len(data) > room:
-                            raise RuntimeError("the results are too large")
-                        results.write(data)
-                    elif kind == b"X":
-                        self.code = int(json.loads(data))
-                        break
-            except OSError:
-                pass
-            except (RuntimeError, ValueError) as exc:  # it broke the rules of the pipe
-                self.code = None
-                print(f"sandbox: {exc}", flush=True)
-            finally:
-                pool.shutdown(wait=False, cancel_futures=True)
-                self.pipe.kill()
-                docker("rm", "-f", self.spec["name"], capture_output=True)
+            except (tarfile.TarError, PermissionError, FileNotFoundError) as exc:
+                raise RuntimeError(f"a file can not be read: {type(exc).__name__} {getattr(exc, 'filename', '') or ''}") from None
+            self.send(b"G", 0, json.dumps({"argv": self.spec["argv"], "env": self.spec["env"], "results": self.spec["results"]}).encode())
+            self.follow(results, pool)
+        except OSError:
+            pass
+        except Exception as exc:  # whatever comes out of the container, the run ends as an error
+            self.code, why = None, str(exc)[:500] if isinstance(exc, RuntimeError) else f"the sandbox broke the rules ({type(exc).__name__})"
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)
+            self.pipe.kill()
+            docker("rm", "-f", self.spec["name"], capture_output=True)
+        if self.left_out:
+            (self.out / "left-out.json").write_text(json.dumps(self.left_out[:1000]), "utf-8")
         if self.code is None:
-            print("the sandbox ended before the tool did", flush=True)
+            print(f"sandbox: {why}", flush=True)
             return 125
         try:
             self.unpack(results)
         except (tarfile.TarError, OSError, ValueError) as exc:
             print(f"the results can not be read: {type(exc).__name__}", flush=True)
             return 125
-        return self.code
+        return self.code if 0 <= self.code < 256 else 125
 
     def unpack(self, results: io.BytesIO) -> None:
         """Ordinary files only. A link could point at a file of the platform."""
         results.seek(0)
-        wanted = {n.split("/")[0] for n in self.spec["results"]}
+        wanted = {(n if isinstance(n, str) else n[1]).split("/")[0] for n in self.spec["results"]}
         with tarfile.open(fileobj=results, mode="r:") as tar:
             for n, m in enumerate(tar):
                 parts = m.name.split("/")
@@ -214,11 +279,10 @@ class Sender(io.RawIOBase):
         return len(data)
 
 
-def plain(m: tarfile.TarInfo) -> tarfile.TarInfo:
-    m.uid = m.gid = 10001
-    m.uname = m.gname = ""
-    m.mode = 0o755 if m.isdir() else 0o644
-    return m
+def cpus() -> list[str]:
+    """Four at most. An engine refuses more than it has, and a rootless one may not be able to limit them."""
+    said = docker("info", "--format", "{{.NCPU}} {{.CPUCfsQuota}}", capture_output=True, timeout=20).stdout.split()
+    return ["--cpus", str(min(4, int(said[0])))] if len(said) == 2 and said[0].isdigit() and said[1] == "true" else []
 
 
 def main(path: str) -> int:
@@ -227,6 +291,10 @@ def main(path: str) -> int:
 
 
 if __name__ == "__main__":
-    ended = main(sys.argv[1])
+    ended = 125
+    try:
+        ended = main(sys.argv[1])
+    except Exception as exc:
+        print(f"the sandbox could not start: {type(exc).__name__}: {exc}"[:800])
     sys.stdout.flush()
     os._exit(ended)  # an open stream of the target must not hold up the end

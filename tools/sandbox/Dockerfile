@@ -1,11 +1,10 @@
 # One image for each tool. Everything a tool needs is inside, because its container has no network and no mounts.
 # Built by scripts/install_tools.sh, never published: the Semgrep rules may only be used, not passed on.
 FROM docker.io/library/python:3.12.16-slim-bookworm@sha256:632b142d1919e68b62ff253ce73cec78dc0ea7ae7809f096f50e36311ac3d0b2 AS base
-COPY tools/sandbox/shim.py /shim.py
 HEALTHCHECK NONE
 
 FROM base AS fetch
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git
+RUN printf 'Acquire::Retries "3";\nAcquire::http::Timeout "20";\n' > /etc/apt/apt.conf.d/80patience && apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git
 WORKDIR /get
 
 FROM fetch AS gitleaks-files
@@ -13,6 +12,7 @@ RUN curl -fsSL --proto '=https' --retry 3 -o a https://github.com/gitleaks/gitle
  && echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  a" | sha256sum -c - && tar -xzf a gitleaks
 FROM base AS gitleaks
 COPY --from=gitleaks-files /get/gitleaks /usr/local/bin/gitleaks
+COPY tools/sandbox/shim.py /shim.py
 USER 10001
 
 FROM fetch AS syft-files
@@ -20,6 +20,7 @@ RUN curl -fsSL --proto '=https' --retry 3 -o a https://github.com/anchore/syft/r
  && echo "8bf6b1b9f1cd0b9eaca595f8f4b45f5d2815850a5b0f78d31fac0023772d24e8  a" | sha256sum -c - && tar -xzf a syft
 FROM base AS syft
 COPY --from=syft-files /get/syft /usr/local/bin/syft
+COPY tools/sandbox/shim.py /shim.py
 USER 10001
 
 FROM fetch AS semgrep-rules
@@ -32,6 +33,7 @@ ARG TOOL
 RUN apt-get update && apt-get install -y --no-install-recommends libmagic1 && rm -rf /var/lib/apt/lists/*
 COPY tools/requirements /req
 RUN pip install --no-cache-dir --disable-pip-version-check --require-hashes --no-deps -r /req/$TOOL.txt $(if [ -f /req/$TOOL.linux ]; then echo "-r /req/$TOOL.linux"; fi)
+COPY tools/sandbox/shim.py /shim.py
 USER 10001
 FROM python-tool AS semgrep
 COPY --from=semgrep-rules /get/r /rules
@@ -45,6 +47,7 @@ RUN echo "$DAY" && ./trivy image --quiet --disable-telemetry --cache-dir /cache 
 FROM base AS trivy
 COPY --from=trivy-files /get/trivy /usr/local/bin/trivy
 COPY --from=trivy-files --chown=10001 /cache /cache
+COPY tools/sandbox/shim.py /shim.py
 USER 10001
 
 FROM docker.io/library/node:24.24.0-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 AS node-files
@@ -56,4 +59,5 @@ FROM base AS node-tool
 RUN apt-get update && apt-get install -y --no-install-recommends libatomic1 libstdc++6 && rm -rf /var/lib/apt/lists/*
 COPY --from=node-files /usr/local/bin/node /usr/local/bin/node
 COPY --from=node-files /app /app
+COPY tools/sandbox/shim.py /shim.py
 USER 10001

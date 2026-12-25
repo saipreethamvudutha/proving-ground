@@ -49,10 +49,13 @@ browser ──HTTPS──> entry (Caddy) ──> API ──> PostgreSQL <── 
 ## Risks that remain
 - **The container engine.** The worker starts the sandboxes, so whoever takes over the worker itself controls that engine. Tools
   cannot reach it. Use a separate user with a rootless engine that runs nothing else.
+- **A tool that was taken over can lie.** It cannot get out, but it can write a false report about its own run. The request log comes from the
+  worker and not from the tool, so it shows what was really sent. Use a second tool for important targets.
 - **The kernel is shared.** A sandbox is a container and not a virtual machine, so a flaw in the kernel could open it. Give the
   engine its own machine if you test code you do not trust.
 - **ZAP and Nuclei have a network.** It should reach only the website under test. Your firewall or an internal container network decides that.
-- **Promptfoo's viewer reads results.** The worker hands it the finished file with Promptfoo's own import command, outside the sandbox.
+- **Promptfoo's viewer reads results.** The worker hands it the finished file with Promptfoo's own import command, outside the sandbox and
+  next to the engine socket. A flaw in that import would be serious, so it gets no keys and only the one file.
 - **Rights last as long as a session.** A role that was taken away at the identity provider ends at the
   next sign-in, or after 8 hours (`PG_SESSION_HOURS`). Switching a person off here works at once.
 - **ZAP limits its speed only approximately,** and its first search of a website is not limited.

@@ -5,7 +5,7 @@ import re
 from pathlib import Path
 
 from .. import intel
-from ..config import ROOT, settings
+from ..config import ROOT
 from .base import Case, Connector, Outcome, gaps
 from .sandboxed import SRC, Sandboxed, inside, pinned
 
@@ -158,7 +158,7 @@ class Trivy(Sandboxed, Scanner):
         # Secrets are left to Gitleaks, so the same check does not run twice.
         return self.sandboxed(run, workdir, ["trivy", "fs", "--scanners", "vuln,misconfig", "--format", "json", "--quiet", "--list-all-pkgs", "--disable-telemetry", "--skip-version-check",
                                              "--skip-db-update", "--skip-check-update", "--cache-backend", "memory", "--output", self.report, SRC],
-                              [self.report], [[str(folder), "src"]], env={"TRIVY_CACHE_DIR": "/cache"})
+                              [self.report, ["/cache/db/metadata.json", "trivy-db.json"]], [[str(folder), "src"]], env={"TRIVY_CACHE_DIR": "/cache"})
 
     def collect(self, run, workdir):
         data = json.loads((workdir / self.report).read_text("utf-8"))
@@ -187,7 +187,7 @@ class Trivy(Sandboxed, Scanner):
                     "identity": ["infra", res["Target"], m["ID"]], "rule": m["ID"], "category": "infra", "title": m["Title"],
                     "severity": LEVEL[m["Severity"]], "severity_reason": f"Rated {m['Severity']} by the Trivy check",
                     "location": f"{res['Target']}:{line}" if line else res["Target"], "refs": {"url": m.get("PrimaryURL")}}))
-        meta, db = json.loads((workdir / "meta.json").read_text()), settings.tools_dir / "trivy/cache/db/metadata.json"
+        meta, db = json.loads((workdir / "meta.json").read_text()), workdir / "trivy-db.json"
         day = json.loads(db.read_text())["UpdatedAt"][:16] if db.is_file() else "date unknown"
         return Outcome(cases, {"files": len(results), **gaps(ignores=meta["ignores"])}, f"trivy-db {day}", checked=len(results),
                        scanned={r["Target"] for r in results} - set(meta["ignores"]), present=set(meta["files"]))

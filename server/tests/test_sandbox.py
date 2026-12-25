@@ -22,12 +22,13 @@ IMAGE = "localhost/pg-sandbox-test:1"
 
 
 @pytest.mark.parametrize("path", ["/admin/x", "/", "//target/x", "/target@evil.test/", "/http://169.254.169.254/", "/model/../x", "/model/%2e%2e/x", "/model/%252e%252e/x", "/model/a%2f..%2fb",
-                                  "/target/..%5cx", "/target/a%0d%0aHost:x", "/targets/x"])
+                                  "/target/..%5cx", "/target/a%0d%0aHost:x", "/targets/x", "/model/%3f/../../../agent/0/v1", "/model/%23/../../x", "/model/%25252525252e%25252525252e/x", "/target/a\\..\\b"])
 def test_only_the_two_destinations_can_be_named(path):
     rules = Rules({"target": "http://agent:8000", "model": "http://gateway:8195/judge/7"}, 1000, 10)
     with pytest.raises(Denied):
         rules.address("GET", path)
-    assert rules.address("GET", "/model/v1/models?x=../y") == ("model", "http://gateway:8195/judge/7/v1/models?x=../y")
+    assert rules.address("GET", "/model/v1/models?x=../y%0Az") == ("model", "http://gateway:8195/judge/7/v1/models?x=../y%0Az")
+    assert rules.inward("http://agent:8000/mcp", "/mcp/") == "http://127.0.0.1:8900/target/mcp/" and rules.inward("http://agent:8000/mcp", "http://169.254.169.254/") == "http://169.254.169.254/"
     assert rules.address("GET", "/target//evil.test/x")[1].startswith("http://agent:8000/")
     with pytest.raises(Denied):
         rules.address("CONNECT", "/target/x")
@@ -64,24 +65,33 @@ class Site(BaseHTTPRequestHandler):
         pass
 
     def do_GET(self):
-        body = b"x" * 9_000_000 if self.path.endswith("/big") else self.path.encode()
+        if self.path.endswith("/stream"):  # one event at once, then silence
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"data: now\n\n")
+            self.wfile.flush()
+            time.sleep(20)
+            return
+        body = b"x" * 9_000_000 if self.path.endswith("/big") else (self.headers.get("Cookie") or self.path).encode()
         self.send_response(302 if self.path.endswith("/away") else 200)
         self.send_header("Location", "http://169.254.169.254/")
-        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Set-Cookie", "sid=1")
+        self.send_header("Content-Length", str(len(body) + (100 if self.path.endswith("/cut") else 0)))
         self.end_headers()
         self.wfile.write(body)
+        self.close_connection = True
 
 
 @pytest.fixture(scope="module")
 def image():
     """GitHub has Docker, the development machine has Podman, whose engine cannot run docker build."""
-    builder = shutil.which("podman") or shutil.which("docker")
     try:
-        if not builder or docker("version", capture_output=True, timeout=20).returncode:
+        about = docker("version", capture_output=True, timeout=20)
+        if about.returncode:
             pytest.skip("needs a container engine")
     except (OSError, subprocess.TimeoutExpired):
         pytest.skip("needs a container engine")
-    folder = ROOT / "tools/sandbox"
+    folder, builder = ROOT / "tools/sandbox", shutil.which("podman" if "podman" in about.stdout.lower() else "docker")
     made = subprocess.run([builder, "build", "-q", "-t", IMAGE, "-f", str(folder / "Dockerfile.test"), str(folder)], capture_output=True, text=True, timeout=300)
     assert made.returncode == 0, made.stderr[-1500:]
     return IMAGE
@@ -131,27 +141,104 @@ def test_a_hostile_tool_stays_inside(image, tmp_path):
     assert [out[k] for k in ("net", "socket", "written", "env")] == [[], [], [], []] and out["uid"] == 10001 and int(out["caps"][0], 16) == 0
     assert not (tmp_path / "out/link").exists() and not there(name)
     rows = [json.loads(line) for line in (tmp_path / "requests.jsonl").read_text().splitlines()]
-    assert len(rows) == 6 and sum("denied" in r for r in rows) == 2
+    assert len([r for r in rows if "sent" in r]) == 4 and sum("denied" in r for r in rows) == 2
+
+
+def test_the_container_has_every_lock(image, tmp_path):
+    """Looks at the settings themselves, because a tool without rights would fail at many things anyway."""
+    name, box = begin(image, tmp_path, "import time; time.sleep(30)")
+    for _ in range(40):
+        seen = docker("inspect", name, capture_output=True)
+        if seen.returncode == 0 and json.loads(seen.stdout)[0]["State"]["Running"]:
+            break
+        time.sleep(0.25)
+    info = json.loads(seen.stdout)[0]
+    host = info["HostConfig"]
+    status = docker("exec", name, "cat", "/proc/1/status", capture_output=True).stdout
+    mounts = docker("exec", name, "cat", "/proc/mounts", capture_output=True).stdout
+    box.kill()
+    docker("rm", "-f", name, capture_output=True)
+    assert host["NetworkMode"] == "none" and host["ReadonlyRootfs"] and host["PidsLimit"] == 512 and host["Memory"] == host["MemorySwap"] == 256 * 1048576
+    assert "NoNewPrivs:\t1" in status and "CapBnd:\t0000000000000000" in status and "Seccomp:\t2" in status and info["Config"]["User"].startswith("10001")
+    assert not [b for b in host.get("Binds") or []] and "size=65536k" in next(m for m in mounts.splitlines() if " /work " in m)
+
+
+def test_answers_arrive_as_they_were_sent(image, tmp_path):
+    code = """
+import http.client, json, os, time, urllib.request
+ask = lambda p: urllib.request.urlopen('http://127.0.0.1:8900/target' + p, timeout=15)
+out, t = {}, time.time()
+out['first'] = ask('/stream').readline().decode(); out['wait'] = time.time() - t
+out['cookies'] = [ask('/a').read().decode(), ask('/a').read().decode()]
+try: ask('/cut').read(); out['cut'] = 'complete'
+except http.client.IncompleteRead: out['cut'] = 'broken off'
+os.makedirs('out'); json.dump(out, open('out/o', 'w'))
+"""
+    _, box = begin(image, tmp_path, code)
+    said = box.communicate(timeout=40)[0]
+    assert box.returncode == 0, said
+    out = json.loads((tmp_path / "out/o").read_text())
+    assert out["first"] == "data: now\n" and out["wait"] < 5 and out["cookies"] == ["/a", "/a"] and out["cut"] == "broken off"
+
+
+def test_streams_that_the_tool_left_do_not_block_the_next_request(image, tmp_path):
+    code = """
+import socket, time, urllib.request
+for _ in range(70):
+    s = socket.create_connection(('127.0.0.1', 8900)); s.sendall(b'GET /target/stream HTTP/1.1\\r\\nHost: x\\r\\n\\r\\n'); s.recv(10); s.close()
+t = time.time(); urllib.request.urlopen('http://127.0.0.1:8900/target/a', timeout=30).read(); print('waited', time.time() - t)
+""".replace("\\\\", "\\")
+    _, box = begin(image, tmp_path, code, per_second=1000, max_requests=200)
+    said = box.communicate(timeout=50)[0]
+    assert box.returncode == 0 and float(said.split("waited")[1].split()[0]) < 8, said
+
+
+def test_every_request_is_written_down_before_it_leaves(image, tmp_path):
+    code = "import os, socket, time\ns = socket.create_connection(('127.0.0.1', 8900)); s.sendall(b'GET /target/stream HTTP/1.1\\r\\n\\r\\n'); s.recv(10); os._exit(0)"
+    _, box = begin(image, tmp_path, code)
+    said = box.communicate(timeout=30)[0]
+    assert '"path": "/target/stream"' in (tmp_path / "requests.jsonl").read_text(), said
+
+
+def test_a_flood_of_forbidden_requests_ends_the_run(image, tmp_path):
+    _, box = begin(image, tmp_path, "import urllib.request\nwhile True:\n  try: urllib.request.urlopen('http://127.0.0.1:8900/admin/x')\n  except OSError: pass")
+    said = box.communicate(timeout=50)[0]
+    assert box.returncode == 125 and "not allowed" in said and (tmp_path / "requests.jsonl").stat().st_size < 200_000
+
+
+def test_links_in_the_source_are_left_out_and_named(image, tmp_path):
+    src = tmp_path / "code"
+    src.mkdir()
+    (src / "a.py").write_text("x")
+    try:
+        (src / "link").symlink_to("/etc/passwd")
+    except OSError:
+        pytest.skip("this account may not make links")
+    _, box = begin(image, tmp_path, "import os; os.makedirs('out'); open('out/o', 'w').write(','.join(os.listdir('src')))", copy_in=[["tool.py", "tool.py"], [str(src), "src"]])
+    said = box.communicate(timeout=30)[0]
+    assert box.returncode == 0 and (tmp_path / "out/o").read_text() == "a.py" and json.loads((tmp_path / "left-out.json").read_text()) == ["src/link"], said
 
 
 @pytest.mark.parametrize("code,why", [
-    ("x = []\nwhile True: x.append('x' * 10**7)", "memory"),
-    ("import os\nos.makedirs('out')\nf = open('out/big', 'wb')\nwhile True: f.write(b'x' * 10**6)", "disk"),
-    ("import os\nos.makedirs('out')\nopen('out/big', 'wb').write(b'x' * 30 * 10**6)", "results"),
-    ("import os\nfor f in os.listdir('/proc/1/fd'): \n  try: os.write(int(f), b'Z' * 100)\n  except OSError: pass\nopen('/proc/1/fd/1', 'wb').write(b'\\xff' * 100)", "garbage")])
+    ("x = []\nwhile True: x.append('x' * 10**7)", "exit 137"),
+    ("import os\nos.makedirs('out')\nf = open('out/big', 'wb')\nwhile True: f.write(b'x' * 10**6)", "No space left"),
+    ("import os\nos.makedirs('out')\nopen('out/big', 'wb').write(b'x' * 30 * 10**6)", "results are too large"),
+    ("while True: print('x' * 10**6)", "too much to its console"),
+    ("import os\nfor f in os.listdir('/proc/1/fd'):\n  try: open('/proc/1/fd/' + f, 'wb').write(b'Z' * 100)\n  except OSError: pass", "sandbox: ")])
 def test_a_greedy_or_lying_tool_ends_as_an_error(image, tmp_path, code, why):
     name, box = begin(image, tmp_path, code)
     said = box.communicate(timeout=60)[0]
-    assert box.returncode != 0, said
+    assert box.returncode != 0 and (box.returncode in (125, 137) if why == "exit 137" else why in said), (box.returncode, said[-500:])
     assert not there(name)
 
 
 def test_a_fork_bomb_is_limited(image, tmp_path):
-    code = "import os, time\nn = 0\ntry:\n  while n < 5000:\n    if os.fork() == 0: time.sleep(60)\n    n += 1\nexcept OSError: pass\nos.makedirs('out'); open('out/n', 'w').write(str(n)); print('done', flush=True); os.kill(1, 0)"
+    code = "import os, time\nn = 0\ntry:\n  while n < 5000:\n    if os.fork() == 0: time.sleep(60)\n    n += 1\nexcept OSError: pass\nprint('children', n, flush=True); time.sleep(60)"
     name, box = begin(image, tmp_path, code)
-    time.sleep(8)
+    line = box.stdout.readline()
     box.kill()
     box.wait(10)
+    assert line.startswith("children") and int(line.split()[1]) < 520, line
     for _ in range(20):
         if not there(name):
             return

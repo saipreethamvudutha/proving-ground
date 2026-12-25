@@ -7,7 +7,9 @@ import re
 import secrets
 import threading
 from contextlib import contextmanager
+from http.cookiejar import CookieJar, DefaultCookiePolicy
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urljoin
 
 import httpx
 
@@ -66,6 +68,8 @@ def handler(base: str, way: str, name: str, value: str, client: httpx.Client):
                     whole = None if live else hide(r.read())  # a target may repeat what it was sent
                     self.send_response(r.status_code)
                     for k, v in r.headers.multi_items():
+                        if k.lower() == "location" and (to := urljoin(str(r.url), v)).startswith(base + "/"):
+                            v = f"http://{self.headers.get('Host')}{way}{to[len(base):]}"  # a redirect to itself needs the key again
                         if k.lower() not in BACK and hide(v.encode()) == v.encode():
                             self.send_header(k, v)
                     if whole is not None:
@@ -85,7 +89,7 @@ def handler(base: str, way: str, name: str, value: str, client: httpx.Client):
             except OSError:  # the tool hung up
                 pass
 
-        do_GET = do_POST = do_DELETE = do_PUT = do_HEAD = pass_on
+        do_GET = do_POST = do_DELETE = do_PUT = do_PATCH = do_OPTIONS = do_HEAD = pass_on
     return Door
 
 
@@ -97,7 +101,7 @@ def door(target: Target):
         yield target
         return
     real, way = target.base_url, "/" + secrets.token_urlsafe(24)
-    with httpx.Client(timeout=httpx.Timeout(300, connect=10), follow_redirects=False, trust_env=False) as client:
+    with httpx.Client(timeout=httpx.Timeout(300, connect=10), follow_redirects=False, trust_env=False, cookies=CookieJar(DefaultCookiePolicy(allowed_domains=[]))) as client:
         server = ThreadingHTTPServer(("127.0.0.1", 0), handler(real, way, *key, client))
         server.daemon_threads = True
         threading.Thread(target=server.serve_forever, daemon=True).start()
