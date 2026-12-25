@@ -18,6 +18,7 @@ const ABOUT: Record<string, { what: string; lesson: string; amount?: [string, nu
   garak: { what: "Sends known attack prompts and looks for signs that they worked.", lesson: "A result marked as Attack worked is garak's opinion of the text. Read the prompt and the answer before you confirm the finding.", amount: ["Prompts per probe", 256, "prompts"] },
   semgrep: { what: "Reads source code and matches it against rules for insecure patterns.", lesson: "Open an issue, read the line, then ask whether outside input can reach it. That decides if the pattern is a real problem here." },
   gitleaks: { what: "Looks for passwords, tokens and private keys in files.", lesson: "A leaked secret is not fixed by deleting the line. Replace the secret first, because it stays in the git history. Secrets are hidden in all stored evidence." },
+  "gitleaks-history": { what: "Looks for secrets in every commit of a repository, also in files that were deleted later.", lesson: "Open a commit and see that the secret is gone from the files but not from the history. Replace the secret, then decide whether rewriting the history is worth it. Changes inside merge commits are not read." },
   trivy: { what: "Checks packages against published vulnerabilities, and Docker files for insecure settings.", lesson: "Sort by known exploited first, then by EPSS, which estimates the chance of attacks in the next 30 days. CVSS alone only describes how bad an attack would be." },
 };
 

@@ -20,7 +20,7 @@ import "./style.css";
 const PAGES = [["#/", "Command center", "home"], ["#/findings", "Findings", "bug"], ["#/evals", "Evals", "flask"], ["#/dashboards", "Official dashboards", "window"], ["#/defence", "Defence proof", "shield"], ["#/paths", "Attack paths", "path"], ["#/scorecard", "Scorecard", "target"], ["#/coverage", "Coverage", "grid"]] as const;
 const RECORDS = [["#/schedules", "Schedules", "clock"], ["#/activity", "Activity", "list"], ["#/system", "System", "plug"], ["#/admin", "Administration", "people"]] as const;
 
-const GROUPS: [string, string[]][] = [["Agent evals", ["promptfoo", "inspect", "deepeval"]], ["Agent attacks", ["garak", "pyrit", "mcp-inspector", "mcpscan"]], ["Websites", ["zap", "nuclei"]], ["Code and packages", ["semgrep", "gitleaks", "trivy", "osv", "syft", "modelscan"]]];
+const GROUPS: [string, string[]][] = [["Agent evals", ["promptfoo", "inspect", "deepeval"]], ["Agent attacks", ["garak", "pyrit", "mcp-inspector", "mcpscan"]], ["Websites", ["zap", "nuclei"]], ["Code and packages", ["semgrep", "gitleaks", "gitleaks-history", "trivy", "osv", "syft", "modelscan"]]];
 /** Where a page belongs, shown above its title. */
 const trail = (page: string, arg: string, tools: Tool[]): [string, string?][] => page === "tool" ? [["Tools"], [GROUPS.find(([, g]) => g.includes(arg))?.[0] ?? "More tools"], [tools.find((t) => t.name === arg)?.title ?? arg]]
   : page === "finding" ? [["Findings", "#/findings"], [`Finding ${arg}`]] : page === "run" ? [["Evals and scans", "#/evals"], [`Run ${arg}`]] : RECORDS.some(([h]) => h === `#/${page}`) ? [["Platform"], [RECORDS.find(([h]) => h === `#/${page}`)![1]]] : [];

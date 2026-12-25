@@ -28,7 +28,7 @@ def vuln_title(pkg: str, title: str) -> str:
 
 
 def list_files(folder: Path) -> set[str]:
-    return {p.relative_to(folder).as_posix() for p in folder.rglob("*") if p.is_file()}
+    return {n for p in folder.rglob("*") if p.is_file() and not (n := p.relative_to(folder).as_posix()).startswith(".git/")}
 
 
 def line_key(folder: Path, file: str, line: int) -> str:
@@ -115,6 +115,7 @@ class Semgrep(Sandboxed, Scanner):
 
 class Gitleaks(Sandboxed, Scanner):
     name, title, version = "gitleaks", "Gitleaks", "8.30.1"
+    build = 3
     report = "gitleaks.json"
 
     def command(self, run, target, workdir):
@@ -144,6 +145,52 @@ class Gitleaks(Sandboxed, Scanner):
         ignores = sorted(f for f in files if f.endswith(".gitleaksignore"))
         return Outcome(cases, {"files": len(files), **gaps(ignores=ignores)}, "gitleaks built-in rules", checked=len(files),
                        scanned=set() if ignores or lost else files, present=set(meta["files"]), broken="Gitleaks could not read every file" if lost else "")
+
+
+# The repository is hostile too. Its own settings, attributes and replaced objects must not hide a commit or a file.
+GIT = {"GIT_NO_REPLACE_OBJECTS": "1", "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_COUNT": "5", "GIT_CONFIG_KEY_0": "safe.directory", "GIT_CONFIG_VALUE_0": "*", "GIT_CONFIG_KEY_1": "color.ui", "GIT_CONFIG_VALUE_1": "false",
+       "GIT_CONFIG_KEY_2": "diff.noprefix", "GIT_CONFIG_VALUE_2": "false", "GIT_CONFIG_KEY_3": "diff.mnemonicPrefix", "GIT_CONFIG_VALUE_3": "false", "GIT_CONFIG_KEY_4": "core.fsmonitor", "GIT_CONFIG_VALUE_4": "false"}
+HISTORY = """
+import json, os, subprocess, sys
+if os.path.exists("src/.git/info/grafts"): os.remove("src/.git/info/grafts")
+ask = lambda *a: subprocess.run(["git", "-C", "src", *a], capture_output=True, text=True, check=True).stdout.split()
+json.dump({"commits": ask("rev-list", "--all"), "shallow": ask("rev-parse", "--is-shallow-repository") == ["true"]}, open("commits.json", "w"))
+sys.exit(subprocess.run(sys.argv[1:]).returncode)
+"""
+
+
+class GitHistory(Sandboxed, Scanner):
+    """The place of a finding is its commit. Changing the file repairs nothing, because the commit still holds the secret."""
+    name, title, version = "gitleaks-history", "Gitleaks, git history", Gitleaks.version
+    pack, build = "gitleaks", Gitleaks.build
+    report = "history.json"
+    source_keys = ("Message", "Author", "Email")  # a commit message can hold a secret too, and names are personal data
+
+    def command(self, run, target, workdir):
+        folder = source_folder(target)
+        if not (folder / ".git").is_dir():
+            raise ValueError(f"{target.base_url} has no git history. Put a full clone there, with its .git folder")
+        (workdir / "meta.json").write_text(json.dumps({"ignores": sorted(f for f in list_files(folder) if f.endswith(".gitleaksignore"))}))
+        (workdir / "rules.toml").write_text("[extend]\nuseDefault = true\n")
+        return self.sandboxed(run, workdir, ["python", "-c", HISTORY, "gitleaks", "git", SRC, "--log-opts=--full-history --all --text --no-ext-diff --no-textconv", "--redact", "--no-banner", "--config", "rules.toml",
+                                             "--ignore-gitleaks-allow", "--report-format", "json", "--report-path", self.report], [self.report, "commits.json"], [[str(folder), "src"], ["rules.toml", "rules.toml"]], env=GIT, ok_codes=(0, 1))
+
+    def collect(self, run, workdir):
+        meta, seen = (json.loads((workdir / n).read_text("utf-8")) for n in ("meta.json", "commits.json"))
+        cases, commits = [], {c[:12] for c in seen["commits"]}
+        for f in json.loads((workdir / self.report).read_text("utf-8")):
+            commit, file, line, rule = f["Commit"][:12], f["File"], f["StartLine"], f["RuleID"]
+            cases.append(Case(f"{rule} {commit} {file}:{line}", False, {"file": file, "line": line, "rule": rule, "commit": commit, "message": f"{f['Description']} Added in commit {commit} on {f['Date'][:10]}."}, self.report, finding={
+                "identity": ["history", commit, file, rule, str(line)], "rule": rule, "category": "secret", "title": f"Secret in git history: {rule.replace('-', ' ')}", "severity": "high",
+                "severity_reason": "Everyone with a copy of the repository can read it, also after the file was changed. Replace the secret first.",
+                "location": f"{commit}:{file}:{line}", "refs": {"cwe": ["CWE-798"]}}))
+        log = (workdir / "console.log").read_text("utf-8", "replace") if (workdir / "console.log").is_file() else ""
+        lost = "partial scan" in log or not re.search(r"scanned ~[1-9]\d* bytes", log)
+        gap = gaps(ignores=meta["ignores"])
+        if seen["shallow"]:
+            gap["partial"] = f"{gap.get('partial', '')} The clone is shallow, so older commits are missing.".strip()
+        return Outcome(cases, {"commits": len(commits), **gap}, "gitleaks built-in rules", checked=0 if lost else len(commits), scanned=set() if gap or lost else commits, present=commits,
+                       broken="Gitleaks could not read the whole history" if lost else "")
 
 
 class Trivy(Sandboxed, Scanner):

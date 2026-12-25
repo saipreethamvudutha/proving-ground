@@ -322,6 +322,7 @@ def test_every_tool_can_build_its_command(name, tmp_path, monkeypatch):
     from pg.connectors import deepeval, pyrit
     for module in (deepeval, pyrit):
         monkeypatch.setattr(module, "read_env", lambda: {"PG_MODEL": "m"})
+    (tmp_path / ".git").mkdir()
     tool = CONNECTORS[name]
     if tool.target_kind == "code":
         monkeypatch.setattr("pg.connectors.scanners.source_folder", lambda t: tmp_path)
@@ -352,6 +353,26 @@ def test_an_incomplete_gitleaks_scan_proves_nothing(tmp_path, log, ignore, parti
     (tmp_path / "console.log").write_text(log)
     out = CONNECTORS["gitleaks"].collect(None, tmp_path)
     assert bool(out.summary.get("partial")) == partial and bool(out.broken) == broken and bool(out.scanned) == (not partial and not broken)
+
+
+@pytest.mark.parametrize("log,shallow,scanned,broken", [("scanned ~90 bytes", False, True, False), ("scanned ~90 bytes", True, False, False), ("scanned ~0 bytes", False, False, True), ("partial scan completed, scanned ~90 bytes", False, False, True)])
+def test_a_secret_in_history_belongs_to_its_commit(tmp_path, log, shallow, scanned, broken):
+    a, b = "a" * 40, "b" * 40
+    (tmp_path / "meta.json").write_text('{"ignores": []}')
+    (tmp_path / "commits.json").write_text(json.dumps({"commits": [a, b], "shallow": shallow}))
+    (tmp_path / "console.log").write_text(log)
+    (tmp_path / "history.json").write_text(json.dumps([{"Commit": a, "File": "x.py", "StartLine": 3, "RuleID": "github-pat", "Description": "A token.", "Date": "2026-01-02T12:00:00Z", "Message": "the password is hunter2", "Author": "Ann", "Email": "ann@example.com"}]))
+    tool = CONNECTORS["gitleaks-history"]
+    out = tool.collect(None, tmp_path)
+    assert out.cases[0].finding["location"] == f"{a[:12]}:x.py:3" and out.present == {a[:12], b[:12]}  # it is repaired only when its commit is gone
+    assert bool(out.scanned) == scanned and bool(out.broken) == broken and bool(out.summary.get("partial")) == shallow
+    assert "hunter2" not in tool.files(tmp_path)[0].read_text() and "ann@" not in (tmp_path / "history.json").read_text()
+
+
+def test_a_folder_without_history_is_refused(tmp_path, monkeypatch):
+    monkeypatch.setattr("pg.connectors.scanners.source_folder", lambda t: tmp_path)
+    with pytest.raises(ValueError, match="no git history"):
+        CONNECTORS["gitleaks-history"].command(None, SimpleNamespace(base_url="data/samples/x"), tmp_path)
 
 
 def test_a_file_semgrep_gave_up_on_is_named(tmp_path):

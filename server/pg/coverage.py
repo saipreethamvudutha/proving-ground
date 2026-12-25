@@ -29,7 +29,7 @@ CHECKS = [
     ("Web and API", "Business rules, such as paying a negative amount", "person", "Scanners do not know what is allowed"),
     ("Code and secrets", "Insecure code patterns", "semgrep", None),
     ("Code and secrets", "Secrets in files", "gitleaks", None),
-    ("Code and secrets", "Secrets in git history", None, "Only the current files are read"),
+    ("Code and secrets", "Secrets in git history", "gitleaks-history", None),
     ("Code and secrets", "Design flaws and missing access checks", "person", "Needs a review by a person"),
     ("Supply chain", "Known vulnerable packages, first source", "trivy", None),
     ("Supply chain", "Known vulnerable packages, second source", "osv", None),
