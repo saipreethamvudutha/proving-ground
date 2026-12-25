@@ -42,8 +42,23 @@ def compose(*args: str, **kw) -> subprocess.CompletedProcess:
     return subprocess.run([shutil.which("docker"), "compose", "--env-file", str(SETTINGS), "-p", NAME, *files, *args], env=ENV, text=True, encoding="utf-8", errors="replace", **kw)
 
 
+class Patient(httpx.HTTPTransport):
+    """The port forwarding between Windows and a container machine loses a new connection now and then (1 of 299, and 0 of 381 from the inside).
+    Only a connection that never opened is tried again, before anything was sent, and it is printed. A wrong or missing answer still fails."""
+
+    def handle_request(self, request):
+        for left in (2, 1, 0):
+            try:
+                return super().handle_request(request)
+            except (httpx.ConnectError, httpx.ConnectTimeout) as e:
+                if not left:
+                    raise
+                print(f"note: no connection to port {request.url.port} ({type(e).__name__}), trying again")
+                time.sleep(1)
+
+
 def sign_in(name: str) -> httpx.Client:
-    c = httpx.Client(follow_redirects=True, timeout=60, verify=TRUST)
+    c = httpx.Client(follow_redirects=True, timeout=httpx.Timeout(60, connect=10), transport=Patient(verify=TRUST))
     page = c.get(f"{APP}/auth/login")
     form = re.search(r'<form[^>]+action="([^"]+)"', page.text)
     if not form:
@@ -108,7 +123,7 @@ def main(a) -> int:
     ca = Path(FOLDER) / "root.crt"
     compose("cp", "entry:/data/caddy/pki/authorities/local/root.crt", str(ca), check=True, capture_output=True)
     TRUST = ssl.create_default_context(cafile=str(ca))
-    out = httpx.Client(timeout=30, verify=TRUST)
+    out = httpx.Client(timeout=httpx.Timeout(30, connect=10), transport=Patient(verify=TRUST))
     r = out.get(f"{APP}/")
     check("the page opens over HTTPS with a valid certificate", r.status_code == 200 and "strict-transport-security" in r.headers, r.status_code)
     r = httpx.get("http://127.0.0.1:8480/", headers={"Host": DOMAIN})

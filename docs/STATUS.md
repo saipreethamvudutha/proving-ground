@@ -16,14 +16,17 @@ memory, Podman, and one small local model (`ibm/granite4:tiny-h`).
 
 ## M8 in progress (branch `build/sandbox`)
 - Checks 8.1 and 8.2 are met: every tool runs in a sandbox (D51), and each ran for real through the platform on Windows with Podman, except ZAP and
-  Nuclei, which had containers before and did not change. Results are in line with the runs before. 21 tests cover the sandbox itself.
+  Nuclei, which had containers before and did not change. An independent review then found 15 defects of high or medium weight. They were fixed, except the limits named in
+  D51 and DEPLOY.md, and every tool ran again with the same results. On the development machine the port forwarding
+  from Windows loses a new connection now and then (1 of 299, and none of 381 inside the container network). One MCP run ended as an error
+  because of it, as it should.
 - The server setup requires a container engine now. Its whole check passes on Linux with eleven real runs.
 - Checks 8.3 to 8.9 have not been started.
 
 ## Works
 | Check | Result |
 |---|---|
-| Server tests | 321 pass on Windows. One is skipped, because it belongs to Linux. The Linux run in the server image (300) was before the sandbox. |
+| Server tests | 331 pass on Windows and 318 in the Linux server image. The 32 sandbox tests also pass on Linux against a real engine with none skipped (`check_linux.sh --engine`). |
 | Browser tests | 45 pass, with real tools on a separate database. They include accessibility rules (axe) on 21 pages in light and dark at 1440 and 390 pixels, a walk through with only the keyboard, and an agent tested with a suite written in the browser. |
 | Sign-on | 17 checks with a real local Keycloak and all four roles. Repeated after M6, before M7. The server setup signs in with Keycloak too. |
 | Server setup | All checks passed in containers on Linux with sign-on, HTTPS, backup and restore into an empty server. Real runs, each in a sandbox: Gitleaks, Trivy, Semgrep, Syft, ModelScan, Promptfoo, MCP Inspector, MCP Scanner, Inspect and garak. |

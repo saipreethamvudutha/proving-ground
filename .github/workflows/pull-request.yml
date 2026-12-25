@@ -21,7 +21,7 @@ jobs:
       - run: python -m venv .venv && .venv/bin/python -m pip install --no-deps -r server/requirements.txt
       - run: .venv/bin/python scripts/init_env.py
       - run: docker compose --env-file .env -f deploy/compose.yml up -d --wait
-      - run: mkdir -p results && cd server && ../.venv/bin/python -m pytest -q -n 4 --junitxml=../results/server-tests.xml
+      - run: mkdir -p results && cd server && PG_NEED_ENGINE=1 ../.venv/bin/python -m pytest -q -n 4 -rs --junitxml=../results/server-tests.xml
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with: { name: evidence-server-tests, path: results, retention-days: 90 }

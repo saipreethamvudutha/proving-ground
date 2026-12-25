@@ -88,9 +88,11 @@ def image():
     try:
         about = docker("version", capture_output=True, timeout=20)
         if about.returncode:
-            pytest.skip("needs a container engine")
+            (pytest.fail if os.environ.get("PG_NEED_ENGINE") else pytest.skip)("needs a container engine")
     except (OSError, subprocess.TimeoutExpired):
-        pytest.skip("needs a container engine")
+        (pytest.fail if os.environ.get("PG_NEED_ENGINE") else pytest.skip)("needs a container engine")
+    if os.environ.get("PG_SANDBOX_TEST_READY"):  # scripts/check_linux.sh --engine made it, because the server image can not build
+        return IMAGE
     folder, builder = ROOT / "tools/sandbox", shutil.which("podman" if "podman" in about.stdout.lower() else "docker")
     made = subprocess.run([builder, "build", "-q", "-t", IMAGE, "-f", str(folder / "Dockerfile.test"), str(folder)], capture_output=True, text=True, timeout=300)
     assert made.returncode == 0, made.stderr[-1500:]
