@@ -1,4 +1,8 @@
-# Proving Ground
+<p align="center"><img src="web/public/logo-live.svg" width="150" alt="The Proving Ground logo: an impossible triangle in the stance of a shield, with a green tick as one of its beams"></p>
+
+<h1 align="center">Proving Ground</h1>
+
+<p align="center"><i>It looks solid. Follow the edges.</i></p>
 
 A self-hosted command center for AI evals, security testing and vulnerability management.
 It runs well-known open-source tools as queued jobs, keeps their raw output as hashed

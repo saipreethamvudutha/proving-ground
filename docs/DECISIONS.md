@@ -389,3 +389,9 @@ limits are far above (20 000, 2 000 and 1 million). ZAP and Nuclei do not pass t
 The tool that attaches text files now attaches pictures too, drawn anew for each try. The practice agent needs a model that can read them: `granite3.2-vision:2b`
 (Apache 2.0, 2.4 GB) writes down the text and the usual model answers. An agent of your own brings its own model.
 The guard checks text only. It let the pictures through, which is a real gap of such guards and not a mistake in the test.
+
+## D68 The logo is an impossible object
+An impossible triangle, standing on its point like a shield, with a tick as one of its three beams. It looks solid until somebody follows the edges,
+which is what this platform does with agents and scanners. Drawn for this project from plain geometry, no outside artwork.
+`web/public/logo.svg` is the mark, `icon.svg` the browser tab, and `logo-live.svg` (sign-in page and README) adds a moving light that stays off for people
+who ask their system for less motion.
