@@ -1,6 +1,7 @@
 import os
+import re
 from pathlib import Path
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -45,10 +46,15 @@ class Settings(BaseSettings):
     max_attempts: int = 2
     default_timeout_s: int = 900
     default_memory_mb: int = 3072
+    # More than this ends a run, whatever the tool wants. A step is one call of a tool to the model of the platform
+    run_max_requests: int = Field(default=20_000, ge=1)
+    run_max_steps: int = Field(default=2_000, ge=1)
+    run_max_tokens: int = Field(default=1_000_000, ge=1)
     default_owner: str = "Project owner"
     max_evidence_mb: int = 100
     max_work_mb: int = 1024
     model: str = ""
+    vision_model: str = ""  # reads images for the practice agent. Other agents bring their own
     host: str = "127.0.0.1"
     public_url: str = "http://127.0.0.1:8100"  # the address people type, also used for the sign-in return address
     oidc_issuer: str = ""  # empty means one local user, which is only allowed on 127.0.0.1
@@ -60,6 +66,11 @@ class Settings(BaseSettings):
     slack_webhook: str = ""
     webhook_url: str = ""  # any other system. Each message is signed with the secret, see docs/DEPLOY.md
     webhook_secret: str = ""
+    # The activity log for another system, as JSON lines. Needs the secret, the header, or both, see docs/DEPLOY.md
+    log_url: str = ""
+    log_secret: str = ""  # signs each part in the same way as the webhook
+    log_header: str = ""  # what the other system asks for, for example "Authorization: Splunk abc"
+    signing_key: str = ""  # signs evidence packages. Only the API needs it. Empty means that they are not signed
     smtp_host: str = ""
     smtp_port: int = 587
     smtp_tls: bool = True
@@ -107,6 +118,20 @@ class Settings(BaseSettings):
     # Give the network no way out except to the target, so that a redirect can not lead the scanner elsewhere.
     web_targets: dict[str, tuple[str, str]] = {"http://127.0.0.1:8104": ("pg-targets_isolated", "http://juice-shop:3000")}
     trace_salt: str = "main"  # keeps trace ids of two databases apart
+
+    @field_validator("signing_key")
+    @classmethod
+    def long_enough(cls, v: str) -> str:
+        if v and len(v) < 32:
+            raise ValueError("PG_SIGNING_KEY needs at least 32 random characters. scripts/init_env.py makes one")
+        return v
+
+    @field_validator("log_header")
+    @classmethod
+    def one_header(cls, v: str) -> str:
+        if v and not re.fullmatch(r"[A-Za-z0-9-]+:[ \t]*[!-~][ -~]*", v):
+            raise ValueError("PG_LOG_HEADER needs a name, a colon and a value on one line")
+        return v
 
 
 def read_env() -> dict[str, str]:

@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import threading
 import time
 import uuid
 from http.server import BaseHTTPRequestHandler
@@ -13,9 +14,15 @@ from types import SimpleNamespace
 
 import pytest
 
-from pg.config import ROOT
+from pg import queue
+from pg.config import ROOT, settings
+from pg.connectors.base import Health
+from pg.connectors.sandboxed import Sandboxed
 from pg.container import docker
+from pg.db import Session
+from pg.models import Run, Target
 from pg.sandbox import Box, Denied, Rules
+from pg.worker import Worker
 from test_enterprise import serve
 
 IMAGE = "localhost/pg-sandbox-test:1"
@@ -278,3 +285,70 @@ def test_nothing_goes_out_after_the_worker_is_gone(image, tmp_path):
     left = there(name)
     docker("rm", "-f", name, capture_output=True)
     assert before > 3 and log.read_text().count("\n") == before and not left
+
+
+def test_a_run_that_uses_up_its_requests_is_ended(image, tmp_path):
+    _, box = begin(image, tmp_path, "import urllib.request\nfor _ in range(500):\n  try: urllib.request.urlopen('http://127.0.0.1:8900/target/a')\n  except OSError: pass", max_requests=20)
+    said = box.communicate(timeout=50)[0]
+    sent = [r for r in map(json.loads, (tmp_path / "requests.jsonl").read_text().splitlines()) if "method" in r and "denied" not in r]
+    assert box.returncode == 125 and "limit of 20 requests in one run reached" in said and len(sent) == 20 and (tmp_path / "limit.txt").read_text() == "limit of 20 requests in one run reached"
+
+
+CHATTY = """
+import threading, time, urllib.request
+def talk(path):
+    while True:
+        try: urllib.request.urlopen('http://127.0.0.1:8900' + path, timeout=20).read()
+        except OSError: time.sleep(0.05)
+for path in ('/target/a', '/target/b', '/model/c', '/target/stream'): threading.Thread(target=talk, args=(path,)).start()
+"""
+
+
+def test_stop_everything_ends_the_traffic_within_three_seconds(image, target, monkeypatch):
+    """Measured at the receiver, from the moment a person says stop, with the real queue, worker and sandbox."""
+    seen = []
+
+    class Clock(Site):
+        def do_GET(self):
+            seen.append(time.monotonic())
+            super().do_GET()
+
+    class Chatty(Sandboxed):
+        name = title = "chatty"
+        category, target_kind, uses_model, image = "security", "fake", False, IMAGE
+
+        def health(self):
+            return Health(True, "1")
+
+        def command(self, run, target, workdir):
+            (workdir / "tool.py").write_text(CHATTY)
+            return self.sandboxed(run, workdir, ["python", "tool.py"], [], copy_in=[(str(workdir / "tool.py"), "tool.py")], target=target, model="judge")
+
+        def collect(self, run, workdir):
+            raise AssertionError("a stopped run has no result")
+    site = serve(Clock)
+    monkeypatch.setattr(settings, "gateway_url", f"http://127.0.0.1:{site.server_port}")
+    with Session.begin() as db:
+        db.get(Target, target.id).base_url = f"http://127.0.0.1:{site.server_port}"
+        db.get(Target, target.id).max_requests_per_second = 100
+        run_id = queue.enqueue(db, target_id=target.id, tool="chatty", category="security", trigger="Dashboard", actor="x").id
+    t = threading.Thread(target=Worker({"chatty": Chatty()}).run_once)  # with the same pace as the real one
+    t.start()
+    end = time.monotonic() + 60
+    while len(seen) < 30 and time.monotonic() < end:
+        time.sleep(0.1)
+    try:
+        assert len(seen) >= 30, "the tool did not start"
+        with Session.begin() as db:
+            queue.stop_all(db, "x", "test")
+        stopped = time.monotonic()
+        t.join(30)
+        time.sleep(2)
+        with Session() as db:
+            assert db.get(Run, run_id).status == "cancelled"
+        print(f"last request {seen[-1] - stopped:.2f} s after the stop, of {len(seen)}")
+        assert 0 < time.monotonic() - stopped and seen[-1] - stopped < 3
+    finally:
+        with Session.begin() as db:
+            queue.release(db, "x")
+        t.join(30)

@@ -5,16 +5,16 @@ from datetime import timedelta
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import keys, notify
+from . import keys, notify, stream
 from .config import settings
 from .connectors.base import Connector, Health
-from .models import Control, Run, Schedule, WorkerSeen
+from .models import Control, LogStream, Run, Schedule, WorkerSeen
 
 LOW_DISK = 5 * 2**30
 
 
 def collect(connectors: dict[str, Connector]) -> dict:
-    return {"tools": {name: vars(tool.health()) for name, tool in connectors.items()}, "channels": notify.channels(), "sign_ins": keys.addresses(), "repos": repositories()}
+    return {"tools": {name: vars(tool.health()) for name, tool in connectors.items()}, "channels": notify.channels(), "log_stream": stream.ready(), "sign_ins": keys.addresses(), "repos": repositories()}
 
 
 def repositories() -> list[str]:
@@ -50,7 +50,15 @@ def problems(db: Session) -> list[str]:
             out.append("Jobs have been waiting for more than an hour")
     if db.scalar(select(func.count()).select_from(Schedule).where(Schedule.enabled, Schedule.approved_by != "", Schedule.next_at < ago(minutes=10))):
         out.append("A planned run did not start on time")
+    if log_stream(db) and db.scalar(select(func.count()).select_from(LogStream).where(LogStream.failing_since < ago(minutes=15))):
+        out.append("The other system does not take the activity log. The entries wait here")
     return out
+
+
+def log_stream(db: Session) -> dict | None:
+    """How far the activity log is with the other system. None when none is set up."""
+    on = stream.ready() if settings.runs_tools else any(i.get("log_stream") for i in _living(db))
+    return stream.state(db) if on else None
 
 
 def channels(db: Session) -> dict[str, bool]:

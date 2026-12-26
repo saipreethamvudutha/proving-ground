@@ -29,7 +29,7 @@ export DOCKER_HOST=npipe:////./pipe/docker_engine          # see D2
 .venv/Scripts/python scripts/make_samples.py               # planted flaws for the scanners
 bash scripts/install_tools.sh                              # pinned tools and their sandbox images, or name some
 docker compose --env-file .env -f deploy/compose.yml up -d --wait
-podman build -t localhost/pg-agent:1.4 targets/agent && podman build -t localhost/pg-mcp:1.1 targets/mcp && podman build -t localhost/pg-api:1.1 targets/api
+podman build -t localhost/pg-agent:1.5 targets/agent && podman build -t localhost/pg-mcp:1.1 targets/mcp && podman build -t localhost/pg-api:1.1 targets/api
 docker compose --env-file .env -f targets/compose.yml up -d --no-build
 (cd server && ../.venv/Scripts/alembic upgrade head && ../.venv/Scripts/python -m pg.seed)
 (cd server && ../.venv/Scripts/python -m pg up)            # API, worker, relay, viewer

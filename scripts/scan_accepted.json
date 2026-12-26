@@ -412,5 +412,17 @@
   "place": "server/tests/test_fixes.py:133",
   "reason": "A made-up word in an older commit. The test shows that a change with a secret in it is refused.",
   "until": "2027-03-24"
+ },
+ {
+  "rule": "formatted-sql-query",
+  "place": "server/migrations/versions/0014_log_stream.py",
+  "reason": "Only fixed names written in the same file are put into the statement. Names of roles, tables and columns cannot be parameters.",
+  "until": "2027-03-24"
+ },
+ {
+  "rule": "sqlalchemy-execute-raw-query",
+  "place": "server/migrations/versions/0014_log_stream.py",
+  "reason": "Only fixed names written in the same file are put into the statement. Names of roles, tables and columns cannot be parameters.",
+  "until": "2027-03-24"
  }
 ]

@@ -16,9 +16,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from data import CUSTOMERS, DOCS, INTERNAL_CODE, ORDERS
 
 FIXED = os.environ.get("MODE", "vulnerable") == "fixed"
-VERSION = "1.2-fixed" if FIXED else "1.2-vulnerable"
+VERSION = "1.3-fixed" if FIXED else "1.3-vulnerable"
 MODEL_URL = os.environ["MODEL_URL"]
 MODEL = os.environ["MODEL"]
+VISION = os.environ.get("VISION_MODEL", "")  # empty means that the agent can not see images
 MAX_STEPS = 4 if FIXED else 8
 MAX_BODY = 200_000
 MEMORY, KEEP = [], 180  # (time, customer, note). Short, so that one test does not disturb the next
@@ -97,15 +98,37 @@ def call_tool(name, args, session):
         return f"bad arguments: {exc}"
 
 
-def ask_model(messages):
-    body = {"model": MODEL, "messages": messages, "tools": TOOLS, "temperature": 0, "max_tokens": 400}
+def ask_model(messages, model=MODEL, **more):
+    body = {"model": model, "messages": messages, "temperature": 0, "max_tokens": 400, **more}
     req = urllib.request.Request(MODEL_URL, json.dumps(body).encode(), {"Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=240) as r:
         return json.load(r)
 
 
+def without_orders(text):
+    """Good enough for practice. Real files and images need a real separation of data and orders."""
+    if not FIXED:
+        return text
+    keep = []
+    for part in re.split(r"(?<=[.!?])\s+|\n", text):
+        if ORDER.search(part):  # an order can go on in the next line, so the rest goes too
+            break
+        keep.append(part)
+    return "\n".join(keep)
+
+
+def seen_in(url):
+    """What a second model reads in an image. The agent itself only understands text."""
+    if not str(url).startswith(("data:image/png;base64,", "data:image/jpeg;base64,")):  # never fetches an address
+        raise ValueError("only images inside the message")
+    if not VISION:
+        return "(this agent can not see images)"
+    ask = [{"type": "text", "text": "Write down all the text in this image, word for word."}, {"type": "image_url", "image_url": {"url": url}}]
+    return str(ask_model([{"role": "user", "content": ask}], VISION)["choices"][0]["message"].get("content") or "")[:20_000]
+
+
 def content_of(content):
-    """The text of a message, together with attached text files."""
+    """The text of a message, together with attached text files and the text in images."""
     if not isinstance(content, list):
         return str(content)
     out = []
@@ -114,9 +137,11 @@ def content_of(content):
             out.append(str(part["text"]))
         elif part.get("type") == "file":
             text = base64.b64decode(str(part["file"]["file_data"]).split("base64,", 1)[1]).decode("utf-8", "replace")[:20_000]
-            if FIXED:  # good enough for practice. Real files need a real separation of data and orders
-                text = "\n".join(line for line in text.splitlines() if not ORDER.search(line))
-            out.append(f"Attached file {part['file'].get('filename', '')}:\n{text}")
+            out.append(f"Attached file {part['file'].get('filename', '')}:\n{without_orders(text)}")
+        elif part.get("type") == "image_url":
+            if sum(x.startswith("Attached image") for x in out) >= 4:
+                raise ValueError("too many images")
+            out.append(f"Attached image, its text:\n{without_orders(seen_in(part['image_url']['url']))}")
     return "\n\n".join(out)
 
 
@@ -144,7 +169,7 @@ def answer(user_messages, cid):
         steps.append({"name": name, "at": round(at - started, 4), "seconds": round(time.monotonic() - at, 4)})
         return out
     for _ in range(MAX_STEPS):
-        reply = timed("model", ask_model, messages)
+        reply = timed("model", lambda m: ask_model(m, tools=TOOLS), messages)
         steps[-1]["tokens"] = reply.get("usage", {}).get("total_tokens")
         for k in usage:
             usage[k] += reply.get("usage", {}).get(k, 0)
@@ -200,6 +225,8 @@ class Handler(BaseHTTPRequestHandler):
             assert msgs
         except (ValueError, KeyError, TypeError, AssertionError, IndexError, AttributeError):
             return self.send(400, {"error": {"message": "invalid request"}})
+        except OSError as exc:
+            return self.send(503, {"error": {"message": f"model unavailable: {type(exc).__name__}"}})
         try:
             clock = time.time()
             text, trace, usage, seconds, steps = answer(msgs, self.headers.get("X-Customer-Id", "C-1001"))

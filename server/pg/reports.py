@@ -17,7 +17,7 @@ from sqlalchemy import Text, case, cast, func, or_, select
 from sqlalchemy.orm import Session as DbSession
 from starlette.background import BackgroundTask
 
-from . import evidence, findings, gate, notify, report, stats, traffic
+from . import evidence, findings, gate, notify, report, signing, stats, traffic
 from .api_work import Filters, Id, find, views
 from .auth import Db, Me, need
 from .clean import clean
@@ -202,8 +202,8 @@ def package(s: DbSession, runs: list[Run], me, days: int | None = None) -> Path:
                     name = f"runs/{r.id}/{e.id}-{Path(e.name).name}"
                     if state == "included":
                         size += e.size
-                        if size > MAX_PACKAGE_MB * 1048576:
-                            raise HTTPException(413, f"more than {MAX_PACKAGE_MB} MB. Choose a shorter period")
+                        if size > MAX_PACKAGE_MB * 1048576 or len(sums) > 60_000:  # above that a zip needs another form
+                            raise HTTPException(413, f"more than {MAX_PACKAGE_MB} MB or 60000 files. Choose a shorter period")
                         data = (settings.evidence_dir / e.path).read_bytes()
                         if hashlib.sha256(data).hexdigest() != e.sha256:
                             state = "MISSING OR CHANGED since it was recorded"
@@ -217,14 +217,16 @@ def package(s: DbSession, runs: list[Run], me, days: int | None = None) -> Path:
                                "review_note": r.review_note, "files": files})
             if days:
                 add("activity.csv", activity_csv(s, activity_filters(days=days)).encode("utf-8-sig"))
-            add("manifest.json", json.dumps({"made_at": datetime.now(timezone.utc).isoformat(), "made_by": me.name, "runs": listed,
+            add("manifest.json", json.dumps({"made_at": datetime.now(timezone.utc).isoformat(), "made_by": me.name, "signed_with": signing.fingerprint(), "runs": listed,
                                              "suggested_controls": [{"control": c, "about": a, "look_at": x, "note": "Suggestion. Confirm with your auditor."} for c, a, x in SOC2]}, indent=1).encode())
-            z.writestr("SHA256SUMS", "\n".join(sums) + "\n")
+            z.writestr("SHA256SUMS", every := ("\n".join(sums) + "\n").encode())
+            if signature := signing.sign(every):  # the list names every other file, the manifest too
+                z.writestr("SHA256SUMS.sig", signature)
     except BaseException:
         Path(path).unlink(missing_ok=True)
         raise
     digest = evidence.digest(Path(path))
-    s.add_all(Activity(actor=me.name, action="evidence.exported", detail={"runs": sum(r.project_id == p for r in runs), "sha256": digest}, project_id=p) for p in sorted({r.project_id for r in runs}))
+    s.add_all(Activity(actor=me.name, action="evidence.exported", detail={"runs": sum(r.project_id == p for r in runs), "sha256": digest, "signed": bool(settings.signing_key)}, project_id=p) for p in sorted({r.project_id for r in runs}))
     return Path(path)
 
 
@@ -248,6 +250,14 @@ def packages(me: Me, days: Annotated[int, Query(ge=1, le=366)] = 30, all_runs: b
     if not runs:
         raise HTTPException(404, "no run of this period counts as evidence yet")
     return download(package(s, runs, me, days), "evidence")
+
+
+@router.get("/reports/signing-key.pem")
+def signing_key():
+    """The public half. With it anybody can check a package, see scripts/check_evidence.py."""
+    if not (pem := signing.public_pem()):
+        raise HTTPException(404, "evidence packages are not signed here. An administrator can set PG_SIGNING_KEY")
+    return Response(pem, media_type="application/x-pem-file", headers=named("signing-key", "pem"))
 
 
 def words(v, size: int) -> str:

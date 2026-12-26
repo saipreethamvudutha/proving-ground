@@ -47,7 +47,7 @@ elif what == "gateway":
 elif what == "relay":
     from .config import read_env
     env = read_env()
-    os.environ |= {"PG_RELAY_TOKEN": env["PG_RELAY_TOKEN"], "MODEL": env["PG_MODEL"], "MODEL_UPSTREAM": f"{settings.gateway_url}/agent/0", "MODEL_KEY": settings.practice_key}
+    os.environ |= {"PG_RELAY_TOKEN": env["PG_RELAY_TOKEN"], "MODEL": env["PG_MODEL"], "VISION_MODEL": env.get("PG_VISION_MODEL", ""), "MODEL_UPSTREAM": f"{settings.gateway_url}/agent/0", "MODEL_KEY": settings.practice_key}
     sys.argv = ["relay.py", "dial"]
     runpy.run_path(str(ROOT / "targets/agent/relay.py"), run_name="__main__")
 elif what == "guard":

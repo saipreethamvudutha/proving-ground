@@ -141,7 +141,7 @@ def test_evidence_tampering_is_detected_and_rows_are_append_only(target):
     assert evidence.verify(ev)
     (settings.evidence_dir / ev.path).write_text("[false]")
     assert not evidence.verify(ev)
-    for sql in ("UPDATE evidence SET sha256=''", "DELETE FROM results", "TRUNCATE activity"):
+    for sql in ("UPDATE evidence SET sha256=''", "DELETE FROM results", "TRUNCATE activity CASCADE"):
         with pytest.raises(DBAPIError, match="append-only"), Session.begin() as db:
             db.execute(text(sql))
 

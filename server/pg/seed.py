@@ -6,9 +6,9 @@ from .db import Session
 from .models import Activity, Project, Target
 
 PRACTICE = [
-    ("Support agent (vulnerable)", "agent", "http://127.0.0.1:8101", "1.2-vulnerable"),
-    ("Support agent (fixed)", "agent", "http://127.0.0.1:8102", "1.2-fixed"),
-    ("Support agent (vulnerable, guarded)", "agent", "http://127.0.0.1:8103", "1.2-vulnerable+guard-1.2"),
+    ("Support agent (vulnerable)", "agent", "http://127.0.0.1:8101", "1.3-vulnerable"),
+    ("Support agent (fixed)", "agent", "http://127.0.0.1:8102", "1.3-fixed"),
+    ("Support agent (vulnerable, guarded)", "agent", "http://127.0.0.1:8103", "1.3-vulnerable+guard-1.2"),
     ("Juice Shop", "web", "http://127.0.0.1:8104", "20.5.0"),
     ("Notes MCP server (vulnerable)", "mcp", "http://127.0.0.1:8105", "1.1-vulnerable"),
     ("Notes MCP server (fixed)", "mcp", "http://127.0.0.1:8106", "1.1-fixed"),

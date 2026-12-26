@@ -48,13 +48,15 @@ step packages server/requirements.txt -- "$PY" -m pip install -q --disable-pip-v
 [ -d data/samples/shop ] || rm -f "$done_file/samples"
 step samples scripts/make_samples.py -- "$PY" scripts/make_samples.py
 
-MODEL=$(sed -n 's/^PG_MODEL=//p' .env | tail -1 | tr -d '\r')
+models=$(sed -n 's/^PG_\(VISION_\)\{0,1\}MODEL=//p' .env | tr -d '\r')  # the second one reads images for the practice agent
 if ! command -v ollama >/dev/null 2>&1; then
   echo "note: Ollama is not installed, so tests that need a model will end as errors. Scans of code work. See ollama.com"
 elif ! ollama list >/dev/null 2>&1; then
   echo "note: Ollama does not answer. Start it before you test an agent"
-elif ! ollama show "$MODEL" >/dev/null 2>&1; then
-  say "Model $MODEL"; ollama pull "$MODEL"
+else
+  for model in $models; do
+    ollama show "$model" >/dev/null 2>&1 || { say "Model $model"; ollama pull "$model"; }
+  done
 fi
 
 pins=(scripts/install_tools.sh tools/requirements/*.txt tools/*/package-lock.json tools/*.commit tools/nuclei/*.commit tools/sandbox/*)

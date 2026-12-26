@@ -28,6 +28,7 @@ are not part of this repository. Licences were read from the packages or reposit
 | Kubescape | 4.0.23 | Apache-2.0 | separate process |
 | Kubescape regolibrary | 2.0.39 | Apache-2.0 | data, the rules of Kubescape |
 | Schemathesis | 4.36.5 | MIT | separate process |
+| Granite 4 (`tiny-h`) and Granite 3.2 Vision (2B) by IBM | through Ollama | Apache-2.0 | models, downloaded for the practice agent and the judges |
 | Nuclei and its templates | 3.11.1 | MIT | container and downloaded data |
 
 **Two need care before you offer this platform to others.** Phoenix may not be offered as a

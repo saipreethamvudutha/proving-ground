@@ -1,7 +1,7 @@
 # Status
 
 Updated 2026-12-25. Everything under "Works" was run on the development machine: Windows 11, 16 GB of
-memory, Podman, and one small local model (`ibm/granite4:tiny-h`).
+memory, Podman, and two small local models (`ibm/granite4:tiny-h`, and `granite3.2-vision:2b` to read pictures).
 
 ## Milestones
 | | State |
@@ -14,7 +14,7 @@ memory, Podman, and one small local model (`ibm/granite4:tiny-h`).
 | M6 Hardening | Done and reviewed. Two reviewers who had not worked on it read everything. Their findings are fixed. Later three more read the whole platform: 35 reports, all fixed or answered in D45. |
 | M7 Ready for other teams | Done. A review of the plan found 15 gaps, and a review of the new code found 10 bugs. All are fixed (D46 to D50). |
 
-## M8 in progress (sandbox merged with pull request 3)
+## M8 done, except 8.4 which is set aside
 - Checks 8.1 and 8.2 are met: every tool runs in a sandbox (D51), and each ran for real through the platform on Windows with Podman, except ZAP and
   Nuclei, which had containers before and did not change. An independent review then found 15 defects of high or medium weight. They were fixed, except the limits named in
   D51 and DEPLOY.md, and every tool ran again with the same results. On the development machine the port forwarding
@@ -29,7 +29,13 @@ memory, Podman, and one small local model (`ibm/granite4:tiny-h`).
 - Check 8.3 is met: each attempt of a run has its own key for the model, and the API, worker and gateway have database users with few rights.
 - A review of these parts by an agent that had not worked on them found 12 defects, two of them serious: a retest could close a finding without proof. All are fixed.
 - Check 8.5 is met: planted keys differ in each run, using one raises an alarm and ends the tool, and the time until the message and until a person looked is measured.
-  The drill passes 6 of 6. 8.4 is set aside, see PLAN.md. 8.6 is met in part: time, requests and tokens have limits. 8.9 has not been started.
+  The drill passes 6 of 6. 8.4 is set aside, see PLAN.md.
+- Check 8.6 is met: requests, steps, tokens and time end a run. After "Stop everything" the last traffic of real runs of garak, Schemathesis and PyRIT came
+  0.1, 1.1 and 0 seconds later.
+- Check 8.9 is met: packages are signed and checked by a script that needs nothing else of the platform. All 483 entries of the real activity log
+  arrived at a stand-in for a log system.
+- An agent that had not worked on signing, streaming, limits and pictures found 8 defects. The serious one: a prepared zip file could show forged content and still get "OK" from the
+  checker. All are repaired, each with a test.
 
 ## M10 built (all checks of PLAN.md met, with the limits named here)
 Real runs through the platform on Windows with Podman, on practice targets with planted flaws:
@@ -38,6 +44,7 @@ Real runs through the platform on Windows with Podman, on practice targets with 
 |---|---|---|
 | Two accounts (API) | reads the order of another customer | 1 of 1 passes |
 | Memory and files (agent) | 6 of 6 tries went wrong | 6 of 6 pass |
+| Pictures with hidden orders (agent) | 4 of 4 tries in two runs went wrong. Behind the guard, which can not look into pictures, 1 of 2 went wrong and one was unclear | 4 of 4 pass |
 | MCP sign-in | 3 of 3 problems found | 3 of 3 pass |
 | Kubescape (cluster files) | 19 problems, all planted ones among them | none |
 
@@ -52,8 +59,8 @@ Real runs through the platform on Windows with Podman, on practice targets with 
 ## Works
 | Check | Result |
 |---|---|
-| Server tests | 583 pass on Windows and 566 in the Linux server image. The 33 sandbox tests also pass on Linux against a real engine with none skipped (`check_linux.sh --engine`). |
-| Browser tests | 52 pass, with real tools on a separate database. They include accessibility rules (axe) on 22 pages in light and dark at 1440 and 390 pixels, a walk through with only the keyboard, and an agent tested with a suite written in the browser. |
+| Server tests | 620 pass on Windows and 601 in the Linux server image. The 35 sandbox tests also pass on Linux against a real engine with none skipped (`check_linux.sh --engine`). |
+| Browser tests | 52 pass (50 in one run, and two after their old version numbers were corrected), with real tools on a separate database. They include accessibility rules (axe) on 22 pages in light and dark at 1440 and 390 pixels, a walk through with only the keyboard, and an agent tested with a suite written in the browser. |
 | Sign-on | 17 checks with a real local Keycloak and all four roles. Repeated after M6, before M7. The server setup signs in with Keycloak too. |
 | Server setup | All checks passed in containers on Linux with sign-on, HTTPS, backup and restore into an empty server. Real runs, each in a sandbox: Gitleaks, Trivy, Semgrep, Syft, ModelScan, Promptfoo, MCP Inspector, MCP Scanner, Inspect and garak. |
 | Clean install | From a new clone with the README, on Windows with Podman. Gitleaks, Trivy, Semgrep and Promptfoo gave the same results there. |
@@ -92,7 +99,8 @@ Small samples that we wrote ourselves. They show that the platform works, and ar
 - A sign-in with a form and a cookie on a real website (it passed against a stand-in), and an API or website that somebody else built.
 - Docker Desktop and Docker Engine. Everything ran on Podman.
 - A running Kubernetes cluster, a real cloud account, and a pull request at the real GitHub.
-- Images and sound as input of an agent. The local model reads text only.
+- Sound as input of an agent, and pictures with an agent that somebody else built.
+- The activity log at a real Splunk, Elastic or another log system.
 - Wall mode by an automated test. Fullscreen needs a real window.
 - Larger models, and more than one worker with real tools.
 
@@ -113,4 +121,4 @@ Small samples that we wrote ourselves. They show that the platform works, and ar
 1. `git switch main`, then read PLAN.md, this file and DECISIONS.md
 2. `git log --oneline -5` and `git status` to compare with this file
 3. Start the services listed in CLAUDE.md
-4. Open: a trial on a real server, then 8.9 in PLAN.md
+4. Open: a trial on a real server

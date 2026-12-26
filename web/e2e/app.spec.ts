@@ -294,6 +294,13 @@ test("a CI token is shown once and can be revoked", async ({ page }) => {
   await panel.getByRole("button", { name: `Revoke token ${name}` }).click(); await expect(panel.getByRole("row", { name: new RegExp(name) })).toContainText("Revoked");
 });
 
+test("the system page gives the key that checks evidence", async ({ page, request }) => {
+  await page.goto("/#/system"); const panel = page.getByRole("region", { name: "Records and limits" });
+  await expect(panel.getByRole("row", { name: /Signed evidence/ })).toContainText("Every evidence package carries a signature");
+  await expect(panel.getByRole("row", { name: /Activity log/ })).toContainText("Not set up"); await expect(panel).toContainText("20,000 requests");
+  const key = await request.get("/api/reports/signing-key.pem"); expect(await key.text()).toContain("BEGIN PUBLIC KEY");
+});
+
 test("coverage names what was not tested", async ({ page }) => {
   await page.goto("/#/coverage");
   await expect(page.getByText("Not tested").first()).toBeVisible(); await expect(page.getByText("Needs a person").first()).toBeVisible();

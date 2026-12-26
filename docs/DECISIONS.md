@@ -367,3 +367,25 @@ These runs never count for a release.
 We found no maintained open-source tool that tests whether an agent mixes up the memory of two users, or whether an MCP server asks for a sign-in, so there
 is one short script for each. Both only read: the first one uses secrets that it made up, the second one lists tools and never calls one.
 A silent agent proves nothing, so memory passes only when the owner still gets the secret back.
+
+## D64 The list of hashes is signed, and the public key travels separately
+Ed25519 over the file `SHA256SUMS`, which names every other file of the package. OpenSSL can check it, and `scripts/check_evidence.py` does all
+checks with one file and one library. The public key is not inside the package, because whoever forges a package could put their own key there. The key pair is
+made from `PG_SIGNING_KEY`, which only the API gets. A signature shows that this platform made the package and that nobody changed it since. The checker accepts only the plain form of a zip file that
+the platform writes, because a prepared one can show the signed files to one program and others to the next. It does not
+show that a test was a good one, and it does not protect against somebody who controls the server.
+
+## D65 The activity log goes out from a list in the database
+A trigger writes the number of every new entry into a second table, in the same transaction. The worker sends what is in it and removes an entry only after the other
+system accepted it. We did not send "everything after number N", because entries are not saved in the order of their numbers and one could be skipped.
+The price is that an entry can arrive twice; its `id` tells. When the receiver calls a part too large, the next ones are smaller. The format is JSON lines over HTTP, which the common log systems take. There is no syslog.
+
+## D66 A run that reaches a limit is an error
+A tool that gets refusals may still write a friendly report, so the worker ends the run and claims nothing. Steps are the calls of a tool to the model of the platform.
+What an agent does by itself is not counted: we see only what it answers. The highest numbers of real runs so far were 1118 requests, 40 steps and 33 thousand tokens, and the
+limits are far above (20 000, 2 000 and 1 million). ZAP and Nuclei do not pass through the door that counts, so they have a speed and a time limit.
+
+## D67 Pictures with hidden orders, and a second small model
+The tool that attaches text files now attaches pictures too, drawn anew for each try. The practice agent needs a model that can read them: `granite3.2-vision:2b`
+(Apache 2.0, 2.4 GB) writes down the text and the usual model answers. An agent of your own brings its own model.
+The guard checks text only. It let the pictures through, which is a real gap of such guards and not a mistake in the test.

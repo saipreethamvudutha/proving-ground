@@ -23,7 +23,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from . import alarms
 from .config import settings
 from .db import Session
-from .models import Control, ModelCall, Run
+from .models import RUN_LIMIT, Control, ModelCall, Run
 
 SOURCES = ("agent", "guard", "judge", "attacker")
 POSTS, GETS = ("v1/chat/completions", "api/chat"), ("api/tags", "v1/models")
@@ -201,6 +201,17 @@ async def while_active(work, run_id: int, key: str):
             await asyncio.wait({task})
 
 
+def used_up(run_id: int) -> None:
+    """A run has a number of steps and tokens. Beyond it every call is refused, and the worker ends the run."""
+    with Session() as db:
+        began = db.scalar(select(Run.started_at).where(Run.id == run_id))  # a second attempt starts from zero
+        steps, used = db.execute(select(func.count(), func.coalesce(func.sum(ModelCall.tokens_in + ModelCall.tokens_out), 0)).where(ModelCall.run_id == run_id, ModelCall.tries > 0, ModelCall.at >= began)).one()
+    if steps >= settings.run_max_steps:
+        raise Refused(403, f"{RUN_LIMIT}{settings.run_max_steps} model calls", 3600)
+    if used >= settings.run_max_tokens:
+        raise Refused(403, f"{RUN_LIMIT}{settings.run_max_tokens} tokens", 3600)
+
+
 def spent(project: int | None) -> tuple[float, float]:
     day = datetime.combine(datetime.now(timezone.utc), clock.min, timezone.utc)
     with Session() as db:
@@ -263,10 +274,11 @@ async def call(source: str, run_id: str, path: str, request: Request):
             return await no(413, "the request is too large")
     try:
         body = json.loads(raw)
-        if not isinstance(body, dict) or body.get("model") != settings.model:
+        if not isinstance(body, dict) or body.get("model") not in (settings.model, settings.vision_model) or not body["model"]:
             raise ValueError
     except (ValueError, RecursionError):
         return await no(400, f"send JSON for the model {settings.model}")
+    asked = body["model"]
     body["stream"] = False  # whole answers only, so tokens can be counted
     began, tries, waited, project, reason, used, status = time.monotonic(), 0, 0.0, None, "", (0, 0), 500
 
@@ -277,6 +289,8 @@ async def call(source: str, run_id: str, path: str, request: Request):
         tries = n
     try:
         project = await run_in_threadpool(owner, run_id, key)
+        if project:
+            await run_in_threadpool(used_up, run_id)
         if settings.model_price_in or settings.model_price_out:
             total, mine = await run_in_threadpool(spent, project)
             if (settings.model_spend_per_day and total >= settings.model_spend_per_day) or (settings.project_spend_per_day and mine >= settings.project_spend_per_day):
@@ -286,6 +300,8 @@ async def call(source: str, run_id: str, path: str, request: Request):
             waited = time.monotonic() - began
             if waited > 0.5:  # much can happen while standing in line
                 await run_in_threadpool(owner, run_id, key)
+                if project:
+                    await run_in_threadpool(used_up, run_id)
             r = await while_active(forward(client, gate, path, body, count), run_id, key)
         status, out = r.status_code, Response(r.content, r.status_code, media_type="application/json")
         try:
@@ -297,7 +313,7 @@ async def call(source: str, run_id: str, path: str, request: Request):
         status, reason = x.status, x.reason
         out = JSONResponse({"error": {"message": f"model gateway: {x.reason}"}}, x.status, {"Retry-After": str(max(1, round(x.after)))})
     cost = (used[0] * settings.model_price_in + used[1] * settings.model_price_out) / 1e6
-    await run_in_threadpool(write, source=source, run_id=run_id if project else None, project_id=project, model=settings.model, status=status, reason=reason, tries=tries,
+    await run_in_threadpool(write, source=source, run_id=run_id if project else None, project_id=project, model=asked, status=status, reason=reason, tries=tries,
                             waited_ms=round(waited * 1000), delay_ms=round((time.monotonic() - began) * 1000), tokens_in=used[0], tokens_out=used[1], cost=cost)
     return out
 

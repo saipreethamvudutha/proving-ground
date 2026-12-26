@@ -21,7 +21,7 @@ You register a **target** (an agent, API, website, MCP server, code, image or cl
 |---|---|---|
 | Source code | Semgrep, Gitleaks | Trivy and OSV-Scanner for packages, Syft for a parts list, Kubescape for cluster files |
 | A container image | Trivy | Syft |
-| An agent or chatbot | Promptfoo | garak, PyRIT, Inspect, DeepEval, Memory and files |
+| An agent or chatbot | Promptfoo | garak, PyRIT, Inspect, DeepEval, Memory, files and images |
 | An MCP server | MCP sign-in | Cisco MCP Scanner. MCP Inspector fits only the practice server |
 | An API | Schemathesis | Two accounts |
 | A website | ZAP | Nuclei |
@@ -62,7 +62,8 @@ clearly more often than in the last import, the run says so, and Slack, mail or 
 
 ## Can one customer read the data of another?
 - **An API:** give two test accounts in `PG_SIGN_INS` (`second_body`), then run **Two accounts**. It only reads.
-- **An agent that remembers:** name two test users in `PG_AGENT_USERS`, then run **Memory and files**.
+- **An agent that remembers:** name two test users in `PG_AGENT_USERS`, then run **Memory, files and images**.
+- **Orders in files and pictures:** the same tool attaches both. It needs an agent that takes `file` or `image_url` parts, and says so when yours does not.
 - **An MCP server:** put its key into `PG_TARGET_KEYS`, then run **MCP sign-in**. It never calls a tool of the server.
 
 ## Cloud accounts and clusters
@@ -81,11 +82,16 @@ holds such keys too, and a tool that uses one is stopped. The **drill** proves t
 **Release gate** shows what still blocks a version: tests, security, open findings, missing reviews. A person starts a run, so another person
 reviews it before it counts. Runs from a schedule or from CI count without that. `scripts/ci.py` asks the same question in your pipeline.
 
+## Give evidence to somebody else
+Download it at the top of the command center (30 days), or on the page of one run. The package holds the raw files, results, reviews and hashes, and is signed.
+The other person checks it with [check_evidence.py](../scripts/check_evidence.py) and the public key from the page **System**. Send them the key separately from the package.
+
 ## When something is wrong
 | You see | Do this |
 |---|---|
 | A tool is "not installed" | `bash scripts/install_tools.sh <name>` and check that Docker or Podman runs |
 | A run waits and waits | One heavy job runs at a time. Look at **System** to see whether the worker is alive |
 | "Error" instead of a result | The tool could not finish, so nothing is claimed. The reason is at the top of the run |
+| "Limit of … reached" | The tool wanted more than one run may use. Choose fewer tries, or raise the limit (see DEPLOY.md) |
 | The version does not fit | The target changed. Register its new version, so results do not get mixed up |
 | Everything has to stop | **Stop everything**, at the top of the command center |

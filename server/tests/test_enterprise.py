@@ -260,7 +260,7 @@ def test_the_database_itself_hides_other_projects(two):
 
 
 def test_every_table_with_project_data_is_protected():
-    free = {"alembic_version", "users", "sessions", "logins", "members", "api_tokens", "controls", "workers"}
+    free = {"alembic_version", "users", "sessions", "logins", "members", "api_tokens", "controls", "workers", "activity_unsent", "log_stream"}  # the last two hold numbers of entries, not the entries
     with Session() as db:
         rows = db.execute(text("SELECT relname, relrowsecurity FROM pg_class c JOIN pg_namespace n ON n.oid = relnamespace WHERE nspname = 'public' AND relkind = 'r'")).all()
     assert {n for n, on in rows if not on} == free

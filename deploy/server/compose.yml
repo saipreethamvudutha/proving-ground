@@ -38,6 +38,8 @@ x-limits: &limits
   PG_MODEL_PRICE_OUT:
   PG_MODEL_SPEND_PER_DAY:
   PG_PROJECT_SPEND_PER_DAY:
+  PG_RUN_MAX_STEPS:
+  PG_RUN_MAX_TOKENS:
 # For the API, which queues the runs, and the worker
 x-work: &work
   PG_WEB_TARGETS:
@@ -48,11 +50,15 @@ x-work: &work
   PG_MAX_EVIDENCE_MB:
   PG_MAX_WORK_MB:
   PG_MAX_ATTEMPTS:
+  PG_RUN_MAX_REQUESTS:
 # Only the worker sends messages, so only it gets these
 x-messages: &messages
   PG_SLACK_WEBHOOK:
   PG_WEBHOOK_URL:
   PG_WEBHOOK_SECRET:
+  PG_LOG_URL:
+  PG_LOG_SECRET:
+  PG_LOG_HEADER:
   PG_SMTP_HOST:
   PG_SMTP_PORT:
   PG_SMTP_TLS:
@@ -133,6 +139,7 @@ services:
       PG_HOST: 0.0.0.0
       PG_RUNS_TOOLS: "false"  # it asks the workers
       PG_SESSION_HOURS:
+      PG_SIGNING_KEY: ${PG_SIGNING_KEY:-}
       PG_OIDC_ISSUER: ${PG_OIDC_ISSUER:?sign-on is required on a server}
       PG_OIDC_CLIENT_ID: ${PG_OIDC_CLIENT_ID:-proving-ground}
       PG_OIDC_CLIENT_SECRET: ${PG_OIDC_CLIENT_SECRET:?fill in server.env}
@@ -149,7 +156,7 @@ services:
     <<: *app
     init: false  # an init process would show the settings of the worker to every tool
     command: ["python", "-m", "pg", "worker"]
-    environment: { <<: [*env, *work, *messages], PG_DATABASE_URL: "postgresql+psycopg://proving_ground_worker:${PG_DB_WORKER_PASSWORD}@db:5432/pg", PG_TARGET_KEYS: , PG_REPOS: , PG_SIGN_INS: , PG_AGENT_USERS: , DOCKER_HOST: "unix:///run/engine.sock" }
+    environment: { <<: [*env, *work, *messages], PG_DATABASE_URL: "postgresql+psycopg://proving_ground_worker:${PG_DB_WORKER_PASSWORD}@db:5432/pg", PG_RUN_MAX_STEPS: , PG_RUN_MAX_TOKENS: , PG_TARGET_KEYS: , PG_REPOS: , PG_SIGN_INS: , PG_AGENT_USERS: , DOCKER_HOST: "unix:///run/engine.sock" }
     # Every tool runs in a container of its own without a network. The worker starts them through this socket.
     # WARNING: whoever controls the socket controls every container of its owner. Use a separate user with rootless Podman or
     # rootless Docker that runs nothing else. Never use /var/run/docker.sock of root.
