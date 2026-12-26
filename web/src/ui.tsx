@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import type { CaseRate, Run, Severity, Status, Trend } from "./api";
+import { Mark, OpenMark } from "./marks";
 
 const PATHS: Record<string, string> = {
   home: "M2.5 7.2 8 2.5l5.5 4.7v6.3h-4V9.8h-3v3.7h-4z", bug: "M5.5 5.5a2.5 2.5 0 0 1 5 0M4.5 6h7v3.5a3.5 3.5 0 0 1-7 0zM1.8 5l2.7 1.5M14.2 5l-2.7 1.5M1.5 9h3M14.5 9h-3M2.5 13l2.4-1.8M13.5 13l-2.4-1.8",
@@ -71,8 +72,9 @@ export function State({ error, loading, empty, children }: { error: string; load
 }
 export const Panel = ({ title, side, children, flush }: { title: string; side?: ReactNode; children: ReactNode; flush?: boolean }) => (
   <section className="panel"><header><h2>{title}</h2>{side && <div className="side">{side}</div>}</header><div className={flush ? "flush" : "body"}>{children}</div></section>);
-export const Head = ({ title, sub, children }: { title: ReactNode; sub?: ReactNode; children?: ReactNode }) => (
-  <div className="head"><div><h1>{title}</h1>{sub && <p>{sub}</p>}</div>{children && <div className="actions">{children}</div>}</div>);
+export const Head = ({ title, sub, children }: { title: ReactNode; sub?: ReactNode; children?: ReactNode }) => {
+  const mark = useContext(OpenMark);
+  return <div className="head">{mark && <Mark name={mark} tile />}<div className="title"><h1>{title}</h1>{sub && <p>{sub}</p>}</div>{children && <div className="actions">{children}</div>}</div>; };
 export const Table = ({ label, heads, children }: { label: string; heads: string[]; children: ReactNode }) => (
   <div className="scroll" tabIndex={0} role="region" aria-label={label}><table><thead><tr>{heads.map((h) => <th key={h} scope="col">{h || <span className="sr">Actions</span>}</th>)}</tr></thead><tbody>{children}</tbody></table></div>);
 export const Out = ({ href, children, button }: { href: string; children: ReactNode; button?: boolean }) =>

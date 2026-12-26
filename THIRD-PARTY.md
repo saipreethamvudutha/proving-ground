@@ -55,6 +55,6 @@ SQLAlchemy, starlette, typing-inspection, typing-extensions, tzdata, uvicorn.
 Only for tests: pytest, pytest-xdist, execnet, iniconfig, pluggy, Pygments.
 
 ## Libraries in the web interface
-react, react-dom, scheduler (MIT). IBM Plex Sans and IBM Plex Mono fonts (OFL-1.1).
+react, react-dom, scheduler (MIT). IBM Plex Sans, IBM Plex Mono and Red Hat Display fonts (OFL-1.1).
 Only for building and tests: Vite, its React plugin and the React types (MIT), TypeScript and Playwright (Apache-2.0),
 axe-core and its Playwright package (MPL-2.0).

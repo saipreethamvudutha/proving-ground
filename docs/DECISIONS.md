@@ -395,3 +395,9 @@ An impossible triangle, standing on its point like a shield, with a tick as one 
 which is what this platform does with agents and scanners. Drawn for this project from plain geometry, no outside artwork.
 `web/public/logo.svg` is the mark, `icon.svg` the browser tab, and `logo-live.svg` (sign-in page and README) adds a moving light that stays off for people
 who ask their system for less motion.
+
+## D69 One look, taken from the logo
+A dark frame around a light sheet, indigo for actions, mint for what is proven, and the 60 degree angle of the logo in dividers and result strips.
+The blue to violet gradient is only for the main button, the picture of the person and the line at the open page. Red, amber and green keep their meaning as states.
+Every page and tool has a mark of our own in `web/src/marks.tsx`, folded from flat pieces with exactly one kind of mint piece: what that page or tool proves.
+They are not the logos of the tools and stand for no endorsement. A new tool without a mark gets the plain box called `other`.
