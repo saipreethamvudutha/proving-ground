@@ -34,6 +34,8 @@ memory, Podman, and two small local models (`ibm/granite4:tiny-h`, and `granite3
   0.1, 1.1 and 0 seconds later.
 - Check 8.9 is met: packages are signed and checked by a script that needs nothing else of the platform. All 483 entries of the real activity log
   arrived at a stand-in for a log system.
+- An agent that had not worked on signing, streaming, limits and pictures found 8 defects. The serious one: a prepared zip file could show forged content and still get "OK" from the
+  checker. All are repaired, each with a test.
 
 ## M10 built (all checks of PLAN.md met, with the limits named here)
 Real runs through the platform on Windows with Podman, on practice targets with planted flaws:
@@ -57,7 +59,7 @@ Real runs through the platform on Windows with Podman, on practice targets with 
 ## Works
 | Check | Result |
 |---|---|
-| Server tests | 583 pass on Windows and 566 in the Linux server image. The 33 sandbox tests also pass on Linux against a real engine with none skipped (`check_linux.sh --engine`). |
+| Server tests | 620 pass on Windows and 601 in the Linux server image. The 35 sandbox tests also pass on Linux against a real engine with none skipped (`check_linux.sh --engine`). |
 | Browser tests | 52 pass, with real tools on a separate database. They include accessibility rules (axe) on 22 pages in light and dark at 1440 and 390 pixels, a walk through with only the keyboard, and an agent tested with a suite written in the browser. |
 | Sign-on | 17 checks with a real local Keycloak and all four roles. Repeated after M6, before M7. The server setup signs in with Keycloak too. |
 | Server setup | All checks passed in containers on Linux with sign-on, HTTPS, backup and restore into an empty server. Real runs, each in a sandbox: Gitleaks, Trivy, Semgrep, Syft, ModelScan, Promptfoo, MCP Inspector, MCP Scanner, Inspect and garak. |

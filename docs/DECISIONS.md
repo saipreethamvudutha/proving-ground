@@ -371,13 +371,14 @@ A silent agent proves nothing, so memory passes only when the owner still gets t
 ## D64 The list of hashes is signed, and the public key travels separately
 Ed25519 over the file `SHA256SUMS`, which names every other file of the package. OpenSSL can check it, and `scripts/check_evidence.py` does all
 checks with one file and one library. The public key is not inside the package, because whoever forges a package could put their own key there. The key pair is
-made from `PG_SIGNING_KEY`, which only the API gets. A signature shows that this platform made the package and that nobody changed it since. It does not
+made from `PG_SIGNING_KEY`, which only the API gets. A signature shows that this platform made the package and that nobody changed it since. The checker accepts only the plain form of a zip file that
+the platform writes, because a prepared one can show the signed files to one program and others to the next. It does not
 show that a test was a good one, and it does not protect against somebody who controls the server.
 
 ## D65 The activity log goes out from a list in the database
 A trigger writes the number of every new entry into a second table, in the same transaction. The worker sends what is in it and removes an entry only after the other
 system accepted it. We did not send "everything after number N", because entries are not saved in the order of their numbers and one could be skipped.
-The price is that an entry can arrive twice; its `id` tells. The format is JSON lines over HTTP, which the common log systems take. There is no syslog.
+The price is that an entry can arrive twice; its `id` tells. When the receiver calls a part too large, the next ones are smaller. The format is JSON lines over HTTP, which the common log systems take. There is no syslog.
 
 ## D66 A run that reaches a limit is an error
 A tool that gets refusals may still write a friendly report, so the worker ends the run and claims nothing. Steps are the calls of a tool to the model of the platform.

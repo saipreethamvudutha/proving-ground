@@ -111,7 +111,7 @@ old packages then need the old one. Give the public key (page System) to the peo
 pip install cryptography
 python check_evidence.py evidence.zip --key signing-key.pem      # scripts/check_evidence.py
 ```
-It ends with 0 only when every file is unchanged and the signature fits. With OpenSSL alone, after unpacking:
+It ends with 0 only when every file is unchanged and the signature fits. With OpenSSL alone, check what you unpacked and not only the zip file:
 `openssl pkeyutl -verify -pubin -inkey signing-key.pem -rawin -in SHA256SUMS -sigfile SHA256SUMS.sig`, then `sha256sum -c SHA256SUMS`.
 
 **Activity log for another system.** Set `PG_LOG_URL` and one or both of these: `PG_LOG_HEADER` for what the receiver asks for, and `PG_LOG_SECRET` for a signature like the one of
