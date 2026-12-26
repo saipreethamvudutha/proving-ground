@@ -54,7 +54,7 @@ class Guard extends Component<{ children: ReactNode }, { broken: boolean }> {
 function Door() {
   const me = useApi<Me>("/api/me", 5000), [out, setOut] = useState(false);
   useEffect(() => { const f = () => setOut(true); addEventListener("pg-signed-out", f); return () => removeEventListener("pg-signed-out", f); }, []);
-  if (out) return <main className="door"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 3.500 5.500v6c0 5 3.500 8.700 8.500 10.500 5-1.800 8.500-5.500 8.500-10.500v-6z" /><path d="m8 12 2.800 2.800L16 9.500" /></svg><h1>Proving Ground</h1><p>Sign in with your organisation account.</p><a className="btn primary" href="/auth/login">Sign in</a></main>;
+  if (out) return <main className="door"><img src="/logo-live.svg" alt="" /><h1>Proving Ground</h1><p>Sign in with your organisation account.</p><a className="btn primary" href="/auth/login">Sign in</a></main>;
   if (!me.data) return <main className="door"><State error={me.error} loading /></main>;
   // A project this person may not see, for example after somebody else used this browser. Everything would look empty and fine.
   if (project() && !me.data.projects.some((p) => String(p.id) === project())) { forget(); location.reload(); return <main className="door"><State error="" loading /></main>; }
@@ -92,7 +92,7 @@ function App({ me, reload }: { me: Me; reload: () => Promise<void> }) {
   useEffect(() => { const name = page === "run" ? `Run ${arg}` : page === "finding" ? `Finding ${arg}` : page === "tool" ? list.find((t) => t.name === arg)?.title : [...PAGES, ...RECORDS].find(([h]) => h === here)?.[1]; document.title = `${name ?? "Not found"} | Proving Ground`; });
   return <div className={wall ? "app wall" : "app"}>
     <button className="skip" onClick={() => document.getElementById("main")?.focus()}>Skip to content</button>
-    <header className="top"><a className="brand" href="#/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 3.5 5.5v6c0 5 3.5 8.7 8.5 10.5 5-1.800 8.500-5.500 8.500-10.500v-6z" /><path d="m8 12 2.800 2.800L16 9.500" /></svg>Proving Ground</a>
+    <header className="top"><a className="brand" href="#/"><img src="/logo.svg" alt="" />Proving Ground</a>
       {me.projects.length > 1 ? <label className="project"><span className="sr">Project</span><select value={project()} onChange={(e) => choose(e.target.value)}><option value="">All projects</option>{me.projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label> : me.projects[0] && <span className="project">{me.projects[0].name}</span>}
       <button className="find" onClick={() => setSearch(true)}><Icon name="search" /><span>Search<i> pages, tools, findings and runs</i></span><kbd>Ctrl K</kbd></button>
       <div className="right"><a className={busy ? "jobs on" : "jobs"} href="#/">{busy ? `${busy} ${busy === 1 ? "job" : "jobs"} in progress` : live.data && !live.error ? "No jobs running" : "Jobs unknown"}</a><Stop me={me} reload={reload} />
