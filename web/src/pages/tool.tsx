@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { may, message, post, useApi, useOlder, type Board, type JudgeCheck, type Run, type Suite, type Target, type Tool } from "../api";
 import { BoardView } from "./board";
+import { Maker } from "../makers";
 import { Head, Icon, Older, Out, outcome, Panel, RunTable, State, Tag, when, some } from "../ui";
 
 const ABOUT: Record<string, { what: string; lesson: string; amount?: [string, number, string] }> = {
@@ -61,6 +62,7 @@ export function ToolPage({ name, stopped, pinned, pin }: { name: string; stopped
   return <>
     <Head title={tool.title} sub={about?.what}><button className="btn" aria-pressed={pinned} onClick={pin}><Icon name="pin" />{pinned ? "Unpin" : "Pin"}</button>{tool.ui_url && tool.ui_running && <Out button href={tool.ui_url}>Official {tool.title} viewer</Out>}{board.data?.reports.map((r) => <Out key={r.evidence_id} button href={`/api/evidence/${r.evidence_id}/view`}>Official report, {r.target}</Out>)}</Head>
     <div className="facts"><span><b>Health</b>{tool.installed ? <Tag tone="good" icon="check">Installed</Tag> : <Tag tone="bad" icon="cross">Not installed</Tag>}</span><span><b>Version</b>{tool.version || "None"}</span><span><b>Own dashboard</b>{tool.ui_url || board.data?.reports.length ? "Opens in a new tab" : tool.official_ui ? (SUITED.includes(name) ? "Only administrators can open it" : "Comes with each finished run") : "None. It only prints results, which are shown here"}</span><span><b>Last result</b>{last ? <a href={`#/run/${last.id}`}>{outcome(last)}</a> : "No runs yet"}</span>{last && <span><b>Finished</b>{when(last.finished_at)}</span>}</div>
+    <Maker name={name} />
     {!tool.installed && <div className="note bad"><Icon name="warn" /><span>{tool.message}</span></div>}{tool.ui_url && !tool.ui_running && <div className="note"><span>The official viewer is stopped. It starts with <code>python -m pg up</code>.</span></div>}
     {may("tester") && <section className="panel runbar" aria-label="Start a run"><form className="filters" onSubmit={(e) => { e.preventDefault(); void start(); }}>
       <label>Approved target<select value={chosen} onChange={(e) => setTarget(e.target.value)}>{usable.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select></label>

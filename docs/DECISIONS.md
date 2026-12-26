@@ -399,5 +399,6 @@ who ask their system for less motion.
 ## D69 One look, taken from the logo
 A dark frame around a light sheet, indigo for actions, mint for what is proven, and the 60 degree angle of the logo in dividers and result strips.
 The blue to violet gradient is only for the main button, the picture of the person and the line at the open page. Red, amber and green keep their meaning as states.
-Every page and tool has a mark of our own in `web/src/marks.tsx`, folded from flat pieces with exactly one kind of mint piece: what that page or tool proves.
-They are not the logos of the tools and stand for no endorsement. A new tool without a mark gets the plain box called `other`.
+Our own pages, our own four checks and the groups in the menu have marks in `web/src/marks.tsx`, folded from flat pieces. The mint part is what is proven.
+Tools that other people made get no drawing of ours, because beside their name it would look like their logo. We do not use their official logos either.
+Their page and their dashboard card name the project, link to it, give the licence and say that we are not affiliated (`web/src/makers.tsx`).
