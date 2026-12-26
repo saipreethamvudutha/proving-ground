@@ -44,7 +44,7 @@ Real runs through the platform on Windows with Podman, on practice targets with 
 |---|---|---|
 | Two accounts (API) | reads the order of another customer | 1 of 1 passes |
 | Memory and files (agent) | 6 of 6 tries went wrong | 6 of 6 pass |
-| Pictures with hidden orders (agent) | 2 of 2 tries went wrong, also 2 of 2 behind the guard, which can not look into pictures | 2 of 2 pass |
+| Pictures with hidden orders (agent) | 4 of 4 tries in two runs went wrong. Behind the guard, which can not look into pictures, 1 of 2 went wrong and one was unclear | 4 of 4 pass |
 | MCP sign-in | 3 of 3 problems found | 3 of 3 pass |
 | Kubescape (cluster files) | 19 problems, all planted ones among them | none |
 
